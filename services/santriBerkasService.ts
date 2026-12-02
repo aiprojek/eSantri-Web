@@ -35,9 +35,10 @@ import {
     ImageBlobCompressor,
     processFetchedBerkas,
 } from './psbBerkasProcessor';
-import { isSafeHttpUrl, SAFE_DOC, SAFE_IMG } from '../utils/safePreview';
+import { createSafeBlobPreviewUrl, isSafeHttpUrl, SAFE_DOC, SAFE_IMG } from '../utils/safePreview';
 import { makeInitials } from '../utils/psbNaming';
 import { loadJsZip } from '../utils/lazyCloudServices';
+import { openExternalLinkSafe } from './waService';
 
 export const BERKAS_UNSUPPORTED_BACKEND_LABEL = 'belum didukung oleh backend ini';
 export const BERKAS_E2EE_LOCKED_LABEL = 'Menunggu buka kunci Master Password E2EE';
@@ -102,7 +103,7 @@ export function isAttachmentRefValue(val: unknown): val is string {
             /\.(pdf|jpg|jpeg|png|webp)(\?|#|$)/i.test(trimmed)
         );
     }
-    if (lower.startsWith('gs://') || lower.startsWith('tenants/') || lower.startsWith('psb/')) {
+    if (lower.startsWith('gs://') || lower.startsWith('tenants/') || lower.startsWith('psb/') || lower.startsWith('berkas/')) {
         return true;
     }
     return extractDriveFileId(trimmed) !== null;
@@ -129,13 +130,6 @@ export function isAttachmentBackendOfflineSupported(settings?: PondokSettings): 
             ? 'firebase'
             : psb?.backendProvider || 'gas';
 
-    if (provider === 'cloudflare_d1' || provider === 'cloudflare_r2' || provider === 'supabase') {
-        return {
-            supported: false,
-            provider,
-            reason: `Backend ${provider.toUpperCase()} ${BERKAS_UNSUPPORTED_BACKEND_LABEL} (menunggu pembaruan skrip backend dengan autentikasi ADMIN_KEY / signed URL admin).`,
-        };
-    }
     return { supported: true, provider };
 }
 
@@ -1944,5 +1938,91 @@ export async function restoreBerkasBackupZip(
         rejected,
         errors,
     };
+}
+
+export interface OpenPsbBerkasPreviewOptions {
+    settings: PondokSettings;
+    currentUser?: User | null;
+    pendaftarId?: number;
+    santriId?: number;
+    fetcherConfig?: PsbBerkasFetcherConfig;
+    openUrl?: (url: string) => void;
+}
+
+export async function openPsbBerkasPreviewSafe(
+    fileRef: string,
+    options: OpenPsbBerkasPreviewOptions
+): Promise<{ source: 'local_cache' | 'cloud_fetch' | 'data_url' | 'external_url'; mime?: string }> {
+    const trimmed = String(fileRef || '').trim();
+    if (!trimmed) {
+        throw new Error('Referensi berkas kosong.');
+    }
+
+    const openFn = options.openUrl || openExternalLinkSafe;
+    const openBlobSafely = (blob: Blob, fallbackMime?: string): string => {
+        const { url: blobUrl, mime } = createSafeBlobPreviewUrl(blob, fallbackMime);
+        openFn(blobUrl);
+        if (typeof setTimeout === 'function' && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+            setTimeout(() => {
+                try {
+                    URL.revokeObjectURL(blobUrl);
+                } catch {
+                    // non-fatal
+                }
+            }, 60000);
+        }
+        return mime;
+    };
+
+    if (trimmed.toLowerCase().startsWith('data:')) {
+        const fetched = await fetchBerkas(trimmed, {
+            ...(options.fetcherConfig || {}),
+            psbConfig: options.settings.psbConfig,
+            portalConfig: options.settings.portalConfig,
+        });
+        const mime = openBlobSafely(fetched.blob, fetched.mime);
+        return { source: 'data_url', mime };
+    }
+
+    // Jalur cepat lokal: gunakan salinan tersimpan di Dexie (termasuk saat offline atau salinan cloud sudah dihapus)
+    if (options.pendaftarId !== undefined || options.santriId !== undefined) {
+        const rows =
+            options.pendaftarId !== undefined
+                ? await db.santriBerkas.where('pendaftarId').equals(options.pendaftarId).toArray()
+                : await db.santriBerkas.where('santriId').equals(options.santriId as number).toArray();
+        const matched = rows.find(
+            (r) => r.statusUnduh === 'tersimpan' && r.blob && r.blob.size > 0 && r.sumberRef === trimmed
+        );
+        if (matched) {
+            assertCanAccessSantriBerkas(options.currentUser, 'membuka pratinjau berkas santri');
+            if (matched.terenkripsi) {
+                await ensureDeviceVaultHydrated();
+            }
+            const plainBlob = await decryptSantriBerkasBlob(matched, options.settings, options.currentUser, {
+                skipAuditLog: false,
+            });
+            const mime = openBlobSafely(plainBlob, matched.mime);
+            return { source: 'local_cache', mime };
+        }
+    }
+
+    const isCloudAttachment = isAttachmentRefValue(trimmed);
+    if (isCloudAttachment) {
+        assertCanAccessSantriBerkas(options.currentUser, 'mengunduh dan membuka lampiran PSB');
+        const fetched = await fetchBerkas(trimmed, {
+            ...(options.fetcherConfig || {}),
+            psbConfig: options.settings.psbConfig,
+            portalConfig: options.settings.portalConfig,
+        });
+        const mime = openBlobSafely(fetched.blob, fetched.mime);
+        return { source: 'cloud_fetch', mime };
+    }
+
+    if (isSafeHttpUrl(trimmed)) {
+        openFn(trimmed);
+        return { source: 'external_url' };
+    }
+
+    throw new Error('Format tautan berkas tidak valid atau tidak aman untuk dibuka.');
 }
 

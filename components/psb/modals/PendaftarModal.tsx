@@ -6,7 +6,6 @@ import { useAppContext } from '../../../AppContext';
 import { loadFirebasePsbUploadRuntime } from '../../../utils/lazyFirebaseRuntimes';
 import { isFirebaseClientConfigReady } from '../../../firebaseStorage';
 import { getPsbRegistrationNumber, calculatePsbAverageScore, healPendaftarRecordWithDetails, normalizePhoneLocal, resolveCustomFieldLabel, getAllConfiguredCustomFields, PSB_PENDIDIKAN_OPTIONS, PSB_PENGHASILAN_OPTIONS, PSB_PEKERJAAN_OPTIONS, withCurrentOption, getPsbAcademicYearOptions } from '../utils/psbUtils';
-import { openExternalLinkSafe } from '../../../services/waService';
 import { SAFE_IMG, SAFE_DOC, isSafeHttpUrl, openPreview } from '../../../utils/safePreview';
 import {
     BERKAS_UNSUPPORTED_BACKEND_LABEL,
@@ -15,7 +14,9 @@ import {
     detectPendaftarAttachments,
     getSantriBerkasByPendaftar,
     isAttachmentBackendOfflineSupported,
+    isAttachmentRefValue,
     isBerkasEligibleForCloudDeletion,
+    openPsbBerkasPreviewSafe,
     SaveAttachmentsProgress,
     SaveAttachmentsSummary,
     savePendaftarAttachmentsToDevice,
@@ -462,7 +463,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
         if (!canManageBerkas || cloudEligibleBerkas.length === 0) return;
         showConfirmation(
             'Hapus Salinan Cloud Lampiran?',
-            `Sebanyak ${cloudEligibleBerkas.length} lampiran pendaftar ini sudah tersimpan & terverifikasi offline. Hapus salinan di cloud (Google Drive Trash / Firebase Storage)? Salinan lokal di perangkat tetap aman, tetapi pastikan Anda sudah mencadangkan ZIP berkas terlebih dahulu.`,
+            `Sebanyak ${cloudEligibleBerkas.length} lampiran pendaftar ini sudah tersimpan & terverifikasi offline. Hapus salinan di cloud (Google Drive Trash / Cloudflare R2 / Bucket Privat Supabase / Firebase Storage)? Salinan lokal di perangkat tetap aman, tetapi pastikan Anda sudah mencadangkan ZIP berkas terlebih dahulu.`,
             async () => {
                 setIsDeletingCloudBerkas(true);
                 try {
@@ -578,9 +579,21 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
         </button>
     );
 
+    const handleOpenPendaftarAttachment = async (fileRef: string) => {
+        try {
+            await openPsbBerkasPreviewSafe(fileRef, {
+                settings,
+                currentUser,
+                pendaftarId: pendaftarData?.id,
+            });
+        } catch (err: any) {
+            showAlert('Gagal Membuka Berkas', err?.message || 'Pratinjau berkas tidak dapat dibuka.');
+        }
+    };
+
     const renderCustomValue = (key: string, val: any) => {
         const stringVal = String(val || '');
-        const isUrl = isSafeHttpUrl(stringVal);
+        const isUrl = isSafeHttpUrl(stringVal) || (isAttachmentRefValue(stringVal) && !stringVal.startsWith('data:'));
         const isBase64Image = SAFE_IMG.test(stringVal);
 
         if (isUrl) {
@@ -592,9 +605,13 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                         onChange={(e) => handleCustomDataChange(key, e.target.value)}
                         className="flex-grow bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm"
                     />
-                    <a href={stringVal} target="_blank" rel="noopener noreferrer" className="bg-blue-100 text-blue-700 px-3 py-2.5 rounded-lg hover:bg-blue-200 text-sm font-medium flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => handleOpenPendaftarAttachment(stringVal)}
+                        className="bg-blue-100 text-blue-700 px-3 py-2.5 rounded-lg hover:bg-blue-200 text-sm font-medium flex items-center gap-2 shrink-0 cursor-pointer"
+                    >
                         <i className="bi bi-box-arrow-up-right"></i> Buka
-                    </a>
+                    </button>
                 </div>
             );
         } else if (isBase64Image) {
@@ -1544,16 +1561,15 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                                         </button>
                                                         {fileVal && (
                                                             <>
-                                                                {isSafeHttpUrl(fileVal) ? (
-                                                                    <a
-                                                                        href={fileVal}
-                                                                        target="_blank"
-                                                                        rel="noopener noreferrer"
-                                                                        className="px-2.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-lg text-xs font-semibold"
-                                                                        title="Buka Berkas di Tab Baru"
+                                                                {isSafeHttpUrl(fileVal) || (typeof fileVal === 'string' && isAttachmentRefValue(fileVal) && !fileVal.startsWith('data:')) ? (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenPendaftarAttachment(String(fileVal))}
+                                                                        className="px-2.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-lg text-xs font-semibold cursor-pointer"
+                                                                        title="Buka Pratinjau Berkas Terautentikasi"
                                                                     >
                                                                         <i className="bi bi-box-arrow-up-right"></i>
-                                                                    </a>
+                                                                    </button>
                                                                 ) : typeof fileVal === 'string' && SAFE_DOC.test(fileVal) ? (
                                                                     <button
                                                                         type="button"

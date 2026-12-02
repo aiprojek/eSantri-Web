@@ -3,6 +3,7 @@ import { BukuTamu as BukuTamuType, PondokSettings, Santri } from '../../types';
 import { useAppContext } from '../../AppContext';
 import { printToPdfNative } from '../../utils/pdfGenerator';
 import { normalizePhoneNumber, openExternalLinkSafe } from '../../services/waService';
+import { getKopContactItems, getKopIdentityLines } from '../common/PrintHeader';
 
 export const generateVisitorBadgeWaMessage = (
     guest: BukuTamuType,
@@ -279,24 +280,41 @@ export const TiketPassTamuModal: React.FC<TiketPassTamuModalProps> = ({
                         className="print-ticket-a6 mx-auto bg-white text-gray-900 rounded-xl shadow-none sm:shadow-xs border border-gray-300 p-4 sm:p-5 max-w-[400px] font-sans print:shadow-none print:rounded-none"
                     >
                         {/* Kop Pesantren */}
-                        <div className="border-b-2 border-dashed border-gray-400 pb-2.5 mb-2.5 text-center relative">
-                            {settings.logoPonpesUrl && (
-                                <img
-                                    src={settings.logoPonpesUrl}
-                                    alt="Logo"
-                                    className="w-10 h-10 object-contain mx-auto mb-1"
-                                />
-                            )}
-                            <h2 className="text-sm sm:text-base font-black uppercase tracking-wide text-teal-950 leading-tight">
-                                {settings.namaPonpes || 'PONDOK PESANTREN MODERN'}
-                            </h2>
-                            <p className="text-[9px] text-gray-600 mt-0.5 leading-snug">
-                                {settings.alamat || 'Alamat Pesantren'} &bull; Telp: {settings.telepon || '-'}
-                            </p>
-                            <div className="mt-1.5 inline-block px-2.5 py-0.5 bg-teal-900 text-white text-[8px] font-extrabold uppercase tracking-widest rounded-full">
-                                KARTU IZIN MASUK / VISITOR PASS
-                            </div>
-                        </div>
+                        {(() => {
+                            const kopIdentityItems = getKopIdentityLines(settings);
+                            const kopContactItems = getKopContactItems(settings);
+                            return (
+                                <div className="border-b-2 border-dashed border-gray-400 pb-2.5 mb-2.5 text-center relative">
+                                    {(settings.logoPonpesUrl || settings.logoYayasanUrl) && (
+                                        <img
+                                            src={settings.logoPonpesUrl || settings.logoYayasanUrl}
+                                            alt="Logo"
+                                            className="w-10 h-10 object-contain mx-auto mb-1"
+                                            referrerPolicy="no-referrer"
+                                        />
+                                    )}
+                                    {settings.namaYayasan && (
+                                        <p className="text-[8px] font-bold uppercase tracking-wider text-gray-600">
+                                            {settings.namaYayasan}
+                                        </p>
+                                    )}
+                                    <h2 className="text-sm sm:text-base font-black uppercase tracking-wide text-teal-950 leading-tight">
+                                        {settings.namaPonpes || 'PONDOK PESANTREN MODERN'}
+                                    </h2>
+                                    {kopIdentityItems.length > 0 && (
+                                        <p className="text-[8px] font-semibold text-gray-600 mt-0.5">
+                                            {kopIdentityItems.join(' | ')}
+                                        </p>
+                                    )}
+                                    <p className="text-[9px] text-gray-600 mt-0.5 leading-snug">
+                                        {[settings.alamat || 'Alamat Pesantren', ...kopContactItems].filter(Boolean).join(' • ')}
+                                    </p>
+                                    <div className="mt-1.5 inline-block px-2.5 py-0.5 bg-teal-900 text-white text-[8px] font-extrabold uppercase tracking-widest rounded-full">
+                                        KARTU IZIN MASUK / VISITOR PASS
+                                    </div>
+                                </div>
+                            );
+                        })()}
 
                         {/* Badge & Pass Number Highlight */}
                         <div className="border border-teal-200 bg-teal-50/70 rounded-xl p-2 text-center mb-2.5">

@@ -6,6 +6,7 @@ import { exportPsbDashboardReportPdf } from '../../../utils/psbPdfExport';
 import { useAppContext } from '../../../AppContext';
 import { savePsbArchive } from '../utils/psbArchiveService';
 import { matchesPsbTahunAjaran } from '../utils/psbUtils';
+import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
 
 interface PsbDashboardReportModalProps {
     isOpen: boolean;
@@ -571,38 +572,64 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                             `}</style>
 
                             {/* KOP SURAT */}
-                            <div className="psb-kop-area border-b-2 border-double border-gray-900 pb-3 mb-3.5 print:pb-1 print:mb-2 text-center relative">
-                                {(settings.logoPonpesUrl || settings.logoYayasanUrl) && (
-                                    <img
-                                        src={settings.logoPonpesUrl || settings.logoYayasanUrl}
-                                        alt="Logo Pondok"
-                                        width={56}
-                                        height={56}
-                                        className="w-14 h-14 object-contain absolute left-0 top-0 hidden sm:block print:block"
-                                        style={{
-                                            width: '56px',
-                                            height: '56px',
-                                            maxWidth: '56px',
-                                            maxHeight: '56px',
-                                            objectFit: 'contain'
-                                        }}
-                                        referrerPolicy="no-referrer"
-                                    />
-                                )}
-                                <div className="sm:px-14">
-                                    <h2 className="font-serif font-black text-lg sm:text-xl uppercase tracking-wide text-gray-900 leading-tight">
-                                        {settings.namaPonpes || 'PONDOK PESANTREN'}
-                                    </h2>
-                                    <h3 className="font-bold text-xs sm:text-sm uppercase tracking-wider text-teal-800 mt-0.5">
-                                        PANITIA PENERIMAAN SANTRI BARU (PSB)
-                                    </h3>
-                                    <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
-                                        {settings.alamat || 'Alamat Lembaga Pondok Pesantren'}
-                                        {settings.telepon ? ` • Telp/WA: ${settings.telepon}` : ''}
-                                        {settings.email ? ` • Email: ${settings.email}` : ''}
-                                    </p>
-                                </div>
-                            </div>
+                            {(() => {
+                                const kopIdentityItems = getKopIdentityLines(settings);
+                                const kopContactItems = getKopContactItems(settings);
+                                return (
+                                    <div className="psb-kop-area border-b-2 border-double border-gray-900 pb-3 mb-3.5 print:pb-1 print:mb-2 text-center relative">
+                                        {(settings.logoYayasanUrl || settings.logoPonpesUrl) && (
+                                            <div className="w-14 h-14 absolute left-0 top-0 hidden sm:flex print:flex items-center justify-center">
+                                                <img
+                                                    src={settings.logoYayasanUrl || settings.logoPonpesUrl}
+                                                    alt="Logo"
+                                                    width={56}
+                                                    height={56}
+                                                    className="max-w-full max-h-full object-contain"
+                                                    referrerPolicy="no-referrer"
+                                                />
+                                            </div>
+                                        )}
+                                        {settings.logoYayasanUrl && settings.logoPonpesUrl && (
+                                            <div className="w-14 h-14 absolute right-0 top-0 hidden sm:flex print:flex items-center justify-center">
+                                                <img
+                                                    src={settings.logoPonpesUrl}
+                                                    alt="Logo Pondok"
+                                                    width={56}
+                                                    height={56}
+                                                    className="max-w-full max-h-full object-contain"
+                                                    referrerPolicy="no-referrer"
+                                                />
+                                            </div>
+                                        )}
+                                        <div className="sm:px-16">
+                                            {settings.namaYayasan && (
+                                                <p className="text-[10.5px] font-bold uppercase tracking-wider text-gray-600 leading-tight">
+                                                    {settings.namaYayasan}
+                                                </p>
+                                            )}
+                                            <h2 className="font-serif font-black text-lg sm:text-xl uppercase tracking-wide text-gray-900 leading-tight">
+                                                {settings.namaPonpes || 'PONDOK PESANTREN'}
+                                            </h2>
+                                            <h3 className="font-bold text-xs sm:text-sm uppercase tracking-wider text-teal-800 mt-0.5">
+                                                PANITIA PENERIMAAN SANTRI BARU (PSB)
+                                            </h3>
+                                            {kopIdentityItems.length > 0 && (
+                                                <p className="text-[10.5px] font-semibold text-gray-700 mt-0.5 leading-snug">
+                                                    {kopIdentityItems.join(' | ')}
+                                                </p>
+                                            )}
+                                            <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
+                                                {settings.alamat || 'Alamat Lembaga Pondok Pesantren'}
+                                            </p>
+                                            {kopContactItems.length > 0 && (
+                                                <p className="text-[10.5px] text-gray-600 leading-snug">
+                                                    {kopContactItems.join(' • ')}
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })()}
 
                             {/* JUDUL LAPORAN */}
                             <div className="psb-title-area text-center my-3 pb-2 print:my-1.5 print:pb-1 border-b border-gray-200">

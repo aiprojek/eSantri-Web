@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     buildPsbGasScriptV31,
     buildPsbStandaloneCloudHelperJs,
+    buildPsbYearScopedSheetName,
     clearPsbGasProbeCache,
     generatePsbPublicKey,
     generatePsbAdminKey,
@@ -301,5 +302,17 @@ describe('PSB & Portal GAS security hardening (Fase 1)', () => {
         expect(RAPOR_UNIFIED_GAS_SCRIPT_V3).not.toContain('ANYONE_WITH_LINK');
         expect(RAPOR_UNIFIED_GAS_SCRIPT_V3).not.toContain('setSharing');
         expect(RAPOR_UNIFIED_GAS_SCRIPT_V3).not.toContain('DriveApp');
+    });
+
+    it('auto-scopes Google Sheets tab names by tahunAjaran without duplicating year or using forbidden characters', () => {
+        expect(buildPsbYearScopedSheetName('Pendaftar MTs', '2026/2027')).toBe('Pendaftar MTs (2026-2027)');
+        expect(buildPsbYearScopedSheetName('Pendaftar MTs (2026-2027)', '2026/2027')).toBe('Pendaftar MTs (2026-2027)');
+        expect(buildPsbYearScopedSheetName('Gelombang 1 2026/2027', '2026/2027')).toBe('Gelombang 1 2026-2027');
+        expect(buildPsbYearScopedSheetName('Pendaftar: MTs/MA?', '2027/2028')).toBe('Pendaftar- MTs-MA- (2027-2028)');
+        expect(buildPsbYearScopedSheetName('Pendaftar Umum', '')).toBe('Pendaftar Umum');
+
+        const gasCode = buildPsbGasScriptV31('', publicKey, adminKey);
+        expect(() => new Function(gasCode)).not.toThrow();
+        expect(gasCode).toContain('var taForSheet = String(data.tahunAjaranAktif || rawData.tahunAjaranAktif || "").trim();');
     });
 });

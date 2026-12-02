@@ -65,7 +65,7 @@ export const pusatSyncPanduan: PanduanSectionData = {
                             <span>Audit Cakupan Data: 100% Seluruh Basis Data &amp; Status Santri Disinkronkan</span>
                         </div>
                         <p className="text-[11px] text-gray-600 leading-relaxed">
-                            Pada seluruh opsi sinkronisasi antar-admin (baik <strong>Realtime</strong> maupun <strong>Hub &amp; Spoke</strong>), sistem menyinkronkan <strong>seluruh 41 tabel</strong> operasional tanpa ada pemotongan status santri:
+                            Pada seluruh opsi sinkronisasi antar-admin (baik <strong>Realtime</strong> maupun <strong>Hub &amp; Spoke</strong>), sistem menyinkronkan <strong>seluruh 41 tabel operasional</strong> tanpa pemotongan status santri (sementara riwayat sync lokal <code>syncHistory</code> dan lampiran offline perangkat <code>santriBerkas</code> sengaja dikecualikan agar kuota cloud tetap hemat dan berkas sensitif terisolasi lokal):
                         </p>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-[11px]">
                             <div className="p-2 bg-white rounded-lg border border-slate-200 space-y-0.5">
@@ -93,10 +93,16 @@ export const pusatSyncPanduan: PanduanSectionData = {
                                 <span className="text-gray-600">Pendaftar PSB baru, template/arsip surat, akun user &amp; hak akses, aset tanda tangan &amp; stempel.</span>
                             </div>
                         </div>
-                        <div className="p-2.5 bg-emerald-50/80 border border-emerald-200 rounded-lg text-[11px] text-emerald-950 flex items-center gap-2">
-                            <i className="bi bi-info-circle-fill text-emerald-600 shrink-0"></i>
+                        <div className="p-2.5 bg-emerald-50/80 border border-emerald-200 rounded-lg text-[11px] text-emerald-950 flex items-start gap-2">
+                            <i className="bi bi-info-circle-fill text-emerald-600 shrink-0 mt-0.5"></i>
                             <span>
-                                <strong>Catatan:</strong> Filter santri aktif <em>hanya</em> berlaku pada saat mengekspor data ke <strong>Portal Publik Wali Santri</strong> demi privasi dan efisiensi kuota. Pada sinkronisasi internal antar-admin, seluruh data santri masa lalu dan aktif selalu terjaga identik di semua komputer.
+                                <strong>Catatan:</strong> Filter santri aktif <em>hanya</em> berlaku pada saat mengekspor data ke <strong>Portal Publik Wali Santri</strong> demi privasi dan efisiensi kuota. Lampiran offline (<code>santriBerkas</code>) tidak ikut disinkronkan via Sync Cloud—gunakan fitur <em>Cadangan Berkas (.ZIP Terpisah)</em> di menu Backup untuk memindahkan lampiran antar komputer admin.
+                            </span>
+                        </div>
+                        <div className="p-2.5 bg-teal-50/80 border border-teal-200 rounded-lg text-[11px] text-teal-950 flex items-start gap-2">
+                            <i className="bi bi-shield-lock-fill text-teal-700 shrink-0 mt-0.5"></i>
+                            <span>
+                                <strong>E2EE Sync &amp; Karantina Plaintext:</strong> Bila E2EE modul Sync diaktifkan, paket GZIP Hub-and-Spoke dan dokumen koleksi Firebase otomatis dienkripsi AES-256-GCM sebelum diunggah. Jika ditemukan paket/dokumen cloud yang masih berstatus <em>plaintext</em>, sistem menolaknya secara <em>fail-closed</em> (tidak langsung digabung &amp; tidak dihapus) lalu memasukkannya ke panel <strong>Karantina</strong> di Pusat Sync agar Admin dapat meninjau dan mengeklik <em>Terima &amp; enkripsi ulang</em> bila sumbernya sah. Pembatasan peran akun (seperti izin <code>syncAdmin</code>) bekerja sebagai batas antarmuka &amp; layanan di sisi klien, sedangkan kerahasiaan data di cloud dijaga secara kriptografis oleh E2EE.
                             </span>
                         </div>
                     </div>

@@ -142,14 +142,14 @@ export const psbPanduan: PanduanSectionData = {
                         <div className="bg-teal-50/70 border border-teal-200 rounded-xl p-3.5 space-y-2">
                             <div className="flex items-center justify-between">
                                 <strong className="text-teal-950 font-bold flex items-center gap-1.5 text-xs">
-                                    <i className="bi bi-google text-teal-700"></i> 1. Google Apps Script (v3.1) + Drive
+                                    <i className="bi bi-google text-teal-700"></i> 1. Google Apps Script (v4) + Drive
                                 </strong>
                                 <span className="px-2 py-0.5 rounded-full bg-teal-700 text-white text-[10px] font-bold">Rekomendasi</span>
                             </div>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
-                                <li><strong>Auto-Create Folder &amp; Izin Privat:</strong> Folder tujuan disimpan di Script Properties GAS (<code>DRIVE_FOLDER_ID</code>). Bila dikosongkan, GAS membuat folder <code>berkas-psb-&lt;tahun-ajaran&gt;</code> di Drive Anda. Berkas lampiran mewarisi izin privat folder tujuan (tidak lagi diset publik).</li>
-                                <li><strong>Penamaan Berkas Tanpa Kebocoran Nama:</strong> Lampiran otomatis diberi nama berpola <code>&lt;nomorRegistrasi&gt;_&lt;INISIAL&gt;_&lt;jenis&gt;-&lt;rand4&gt;.&lt;ext&gt;</code> (misal <code>PSB-2026-REG-4K8M9Q_AFR_kk-7N2P.pdf</code>) dan divalidasi ukuran (&le; 5 MB) serta tipe asli berkas (magic-bytes PDF/JPG/PNG/WebP).</li>
-                                <li><strong>Dua Kunci Keamanan:</strong> <code>PUBLIC_KEY</code> ditanam di formulir HTML untuk mengirim pendaftaran &amp; rotasi formulir (<em>bukan rahasia</em>), sedangkan <code>ADMIN_KEY</code> (min. 32 karakter) bersifat <strong>rahasia</strong>, hanya disimpan lokal, dan wajib untuk menarik data serta berkas dari Sheet/Drive.</li>
+                                <li><strong>Folder Tujuan &amp; Pembatasan Akses Ketat:</strong> Folder tujuan disimpan di Script Properties GAS (<code>DRIVE_FOLDER_ID</code>). Jika ID folder diisi, aksi unduh (<code>getFile</code>) &amp; hapus (<code>deleteFile</code>) memverifikasi ketat bahwa berkas berada di dalam folder tersebut (menolak berkas di luar folder). Jika ID dikosongkan, GAS membuat folder <code>berkas-psb-&lt;tahun-ajaran&gt;</code> dan memakai pencocokan awalan nama <code>berkas-psb-</code>. Berkas mewarisi izin privat folder tujuan (tidak lagi <code>ANYONE_WITH_LINK</code>).</li>
+                                <li><strong>Penamaan &amp; Validasi Magic-Bytes:</strong> Lampiran otomatis dinamai <code>&lt;nomorRegistrasi&gt;_&lt;INISIAL&gt;_&lt;jenis&gt;-&lt;rand4&gt;.&lt;ext&gt;</code> serta divalidasi ukuran (&le; 5 MB) dan isi asli PDF/JPG/PNG/WebP.</li>
+                                <li><strong>Dua Kunci &amp; Diagnostik Terautentikasi:</strong> <code>PUBLIC_KEY</code> ditanam di formulir HTML untuk kirim daftar; <code>ADMIN_KEY</code> (&ge; 32 karakter) wajib untuk menarik data, mendiagnosis koneksi (<code>POST action=diagnose</code>), menarik berkas offline (<code>getFile</code>), dan memindahkan salinan Drive ke Trash (<code>deleteFile</code>). Probe publik <code>?action=version</code> hanya mengembalikan versi skrip tanpa status kunci, dan galat pra-autentikasi seragam (<code>UNAUTHORIZED</code>).</li>
                             </ul>
                         </div>
 
@@ -157,14 +157,14 @@ export const psbPanduan: PanduanSectionData = {
                         <div className="bg-orange-50/70 border border-orange-200 rounded-xl p-3.5 space-y-2">
                             <div className="flex items-center justify-between">
                                 <strong className="text-orange-950 font-bold flex items-center gap-1.5 text-xs">
-                                    <i className="bi bi-cloud-lightning-fill text-orange-600"></i> 2. Cloudflare D1 + R2
+                                    <i className="bi bi-cloud-lightning-fill text-orange-600"></i> 2. Cloudflare D1 + R2 (Worker v1)
                                 </strong>
-                                <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-bold">Edge SQL + Storage</span>
+                                <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-bold">Edge SQL + R2 Privat</span>
                             </div>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
-                                <li><strong>Penyimpanan Terpisah &amp; Cepat:</strong> Data teks pendaftar masuk ke tabel SQLite <strong>Cloudflare D1</strong> (<code>db_psb</code>), sedangkan berkas foto/PDF disimpan ke <strong>Cloudflare R2 Bucket</strong> (<code>psb-berkas</code>).</li>
-                                <li><strong>Langkah Pasang:</strong> Buat D1 database, jalankan SQL inisialisasi di bagian atas skrip Worker, buat R2 Bucket, pasang Binding Worker <code>DB</code> &amp; <code>R2_BUCKET</code>, lalu deploy sebagai <code>*.workers.dev</code>.</li>
-                                <li><strong>Keamanan Opsional:</strong> Anda dapat menambahkan environment variable <code>API_KEY</code> pada Worker lalu mengisi token yang sama di kolom API Key aplikasi.</li>
+                                <li><strong>Penyimpanan Privat &amp; Terstruktur:</strong> Biodata masuk ke <strong>Cloudflare D1</strong> (<code>db_psb</code>), sedangkan berkas foto/PDF diunggah via <code>multipart/form-data</code> ke <strong>R2 Bucket Privat</strong> (<code>berkas/...</code>, tanpa perlu akses publik <code>r2.dev</code>).</li>
+                                <li><strong>Keamanan Dual-Key &amp; Anti-Bot:</strong> Atur 2 Secret Worker: <code>PUBLIC_WRITE_KEY</code> (tertanam terobfuskasi di HTML untuk kirim pendaftaran) dan <code>ADMIN_KEY</code> (&ge; 32 karakter, khusus menarik data berpaginasi, diagnostik, unduh berkas, &amp; hapus R2), serta opsional binding <code>RATE_LIMITER</code> + honeypot <code>_hp</code>.</li>
+                                <li><strong>Offline &amp; Bersihkan Cloud Penuh:</strong> Fitur <em>Simpan Lampiran Offline</em>, pratinjau aman di aplikasi, <em>Arsip ZIP</em>, serta <em>Hapus Salinan Cloud</em> dari Rekap PSB didukung penuh.</li>
                             </ul>
                         </div>
 
@@ -172,13 +172,13 @@ export const psbPanduan: PanduanSectionData = {
                         <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 space-y-2">
                             <div className="flex items-center justify-between">
                                 <strong className="text-amber-950 font-bold flex items-center gap-1.5 text-xs">
-                                    <i className="bi bi-bucket-fill text-amber-600"></i> 3. Cloudflare R2 Only
+                                    <i className="bi bi-bucket-fill text-amber-600"></i> 3. Cloudflare R2 Only (Worker v1)
                                 </strong>
-                                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Tanpa SQL Terpisah</span>
+                                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">1 Bucket Privat</span>
                             </div>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
-                                <li><strong>Ringkas 1 Storage:</strong> Tanpa perlu membuat database SQL terpisah; baik data JSON pendaftar maupun berkas lampiran disimpan langsung di 1 <strong>Bucket Cloudflare R2</strong> (kuota gratis hingga 10 GB/bulan).</li>
-                                <li><strong>Langkah Pasang:</strong> Cukup buat R2 Bucket, tempel kode Worker R2 dari aplikasi, pasang binding <code>R2_BUCKET</code>, lalu deploy.</li>
+                                <li><strong>1 Objek per Pendaftar (Anti-Bentrok):</strong> Tanpa database SQL terpisah; biodata (<code>submissions/&lt;tahun&gt;/&lt;id&gt;.json</code>) dan lampiran privat (<code>berkas/...</code>) tersimpan rapi di 1 Bucket R2 (gratis 10 GB/bln) dengan penarikan berpaginasi <code>cursor</code>.</li>
+                                <li><strong>Dual-Key &amp; Dukungan Offline Penuh:</strong> Gunakan Worker R2 v1 dengan Secret <code>PUBLIC_WRITE_KEY</code> + <code>ADMIN_KEY</code> (dan opsional <code>RATE_LIMITER</code>). <em>Simpan Lampiran Offline</em>, pratinjau aman, dan <em>Hapus Salinan Cloud</em> didukung penuh.</li>
                             </ul>
                         </div>
 
@@ -186,35 +186,34 @@ export const psbPanduan: PanduanSectionData = {
                         <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 space-y-2">
                             <div className="flex items-center justify-between">
                                 <strong className="text-emerald-950 font-bold flex items-center gap-1.5 text-xs">
-                                    <i className="bi bi-database-fill-check text-emerald-700"></i> 4. Supabase PostgreSQL + Storage
+                                    <i className="bi bi-database-fill-check text-emerald-700"></i> 4. Supabase PostgreSQL + Storage (v2)
                                 </strong>
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">SQL + Public Bucket</span>
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">SQL + Bucket Privat v2</span>
                             </div>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
-                                <li><strong>PostgreSQL + Folder Tahun Bucket:</strong> Data biodata disimpan di tabel <code>psb_submissions</code>, sedangkan berkas diunggah langsung ke <strong>Supabase Storage Bucket</strong> (default: <code>psb-berkas</code>) di dalam folder sesuai Tahun Ajaran.</li>
-                                <li><strong>Langkah Pasang:</strong> Buka <em>SQL Editor</em> di Supabase dan jalankan skrip SQL yang disediakan (otomatis membuat tabel + bucket + kebijakan RLS), lalu tempel <em>Project URL</em> dan <strong>Anon / Public Key</strong> (wajib).</li>
+                                <li><strong>RLS Ketat &amp; Bucket Privat:</strong> Jalankan Skrip SQL v2: publik (<code>anon</code>) hanya boleh <em>INSERT</em> pendaftar (dilindungi trigger rate limit 20/menit &amp; anti-bot) serta mengunggah ke bucket privat <code>psb-berkas</code> (maks. 5 MB).</li>
+                                <li><strong>Login Admin &amp; Dukungan Offline Penuh:</strong> Tempel <strong>Publishable/Anon Key</strong> (dilarang <code>sb_secret_</code>), buat akun Admin di <em>Supabase Auth</em> (matikan sign-up publik), lalu login lewat modal <strong>Koneksi Cloud</strong> untuk membaca rekap, menarik lampiran offline (<code>/authenticated/</code>), pratinjau aman, &amp; menghapus salinan cloud.</li>
                             </ul>
                         </div>
                     </div>
 
-                    {/* Peringatan Lampiran Mentah */}
+                    {/* Peringatan Lampiran Mentah & E2EE */}
                     <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-950 flex items-start gap-2.5">
                         <i className="bi bi-exclamation-triangle-fill text-amber-600 text-base shrink-0 mt-0.5"></i>
                         <div className="leading-relaxed text-[11px]">
-                            <strong>Kebijakan Lampiran PSB:</strong> Berkas lampiran unggahan pendaftar (KK, akta, ijazah, pas foto) diunggah <strong>mentah (tidak dienkripsi E2EE)</strong> agar tetap terbaca langsung oleh panitia di backend/Drive. Biodata sensitif tetap terenkripsi bila E2EE diaktifkan, dan berkas di Google Drive kini disimpan privat mengikuti izin folder tujuan.
+                            <strong>Kebijakan Lampiran PSB &amp; E2EE:</strong> Berkas lampiran unggahan pendaftar (KK, akta, ijazah, pas foto) diunggah <strong>mentah (tidak dienkripsi E2EE)</strong> agar tetap terbaca langsung saat diverifikasi panitia (lalu dienkripsi lokal HKDF <code>berkas-local</code> saat ditarik ke perangkat jika E2EE aktif). Biodata &amp; isian teks dienkripsi hibrida (<code>RSA-OAEP + AES-GCM</code> + verifikasi <em>pinned fingerprint</em>), dan kiriman plaintext otomatis masuk <strong>Karantina</strong>.
                         </div>
                     </div>
 
-                    {/* Langkah Kritis GAS */}
+                    {/* Langkah Kritis GAS / Cloudflare / Supabase */}
                     <div className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 space-y-2 text-xs">
                         <h6 className="font-bold text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
-                            <i className="bi bi-list-check text-teal-700"></i> Ringkasan Pemasangan &amp; Pembaruan Keamanan GAS:
+                            <i className="bi bi-list-check text-teal-700"></i> Ringkasan Pemasangan &amp; Pembaruan Keamanan Cloud PSB:
                         </h6>
                         <ol className="list-decimal pl-4 space-y-1.5 text-gray-700 text-[11px] leading-relaxed">
-                            <li>Buka menu <strong>Koneksi Cloud</strong>, pastikan <code>PUBLIC_KEY</code> dan <code>ADMIN_KEY</code> (&ge; 32 karakter) sudah terisi, lalu salin <strong>Script GAS terbaru</strong> yang telah ditanami kedua kunci tersebut.</li>
-                            <li>Buka Google Spreadsheet panitia PSB, pilih <strong>Ekstensi &gt; Apps Script</strong>, hapus kode lama, tempel script baru, lalu simpan.</li>
-                            <li>Jika deployment baru: klik <strong>Deploy &gt; Deployment Baru &gt; Aplikasi Web</strong> (<em>Execute as: Me</em>, <em>Who has access: Anyone</em>). Jika memperbarui script lama: klik <strong>Deploy &gt; Manage deployments &gt; Edit &gt; Version: New version</strong> agar URL <code>/exec</code> tetap sama.</li>
-                            <li><strong>Setelah upgrade dari script lama:</strong> jalankan fungsi manual <code>makeExistingFilesPrivate()</code> di editor Apps Script agar berkas Drive lama tidak lagi berstatus publik, lalu <strong>terbitkan ulang formulir HTML</strong> dan uji via tombol <strong>Tes Link</strong>.</li>
+                            <li><strong>GAS v4:</strong> Isi <code>PUBLIC_KEY</code> &amp; <code>ADMIN_KEY</code> (&ge; 32 karakter, tidak boleh sama), salin skrip ke Apps Script, Deploy <em>Version: New version</em>, jalankan <code>makeExistingFilesPrivate()</code> untuk file lama, lalu terbitkan ulang HTML jika kunci publik berubah.</li>
+                            <li><strong>Cloudflare Worker v1 (D1+R2 / R2):</strong> Pasang Secret <code>PUBLIC_WRITE_KEY</code> &amp; <code>ADMIN_KEY</code> di Cloudflare Dashboard, pastikan R2 Bucket bersifat privat, tempel kode Worker v1 terbaru &amp; deploy, lalu uji di <strong>Koneksi Cloud</strong> (aplikasi otomatis memperingatkan bila Worker masih versi lama).</li>
+                            <li><strong>Supabase v2:</strong> Jalankan SQL Setup v2 di <em>SQL Editor</em> (otomatis memperbarui RLS, trigger rate limit, fungsi <code>psb_schema_version()</code>, &amp; bucket privat <code>psb-berkas</code>), nonaktifkan pendaftaran user publik di <em>Authentication &gt; Settings</em>, buat akun Admin panitia, lalu masuk lewat tombol <strong>Login Admin Supabase</strong> di modal Koneksi Cloud.</li>
                         </ol>
                     </div>
                 </div>
@@ -293,7 +292,7 @@ export const psbPanduan: PanduanSectionData = {
             title: '5. Seleksi Ujian, Pengumuman Kelulusan PDF & Arsip Surat Otomatis',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                         <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-1.5">
                             <strong className="text-gray-800 flex items-center gap-1.5 font-bold">
                                 <i className="bi bi-file-earmark-text-fill text-teal-700"></i> Formulir F-PSB &amp; Kartu Ujian (Satuan / Massal)
@@ -308,6 +307,14 @@ export const psbPanduan: PanduanSectionData = {
                             </strong>
                             <p className="text-[11px] text-gray-600 leading-relaxed">
                                 Klik tombol <strong>Pengumuman (PDF)</strong> untuk menerbitkan daftar resmi kategori <em>Diterima</em>, <em>Cadangan</em>, dan <em>Tidak Diterima</em>. Mendukung filter Tahun Ajaran &amp; Jenjang, pengurutan ranking nilai ujian, kustomisasi catatan/petunjuk daftar ulang, serta <strong>simpan otomatis ke Arsip Surat Keluar</strong> di Modul Surat (tersinkronisasi ke Cloud).
+                            </p>
+                        </div>
+                        <div className="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-1.5">
+                            <strong className="text-indigo-950 flex items-center gap-1.5 font-bold">
+                                <i className="bi bi-table text-indigo-700"></i> Cetak Daftar Pendaftar &amp; Rekap Keuangan
+                            </strong>
+                            <p className="text-[11px] text-indigo-950/90 leading-relaxed">
+                                Klik <strong>Cetak Daftar</strong> (atau centang baris lalu klik <strong>Cetak Daftar (N)</strong>) untuk mencetak PDF maupun ekspor Excel. Tersedia sumber data <em>Sesuai Filter</em>, <strong>Hanya Santri Diterima</strong>, <em>Baris Dicentang</em>, atau <em>Semua Pendaftar</em>, lengkap dengan pilihan kolom biodata seperti di Daftar Santri serta tab <strong>Keuangan PSB</strong> (biaya pendaftaran, master biaya per jenjang, pos biaya manual, status tercatat, sisa kewajiban, dan kolom paraf kasir) untuk serah terima ringan ke Bagian Keuangan.
                             </p>
                         </div>
                     </div>
@@ -326,21 +333,21 @@ export const psbPanduan: PanduanSectionData = {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                         <div className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 space-y-1.5">
                             <strong className="text-emerald-950 font-bold flex items-center gap-1.5">
-                                <i className="bi bi-person-check-fill text-emerald-700"></i> 1. Buku Induk Santri &amp; Pengaman Lintas Jenjang
+                                <i className="bi bi-person-check-fill text-emerald-700"></i> 1. Buku Induk Santri &amp; Pengaman Duplikat Cerdas
                             </strong>
                             <ul className="list-disc pl-4 text-[11px] text-emerald-900 space-y-1">
-                                <li>Otomatis membuat data Santri Aktif, men-generate <strong>NIS berurutan</strong>, dan mencatat <code>nis</code> serta <code>santriId</code> balik ke pendaftar agar status migrasi terpantau.</li>
-                                <li><strong>Pencegahan Duplikasi &amp; Lintas Jenjang:</strong> Mendeteksi bila calon santri sudah pernah masuk ke <code>db.santri</code> (berdasar ID, NIK, NISN, atau Nama+Tgl Lahir). Jika seleksi massal mencampur pendaftar lintas jenjang, tersedia pengaturan/peringatan khusus agar jenjang dan kelas tujuan masing-masing anak tidak saling tertimpa.</li>
+                                <li>Otomatis membuat data Santri Aktif, men-generate <strong>NIS berurutan</strong>, dan mencatat <code>nis</code> serta <code>santriId</code> balik ke pendaftar secara atomik agar status migrasi &amp; rincian data tampil akurat.</li>
+                                <li><strong>Deteksi Duplikat Aman (Anti-Tertaut Keliru):</strong> Pencocokan berdasar ID, NIK, NISN, atau Nama+Tanggal Lahir. Jika nama sama tetapi tanggal lahir salah satu kosong (<code>status_nama</code>), sistem meminta konfirmasi manual agar nama umum tidak tertaut keliru. Saat duplikat persis ditautkan ke santri lama, berkas offline (<code>santriBerkas</code>) ikut dipindahkan ke santri tersebut dan lampiran yang kurang dapat ditarik otomatis.</li>
                             </ul>
                         </div>
 
                         <div className="bg-teal-50/70 p-3 rounded-xl border border-teal-200 space-y-1.5">
                             <strong className="text-teal-950 font-bold flex items-center gap-1.5">
-                                <i className="bi bi-card-list text-teal-700"></i> 2. Migrasi Data Kustom &amp; Lampiran ke Tab Data Lain
+                                <i className="bi bi-card-list text-teal-700"></i> 2. Lampiran Offline (<code>santriBerkas</code>), ZIP &amp; Hapus Cloud
                             </strong>
                             <ul className="list-disc pl-4 text-[11px] text-teal-900 space-y-1">
-                                <li>Ringkasan riwayat PSB (Nomor Registrasi, TA Masuk, Jalur Pendaftaran, Ceklis Berkas, Skor Ujian, Catatan Penguji) serta seluruh jawaban <code>customData</code> ikut disalin ke profil Santri.</li>
-                                <li>Ditampilkan rapi di <strong>Detail Santri &rarr; Tab Data Lain</strong> menggunakan label asli pertanyaan formulir lengkap dengan tombol aman untuk membuka berkas lampiran Drive/R2/Supabase.</li>
+                                <li>Ringkasan riwayat PSB &amp; <code>customData</code> tampil di <strong>Detail Santri &rarr; Tab Data Lain-lain</strong>, sedangkan lampiran digital yang disimpan ke perangkat tampil di <strong>Tab Berkas</strong> (terenkripsi lokal HKDF <code>berkas-local</code> bila E2EE aktif, dengan proteksi <em>fail-closed</em> saat terkunci).</li>
+                                <li>Gunakan tombol <strong>Simpan Lampiran</strong>, <strong>Arsip ZIP</strong>, atau <strong>Hapus Salinan Cloud</strong> di Rekap PSB (penghapusan cloud hanya diizinkan bila salinan lokal sudah <code>tersimpan</code> &amp; memiliki checksum SHA-256 valid, dan salinan lokal tetap dipertahankan).</li>
                             </ul>
                         </div>
 
@@ -406,10 +413,10 @@ export const psbPanduan: PanduanSectionData = {
                     {/* Pasca-PSB */}
                     <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 space-y-2 text-xs text-blue-950">
                         <strong className="text-blue-900 text-sm font-bold flex items-center gap-2">
-                            <i className="bi bi-info-circle-fill text-blue-600"></i> Kebijakan Penyimpanan Pasca-PSB &amp; Rotasi Tahun Baru
+                            <i className="bi bi-info-circle-fill text-blue-600"></i> Kebijakan Penyimpanan &amp; Pembersihan Cloud Pasca-PSB
                         </strong>
                         <p className="leading-relaxed text-blue-900 text-[11px]">
-                            Setelah masa PSB selesai, <strong>data pendaftar di Rekap PSB tidak mendesak untuk dihapus</strong> karena berkas berat (KK/Akta/Foto) berada di Google Drive / R2 / Supabase Storage dan data teks hanya memakan ~1–2 MB. Jika nantinya data pendaftar di Rekap PSB dihapus saat rotasi tahun baru, <strong>data santri yang sudah diterima di Buku Induk Santri tetap aman dan tidak ikut terhapus</strong>.
+                            Setelah masa PSB selesai dan seluruh pendaftar sudah ditarik: tarik semua berkas ke perangkat lewat <strong>Simpan Lampiran Offline</strong>, unduh cadangan <strong>Excel &amp; Arsip ZIP</strong>, lalu gunakan <strong>Hapus Salinan Cloud</strong> untuk mengosongkan berkas di Drive / R2 / Bucket Privat Supabase / Firebase Storage tanpa menghapus salinan offline di perangkat. Jika baris teks pendaftar di Rekap PSB atau cloud juga dibersihkan saat rotasi tahun baru, <strong>data santri yang sudah diterima di Buku Induk Santri tetap aman dan tidak ikut terhapus</strong>.
                         </p>
                     </div>
 
@@ -420,23 +427,23 @@ export const psbPanduan: PanduanSectionData = {
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-center pt-1">
                             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-1">
                                 <span className="w-5 h-5 mx-auto bg-teal-700 text-white rounded-full flex items-center justify-center text-[10px] font-bold">1</span>
-                                <strong className="text-slate-900 block text-[11px]">Terima Santri</strong>
-                                <p className="text-[10px] text-gray-500">Pastikan seluruh peserta lulus sudah dikonversi ke Santri Aktif.</p>
+                                <strong className="text-slate-900 block text-[11px]">Terima &amp; Tarik Berkas</strong>
+                                <p className="text-[10px] text-gray-500">Terima peserta lulus ke Santri Aktif &amp; jalankan <em>Simpan Lampiran</em> ke perangkat.</p>
                             </div>
                             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-1">
                                 <span className="w-5 h-5 mx-auto bg-teal-700 text-white rounded-full flex items-center justify-center text-[10px] font-bold">2</span>
-                                <strong className="text-slate-900 block text-[11px]">Kunci Arsip</strong>
-                                <p className="text-[10px] text-gray-500">Simpan ringkasan ke <em>Arsip &amp; Dokumen PSB</em> untuk komparasi multi-tahun.</p>
+                                <strong className="text-slate-900 block text-[11px]">Ekspor Excel &amp; ZIP</strong>
+                                <p className="text-[10px] text-gray-500">Unduh cadangan Excel Rekap &amp; <em>Arsip ZIP</em> berkas offline sebelum bersih-bersih.</p>
                             </div>
                             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-1">
                                 <span className="w-5 h-5 mx-auto bg-teal-700 text-white rounded-full flex items-center justify-center text-[10px] font-bold">3</span>
-                                <strong className="text-slate-900 block text-[11px]">Ekspor Excel &amp; ZIP</strong>
-                                <p className="text-[10px] text-gray-500">Unduh cadangan Excel Rekap &amp; tombol <em>Arsip ZIP</em> berkas lokal.</p>
+                                <strong className="text-slate-900 block text-[11px]">Kunci &amp; Hapus Cloud</strong>
+                                <p className="text-[10px] text-gray-500">Kunci <em>Arsip Historis PSB</em> lalu jalankan <em>Hapus Salinan Cloud</em> agar storage bersih.</p>
                             </div>
                             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-1">
                                 <span className="w-5 h-5 mx-auto bg-teal-700 text-white rounded-full flex items-center justify-center text-[10px] font-bold">4</span>
                                 <strong className="text-slate-900 block text-[11px]">Rotasi TA Baru</strong>
-                                <p className="text-[10px] text-gray-500">Ubah <em>TA PSB Aktif</em> (dan buat link GAS baru bila ingin Sheet terpisah).</p>
+                                <p className="text-[10px] text-gray-500">Ubah <em>TA PSB Aktif</em> — tab Sheet &amp; folder berkas otomatis ikut tahun baru (ganti link/kunci opsional).</p>
                             </div>
                         </div>
                     </div>

@@ -1,17 +1,23 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { PondokSettings, PsbCloudProvider } from '../../../types';
 import { useAppContext } from '../../../AppContext';
 import { extractDriveFolderId } from '../utils/psbUtils';
 import {
     buildPsbGasScriptV31,
     clearPsbGasProbeCache,
+    clearPsbSupabaseProbeCache,
+    clearPsbWorkerProbeCache,
     generatePsbAdminKey,
     generatePsbPublicKey,
     getPsbCloudProviderMeta,
+    getPsbSupabaseAdminSession,
     isPsbCloudEndpointValid,
+    isSupabaseSecretKey,
     PSB_CLOUDFLARE_D1_WORKER_SCRIPT,
     PSB_CLOUDFLARE_R2_WORKER_SCRIPT,
     PSB_SUPABASE_SQL_SETUP,
+    signInPsbSupabaseAdmin,
+    signOutPsbSupabaseAdmin,
     testPsbCloudConnection
 } from '../../../services/psbCloudService';
 
@@ -23,6 +29,8 @@ interface PsbGasConfigModalProps {
 }
 
 const PROVIDERS: PsbCloudProvider[] = ['gas', 'cloudflare_d1', 'cloudflare_r2', 'supabase'];
+const usesDualKeyProvider = (p: PsbCloudProvider): boolean =>
+    p === 'gas' || p === 'cloudflare_d1' || p === 'cloudflare_r2';
 
 export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
     isOpen,
@@ -36,10 +44,10 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
     const currentApiKey = settings.psbConfig?.cloudApiKey || '';
     const savedPub = (settings.psbConfig?.cloudPublicKey || '').trim();
     const savedAdm = (settings.psbConfig?.cloudAdminKey || '').trim();
-    const initialPublicKey = savedPub || (currentProvider === 'gas' ? generatePsbPublicKey() : '');
+    const initialPublicKey = savedPub || (usesDualKeyProvider(currentProvider) ? generatePsbPublicKey() : '');
     const initialAdminKey = (savedAdm && savedAdm !== initialPublicKey)
         ? savedAdm
-        : (currentProvider === 'gas' ? generatePsbAdminKey(initialPublicKey) : '');
+        : (usesDualKeyProvider(currentProvider) ? generatePsbAdminKey(initialPublicKey) : '');
     const currentFolderId = settings.psbConfig?.driveFolderId || '';
     const currentBucket = settings.psbConfig?.supabaseBucket || 'psb-berkas';
 
@@ -59,6 +67,24 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
     const [copiedScript, setCopiedScript] = useState(false);
     const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
+    // Supabase Admin Auth session state (disimpan hanya di memori / sessionStorage, tidak ikut sync/backup)
+    const [sbEmail, setSbEmail] = useState('');
+    const [sbPassword, setSbPassword] = useState('');
+    const [isSbAuthBusy, setIsSbAuthBusy] = useState(false);
+    const [sbAuthError, setSbAuthError] = useState<string | null>(null);
+    const [sbSessionTick, setSbSessionTick] = useState(0);
+
+    useEffect(() => {
+        const handler = () => setSbSessionTick((t) => t + 1);
+        window.addEventListener('esantri:psb-supabase-session-changed', handler);
+        return () => window.removeEventListener('esantri:psb-supabase-session-changed', handler);
+    }, []);
+
+    const activeSbSession = useMemo(
+        () => (backendProvider === 'supabase' ? getPsbSupabaseAdminSession(scriptUrl) : null),
+        [backendProvider, scriptUrl, sbSessionTick]
+    );
+
     const providerMeta = useMemo(() => getPsbCloudProviderMeta(backendProvider), [backendProvider]);
 
     const setupScriptCode = useMemo(() => {
@@ -76,7 +102,7 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
     }, [backendProvider, cleanDriveFolderId, cloudPublicKey, cloudAdminKey]);
 
     const hasUnsavedKeyChanges =
-        backendProvider === 'gas' &&
+        usesDualKeyProvider(backendProvider) &&
         (cloudPublicKey.trim() !== savedPub || cloudAdminKey.trim() !== savedAdm);
 
     if (!isOpen) return null;
@@ -129,13 +155,20 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
             );
             return;
         }
-        if (backendProvider === 'supabase' && trimmed && !cloudApiKey.trim()) {
-            showToast('Supabase Anon / Public Key wajib diisi.', 'error');
-            return;
+        if (backendProvider === 'supabase' && trimmed) {
+            if (!cloudApiKey.trim()) {
+                showToast('Supabase Anon / Publishable Key wajib diisi.', 'error');
+                return;
+            }
+            if (isSupabaseSecretKey(cloudApiKey)) {
+                showToast('Dilarang memakai sb_secret_ key! Gunakan Anon / Publishable Key lalu Login Admin Supabase.', 'error');
+                return;
+            }
         }
-        if (backendProvider === 'gas') {
+        if (usesDualKeyProvider(backendProvider)) {
+            const pubLabel = backendProvider === 'gas' ? 'PUBLIC_KEY' : 'PUBLIC_WRITE_KEY';
             if (!cleanPub) {
-                showToast('Kunci Kirim Publik (PUBLIC_KEY) wajib diisi untuk GAS.', 'error');
+                showToast(`Kunci Kirim Publik (${pubLabel}) wajib diisi untuk ${providerMeta.name}.`, 'error');
                 return;
             }
             if (cleanAdm.length < 32) {
@@ -143,7 +176,7 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                 return;
             }
             if (cleanAdm === cleanPub) {
-                showToast('ADMIN_KEY tidak boleh sama dengan PUBLIC_KEY.', 'error');
+                showToast(`ADMIN_KEY tidak boleh sama dengan ${pubLabel}.`, 'error');
                 return;
             }
         }
@@ -170,6 +203,8 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
 
             await onUpdateSettings(updatedSettings);
             clearPsbGasProbeCache(trimmed || undefined);
+            clearPsbWorkerProbeCache(trimmed || undefined);
+            clearPsbSupabaseProbeCache(trimmed || undefined);
             showToast(`Konfigurasi Cloud PSB (${providerMeta.name}) berhasil disimpan!`, 'success');
             onClose();
         } catch (e: any) {
@@ -246,10 +281,10 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                                         type="button"
                                         onClick={() => {
                                             setBackendProvider(pid);
-                                            if (pid === 'gas') {
+                                            if (usesDualKeyProvider(pid)) {
                                                 const pub = cloudPublicKey.trim() || generatePsbPublicKey();
                                                 if (!cloudPublicKey.trim()) setCloudPublicKey(pub);
-                                                if (!cloudAdminKey.trim()) setCloudAdminKey(generatePsbAdminKey(pub));
+                                                if (!cloudAdminKey.trim() || cloudAdminKey.trim() === pub) setCloudAdminKey(generatePsbAdminKey(pub));
                                             }
                                             setTestResult(null);
                                         }}
@@ -323,18 +358,39 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                         </div>
                     )}
 
-                    {/* GAS Dual-Key Security Inputs */}
-                    {backendProvider === 'gas' && (
+                    {/* Legacy Cloudflare API Key Transition Banner */}
+                    {(backendProvider === 'cloudflare_d1' || backendProvider === 'cloudflare_r2') && cloudApiKey.trim() !== '' && (
+                        <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-950">
+                            <div className="flex-1 min-w-[200px] leading-snug">
+                                <strong>Token Worker Lama (<code>API_KEY</code>) terdeteksi.</strong> Token ini hanya dipertahankan sementara untuk kompatibilitas Worker versi lama. Setelah Anda deploy kode Worker v1 dengan Dual Key di bawah, klik <em>Hapus Key Lama</em>.
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setCloudApiKey('');
+                                    setTestResult(null);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 shrink-0 cursor-pointer"
+                            >
+                                Hapus Key Lama
+                            </button>
+                        </div>
+                    )}
+
+                    {/* GAS & Cloudflare Dual-Key Security Inputs */}
+                    {usesDualKeyProvider(backendProvider) && (
                         <div className="p-3.5 rounded-xl border border-teal-200 bg-teal-50/40 space-y-3">
                             <div className="flex items-center gap-1.5 font-bold text-teal-950 text-xs">
                                 <i className="bi bi-shield-lock-fill text-teal-700"></i>
-                                <span>Dua Kunci Keamanan GAS (Kunci Kirim Publik &amp; Kunci Admin)</span>
+                                <span>
+                                    Dua Kunci Keamanan {backendProvider === 'gas' ? 'GAS' : 'Cloudflare Worker'} (Kunci Kirim Publik &amp; Kunci Admin)
+                                </span>
                             </div>
 
                             <div>
                                 <div className="flex items-center justify-between mb-1">
                                     <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
-                                        1. Kunci Kirim Publik (PUBLIC_KEY)
+                                        1. Kunci Kirim Publik ({backendProvider === 'gas' ? 'PUBLIC_KEY' : 'PUBLIC_WRITE_KEY'})
                                     </label>
                                     <button
                                         type="button"
@@ -362,7 +418,9 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                                     className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-hidden bg-white"
                                 />
                                 <p className="text-[11px] text-gray-600 mt-1 leading-snug">
-                                    Tertanam di file HTML formulir PSB (<strong>bukan rahasia</strong> — berfungsi sebagai anti-penyalahgunaan &amp; sarana rotasi). Hanya boleh untuk mengirim pendaftaran baru. Jika diubah, salin ulang script &amp; <strong>terbitkan ulang formulir HTML</strong>.
+                                    {backendProvider === 'gas'
+                                        ? <>Tertanam di file HTML formulir PSB (<strong>bukan rahasia</strong> — berfungsi sebagai anti-penyalahgunaan &amp; sarana rotasi). Hanya boleh untuk mengirim pendaftaran baru. Jika diubah, salin ulang script &amp; <strong>terbitkan ulang formulir HTML</strong>.</>
+                                        : <>Tertanam di file HTML formulir PSB (<strong>bukan rahasia</strong> — hanya untuk POST pendaftaran baru). Wajib diset sebagai Secret <code>PUBLIC_WRITE_KEY</code> di Cloudflare Worker &gt; Settings &gt; Variables and Secrets. Jika diubah, <strong>terbitkan ulang formulir HTML</strong>.</>}
                                 </p>
                             </div>
 
@@ -403,7 +461,10 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                                     </button>
                                 </div>
                                 <p className="text-[11px] text-rose-800 mt-1 leading-snug">
-                                    <strong>RAHASIA:</strong> Hanya disimpan lokal di perangkat Admin &amp; Script Properties GAS. Tidak pernah masuk ke HTML formulir publik. Wajib untuk menarik data &amp; mengunduh lampiran (akses ditolak jika kosong).
+                                    <strong>RAHASIA:</strong>{' '}
+                                    {backendProvider === 'gas'
+                                        ? 'Hanya disimpan lokal di perangkat Admin & Script Properties GAS. Tidak pernah masuk ke HTML formulir publik. Wajib untuk menarik data & mengunduh lampiran (akses ditolak jika kosong).'
+                                        : 'Hanya disimpan lokal di perangkat Admin & Cloudflare Worker Secret (ADMIN_KEY). Tidak pernah masuk ke HTML formulir publik. Wajib untuk menarik data, mengunduh, & menghapus berkas privat di R2.'}
                                 </p>
                             </div>
                         </div>
@@ -440,22 +501,130 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                         </div>
                     )}
 
-                    {/* Conditional Supabase Storage Bucket */}
+                    {/* Conditional Supabase Storage Bucket + Admin Auth Login */}
                     {providerMeta.usesSupabaseBucket && (
-                        <div>
-                            <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-                                Nama Bucket Supabase Storage
-                            </label>
-                            <input
-                                type="text"
-                                value={supabaseBucket}
-                                onChange={(e) => setSupabaseBucket(e.target.value)}
-                                placeholder="psb-berkas"
-                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-hidden bg-white"
-                            />
-                            <p className="text-[11px] text-gray-500 mt-1">
-                                Default: <code>psb-berkas</code> (otomatis dibuat saat menjalankan SQL Setup di bawah).
-                            </p>
+                        <div className="space-y-3">
+                            <div>
+                                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                                    Nama Bucket Supabase Storage (Privat)
+                                </label>
+                                <input
+                                    type="text"
+                                    value={supabaseBucket}
+                                    onChange={(e) => setSupabaseBucket(e.target.value)}
+                                    placeholder="psb-berkas"
+                                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-hidden bg-white"
+                                />
+                                <p className="text-[11px] text-gray-500 mt-1">
+                                    Default: <code>psb-berkas</code> (otomatis dibuat sebagai bucket <strong>privat</strong> oleh SQL Setup v2 di bawah).
+                                </p>
+                            </div>
+
+                            <div className="p-3.5 rounded-xl border border-teal-200 bg-teal-50/40 space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 font-bold text-teal-950 text-xs">
+                                        <i className="bi bi-person-badge-fill text-teal-700"></i>
+                                        <span>Sesi Login Admin Supabase (Tarik Data &amp; Berkas)</span>
+                                    </div>
+                                    {activeSbSession && (
+                                        <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">
+                                            Aktif
+                                        </span>
+                                    )}
+                                </div>
+
+                                {activeSbSession ? (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-emerald-200 rounded-xl p-2.5">
+                                        <div className="min-w-0">
+                                            <div className="text-[11px] font-bold text-emerald-900 truncate">
+                                                Login sebagai: {activeSbSession.email}
+                                            </div>
+                                            <div className="text-[10px] text-gray-500">
+                                                Token sesi hanya tersimpan sementara di browser ini (tidak ikut sinkronisasi/cadangan).
+                                            </div>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            disabled={isSbAuthBusy}
+                                            onClick={async () => {
+                                                setIsSbAuthBusy(true);
+                                                setSbAuthError(null);
+                                                try {
+                                                    await signOutPsbSupabaseAdmin(scriptUrl, cloudApiKey);
+                                                    setTestResult(null);
+                                                    showToast('Sesi Admin Supabase ditutup.', 'info');
+                                                } finally {
+                                                    setIsSbAuthBusy(false);
+                                                }
+                                            }}
+                                            className="px-2.5 py-1.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                                        >
+                                            {isSbAuthBusy ? 'Keluar...' : 'Keluar Sesi'}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <input
+                                                type="email"
+                                                value={sbEmail}
+                                                onChange={(e) => {
+                                                    setSbEmail(e.target.value);
+                                                    setSbAuthError(null);
+                                                }}
+                                                placeholder="Email admin (di Authentication > Users)"
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-hidden"
+                                            />
+                                            <input
+                                                type="password"
+                                                value={sbPassword}
+                                                onChange={(e) => {
+                                                    setSbPassword(e.target.value);
+                                                    setSbAuthError(null);
+                                                }}
+                                                placeholder="Kata sandi admin Supabase"
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-hidden"
+                                            />
+                                        </div>
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <p className="text-[11px] text-gray-600 leading-snug flex-1 min-w-[200px]">
+                                                Buat akun panitia di <strong>Supabase &gt; Authentication &gt; Users</strong> dan matikan <em>Allow new users to sign up</em>. Token login tidak pernah disimpan ke sinkronisasi cloud atau cadangan JSON.
+                                            </p>
+                                            <button
+                                                type="button"
+                                                disabled={isSbAuthBusy || !scriptUrl.trim() || !cloudApiKey.trim()}
+                                                onClick={async () => {
+                                                    setIsSbAuthBusy(true);
+                                                    setSbAuthError(null);
+                                                    try {
+                                                        const sess = await signInPsbSupabaseAdmin({
+                                                            endpointUrl: scriptUrl,
+                                                            apiKey: cloudApiKey,
+                                                            email: sbEmail,
+                                                            password: sbPassword,
+                                                        });
+                                                        setSbPassword('');
+                                                        setTestResult(null);
+                                                        showToast(`Berhasil login Admin Supabase (${sess.email})!`, 'success');
+                                                    } catch (err: any) {
+                                                        setSbAuthError(err?.message || 'Login Admin Supabase gagal.');
+                                                    } finally {
+                                                        setIsSbAuthBusy(false);
+                                                    }
+                                                }}
+                                                className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                                            >
+                                                {isSbAuthBusy ? 'Memverifikasi...' : 'Login Admin Supabase'}
+                                            </button>
+                                        </div>
+                                        {sbAuthError && (
+                                            <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-900">
+                                                {sbAuthError}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     )}
 
@@ -483,7 +652,7 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                         {hasUnsavedKeyChanges && (
                             <div className="p-2.5 rounded-xl border border-amber-200 bg-amber-50 text-[11px] text-amber-900 leading-snug">
                                 <i className="bi bi-exclamation-triangle-fill text-amber-600 mr-1.5"></i>
-                                Kunci GAS di form ini <strong>belum tersimpan</strong> ke pengaturan aplikasi. Setelah <strong>Test Koneksi</strong> berhasil (atau sebelum menutup jendela), pastikan klik <strong>Simpan Konfigurasi</strong> agar kunci tidak berubah lagi saat modal dibuka ulang.
+                                Kunci {backendProvider === 'gas' ? 'GAS' : 'Cloudflare Worker'} di form ini <strong>belum tersimpan</strong> ke pengaturan aplikasi. Setelah <strong>Test Koneksi</strong> berhasil (atau sebelum menutup jendela), pastikan klik <strong>Simpan Konfigurasi</strong> agar kunci tidak berubah lagi saat modal dibuka ulang.
                             </div>
                         )}
 
@@ -516,6 +685,37 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
 
                         {showScriptBox && (
                             <div className="mt-2 space-y-2">
+                                {backendProvider === 'supabase' && (
+                                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed space-y-1">
+                                        <strong>Setup / Pembaruan Supabase PSB (Aman v2):</strong>
+                                        <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+                                            <li>Jalankan SQL di bawah via <strong>Supabase &gt; SQL Editor &gt; New Query</strong> (membuat RLS ketat, rate limit 20/menit, fungsi versi skema <code>psb_schema_version</code>, dan bucket <strong>privat</strong> <code>psb-berkas</code>).</li>
+                                            <li>Buka <strong>Authentication &gt; Settings</strong> &gt; nonaktifkan <em>&ldquo;Allow new users to sign up&rdquo;</em> agar publik tidak bisa mendaftar akun sendiri.</li>
+                                            <li>Buka <strong>Authentication &gt; Users &gt; Add user</strong> untuk membuat akun email+password khusus panitia PSB, lalu login di kolom Sesi Admin di atas.</li>
+                                        </ol>
+                                    </div>
+                                )}
+                                {backendProvider === 'cloudflare_d1' && (
+                                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed space-y-1">
+                                        <strong>Setup Cloudflare Worker D1 + R2 (Terharden v1):</strong>
+                                        <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+                                            <li>Buat <strong>D1 Database</strong> (<code>db_psb</code>) dan jalankan query SQL <code>CREATE TABLE psb_submissions</code> pada baris atas kode Worker di bawah.</li>
+                                            <li>Buat <strong>R2 Bucket</strong> (tetap <strong>Privat</strong>, misal <code>psb-berkas</code> — jangan aktifkan Public Access).</li>
+                                            <li>Di Worker Settings &gt; Bindings &amp; Variables: pasang D1 <code>DB</code>, R2 <code>R2_BUCKET</code>, dua Secret wajib <code>PUBLIC_WRITE_KEY</code> dan <code>ADMIN_KEY</code> (salin dari kolom di atas), serta opsional binding <code>RATE_LIMITER</code>.</li>
+                                            <li>Deploy Worker, tempel URL <code>*.workers.dev</code> ke kolom di atas, lalu klik <strong>Simpan Konfigurasi</strong> &amp; terbitkan ulang formulir HTML.</li>
+                                        </ol>
+                                    </div>
+                                )}
+                                {backendProvider === 'cloudflare_r2' && (
+                                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed space-y-1">
+                                        <strong>Setup Cloudflare Worker R2 Only (Terharden v1):</strong>
+                                        <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+                                            <li>Buat 1 <strong>R2 Bucket</strong> baru (tetap <strong>Privat</strong>, jangan aktifkan r2.dev/Public Access).</li>
+                                            <li>Buat Worker, tempel kode di bawah, lalu di Settings &gt; Bindings &amp; Variables pasang R2 <code>R2_BUCKET</code>, Secret <code>PUBLIC_WRITE_KEY</code> dan <code>ADMIN_KEY</code> (harus berbeda, salin dari kolom di atas), serta opsional <code>RATE_LIMITER</code>.</li>
+                                            <li>Deploy Worker, tempel URL <code>*.workers.dev</code> di atas, klik <strong>Simpan Konfigurasi</strong> &amp; terbitkan ulang formulir HTML.</li>
+                                        </ol>
+                                    </div>
+                                )}
                                 {backendProvider === 'gas' && (
                                     <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed space-y-1.5">
                                         <div>
@@ -528,7 +728,7 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                                             </ol>
                                         </div>
                                         <div>
-                                            <strong>Catatan Lampiran:</strong> Berkas lampiran PSB (KK, akta, ijazah, pas foto) diunggah mentah (tidak dienkripsi E2EE) agar tetap dapat dibuka di Google Drive/backend panitia.
+                                            <strong>Catatan Lintas Tahun &amp; Lampiran:</strong> 1 URL GAS yang sama bisa terus dipakai untuk tahun ajaran berikutnya—tab Sheet (<code>Nama Formulir (2026-2027)</code>) &amp; folder Drive (<code>berkas-psb-&lt;tahun&gt;</code>) otomatis dipisah per tahun ajaran (membuat Spreadsheet baru hanya opsional jika ingin memisah file). Berkas lampiran PSB diunggah mentah agar tetap dapat dibuka di Google Drive/backend panitia.
                                         </div>
                                     </div>
                                 )}

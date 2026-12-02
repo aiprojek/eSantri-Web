@@ -29,13 +29,17 @@ export const getKopIdentityLines = (settings: PondokSettings): string[] => {
     return items;
 };
 
-export const PrintHeader: React.FC<{ settings: PondokSettings; title?: string; compact?: boolean }> = ({ settings, title, compact = false }) => {
-    const kopIdentityItems = getKopIdentityLines(settings);
-    const contactItems = [
+export const getKopContactItems = (settings: PondokSettings): string[] => {
+    return [
         settings.telepon?.trim() && settings.showTeleponInKop !== false ? `Telp: ${settings.telepon.trim()}` : '',
         settings.email?.trim() && settings.showEmailInKop !== false ? `Email: ${settings.email.trim()}` : '',
         settings.website?.trim() && settings.showWebsiteInKop !== false ? `Website: ${settings.website.trim()}` : '',
     ].filter(Boolean);
+};
+
+export const PrintHeader: React.FC<{ settings: PondokSettings; title?: string; compact?: boolean }> = ({ settings, title, compact = false }) => {
+    const kopIdentityItems = getKopIdentityLines(settings);
+    const contactItems = getKopContactItems(settings);
 
     return (
         <div className={compact ? "mb-2" : "mb-4"}>

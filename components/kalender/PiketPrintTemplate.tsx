@@ -1,6 +1,7 @@
 import React from 'react';
 import { PondokSettings, PiketSchedule, Santri, PiketPrintConfig } from '../../types';
 import { formatDate, getHijriDate, formatLocalDate, resolveTempatPesantren, toArabicNumerals } from '../../utils/formatters';
+import { getKopContactItems, getKopIdentityLines } from '../common/PrintHeader';
 
 interface PiketPrintTemplateProps {
     settings: PondokSettings;
@@ -78,28 +79,53 @@ export const PiketPrintTemplate: React.FC<PiketPrintTemplateProps> = ({
             `}</style>
 
             {/* Kop Surat */}
-            <div className="flex items-center gap-4 border-b-2 border-gray-800 pb-2.5 mb-3">
-                {(settings.logoPonpesUrl || settings.logoYayasanUrl) && (
-                    <img
-                        src={settings.logoPonpesUrl || settings.logoYayasanUrl}
-                        alt="Logo"
-                        className="w-14 h-14 object-contain shrink-0"
-                    />
-                )}
-                <div className="flex-1 text-center">
-                    <h1 className="text-lg font-bold uppercase tracking-wider text-gray-900 leading-tight">
-                        {settings.namaPonpes || 'PONDOK PESANTREN'}
-                    </h1>
-                    <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
-                        {settings.alamat || 'Alamat Pesantren'}
-                    </p>
-                    {settings.telepon && (
-                        <p className="text-[10px] text-gray-500">
-                            Telp / Kontak: {settings.telepon}
-                        </p>
-                    )}
-                </div>
-            </div>
+            {(() => {
+                const kopIdentityItems = getKopIdentityLines(settings);
+                const kopContactItems = getKopContactItems(settings);
+                return (
+                    <div className="flex items-center gap-4 border-b-2 border-gray-800 pb-2.5 mb-3">
+                        {(settings.logoYayasanUrl || settings.logoPonpesUrl) && (
+                            <img
+                                src={settings.logoYayasanUrl || settings.logoPonpesUrl}
+                                alt="Logo"
+                                className="w-14 h-14 object-contain shrink-0"
+                                referrerPolicy="no-referrer"
+                            />
+                        )}
+                        <div className="flex-1 text-center">
+                            {settings.namaYayasan && (
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-600 leading-tight">
+                                    {settings.namaYayasan}
+                                </p>
+                            )}
+                            <h1 className="text-lg font-bold uppercase tracking-wider text-gray-900 leading-tight">
+                                {settings.namaPonpes || 'PONDOK PESANTREN'}
+                            </h1>
+                            {kopIdentityItems.length > 0 && (
+                                <p className="text-[10px] font-semibold text-gray-700 mt-0.5">
+                                    {kopIdentityItems.join(' | ')}
+                                </p>
+                            )}
+                            <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
+                                {settings.alamat || 'Alamat Pesantren'}
+                            </p>
+                            {kopContactItems.length > 0 && (
+                                <p className="text-[10px] text-gray-500">
+                                    {kopContactItems.join(' | ')}
+                                </p>
+                            )}
+                        </div>
+                        {settings.logoYayasanUrl && settings.logoPonpesUrl && (
+                            <img
+                                src={settings.logoPonpesUrl}
+                                alt="Logo Pondok"
+                                className="w-14 h-14 object-contain shrink-0"
+                                referrerPolicy="no-referrer"
+                            />
+                        )}
+                    </div>
+                );
+            })()}
 
             {/* Judul & Periode */}
             <div className="text-center my-2">

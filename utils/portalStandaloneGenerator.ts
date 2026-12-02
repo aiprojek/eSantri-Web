@@ -1,5 +1,6 @@
 import { PondokSettings, PortalConfig } from '../types';
 import { encodePortalKey, PORTAL_CIPHER_KEY } from '../services/portalGasService';
+import { isSupabaseSecretKey } from '../services/psbCloudService';
 import { buildStandalonePortalCryptoJsHelper } from '../services/e2eeService';
 import { activeFirebaseConfig, isFirebaseClientConfigReady } from '../firebaseApp';
 import { auth as firebaseAuth } from '../firebaseAuth';
@@ -18,6 +19,11 @@ export const generateStandalonePortalHtml = (settings: PondokSettings, portalCon
     const portalId = (portalConfig.portalId || 'default-portal').trim();
     const gasEndpoint = (portalConfig.gasEndpoint || '').trim();
     const gasPublicKey = (portalConfig.gasPublicKey || portalConfig.gasApiKey || '').trim();
+    const rawSupabaseKey = (portalConfig.supabaseAnonKey || '').trim();
+    if (portalConfig.provider === 'supabase' && isSupabaseSecretKey(rawSupabaseKey)) {
+        throw new Error('Dilarang memasukkan sb_secret_ key ke HTML Mandiri! Gunakan Publishable / Anon Public Key.');
+    }
+    const safeSupabaseAnonKey = isSupabaseSecretKey(rawSupabaseKey) ? '' : rawSupabaseKey;
     const firebaseDocId = (settings.cloudSyncConfig?.firebasePairedTenantId || firebaseAuth?.currentUser?.uid || portalId).trim();
     const embeddedFirebaseConfig = isFirebaseClientConfigReady && portalConfig.provider === 'firebase'
         ? {
@@ -226,7 +232,7 @@ ${buildStandalonePortalCryptoJsHelper()}
           firebaseConfig: embeddedFirebaseConfig,
           cloudflareWorkerUrl: portalConfig.cloudflareWorkerUrl || '',
           supabaseUrl: portalConfig.supabaseUrl || '',
-          supabaseAnonKey: portalConfig.supabaseAnonKey || '',
+          supabaseAnonKey: safeSupabaseAnonKey,
           supabaseTable: portalConfig.supabaseTable || 'portal_data',
           e2eePortal: Boolean(settings.e2eeConfig?.enabled && settings.e2eeConfig?.modules?.portal),
           portalRequirePin: Boolean(portalConfig.portalRequirePin),
@@ -373,6 +379,18 @@ ${buildStandalonePortalCryptoJsHelper()}
           }
         }
 
+        function buildSbHeaders(apiKey, extraHeaders) {
+          var h = extraHeaders ? Object.assign({}, extraHeaders) : {};
+          var k = String(apiKey || "").trim();
+          if (k) {
+            h["apikey"] = k;
+            if (k.indexOf("eyJ") === 0) {
+              h["Authorization"] = "Bearer " + k;
+            }
+          }
+          return h;
+        }
+
         // 1. Cloudflare Worker
         if (__PORTAL_META__.provider === "cloudflare" && __PORTAL_META__.cloudflareWorkerUrl) {
           try {
@@ -382,7 +400,7 @@ ${buildStandalonePortalCryptoJsHelper()}
               const json = await res.json();
               if (json && json.settings) {
                 state.settings = json.settings;
-                state.updatedAt = json.updatedAt || "";
+                state.updatedAt = json.updatedAt || json.syncedAt || "";
                 state.syncStatus = "Terhubung (Cloudflare Worker)";
                 if (state.settings.portalConfig && state.settings.portalConfig.theme) {
                   applyTheme(state.settings.portalConfig.theme);
@@ -396,29 +414,53 @@ ${buildStandalonePortalCryptoJsHelper()}
           }
         }
 
-        // 2. Supabase
+        // 2. Supabase (prioritaskan RPC v2 get_portal_public_info, fallback ke legacy v1)
         if (__PORTAL_META__.provider === "supabase" && __PORTAL_META__.supabaseUrl && __PORTAL_META__.supabaseAnonKey) {
           try {
             const sbUrl = __PORTAL_META__.supabaseUrl.replace(/\/+$/, "");
-            const tbl = __PORTAL_META__.supabaseTable || "portal_data";
-            const res = await fetch(sbUrl + "/rest/v1/" + tbl + "?portal_id=eq." + encodeURIComponent(__PORTAL_META__.portalId) + "&select=payload,updated_at", {
-              headers: {
-                "apikey": __PORTAL_META__.supabaseAnonKey,
-                "Authorization": "Bearer " + __PORTAL_META__.supabaseAnonKey
-              }
+            const sbKey = __PORTAL_META__.supabaseAnonKey;
+            let tryLegacySb = false;
+            const rpcRes = await fetch(sbUrl + "/rest/v1/rpc/get_portal_public_info", {
+              method: "POST",
+              headers: buildSbHeaders(sbKey, { "Content-Type": "application/json" }),
+              body: JSON.stringify({ p_portal_id: __PORTAL_META__.portalId })
             });
-            if (res.ok) {
-              const rows = await res.json();
-              if (Array.isArray(rows) && rows[0] && rows[0].payload) {
-                state.settings = rows[0].payload.settings || state.settings;
-                state.santriSummaryFallback = rows[0].payload.santriSummary || [];
-                state.updatedAt = rows[0].updated_at || "";
-                state.syncStatus = "Terhubung (Supabase)";
+            if (rpcRes.ok) {
+              const rpcJson = await rpcRes.json();
+              if (rpcJson && rpcJson.success && rpcJson.settings) {
+                state.settings = rpcJson.settings;
+                state.updatedAt = rpcJson.updatedAt || "";
+                state.syncStatus = "Terhubung (Supabase v2)";
                 if (state.settings.portalConfig && state.settings.portalConfig.theme) {
                   applyTheme(state.settings.portalConfig.theme);
                 }
                 render();
                 return;
+              }
+            } else {
+              const errRpcTxt = await rpcRes.text().catch(function() { return ""; });
+              if (rpcRes.status === 404 || errRpcTxt.indexOf("PGRST202") !== -1) {
+                tryLegacySb = true;
+              }
+            }
+            if (tryLegacySb) {
+              const tbl = __PORTAL_META__.supabaseTable || "portal_data";
+              const res = await fetch(sbUrl + "/rest/v1/" + tbl + "?portal_id=eq." + encodeURIComponent(__PORTAL_META__.portalId) + "&select=payload,updated_at", {
+                headers: buildSbHeaders(sbKey)
+              });
+              if (res.ok) {
+                const rows = await res.json();
+                if (Array.isArray(rows) && rows[0] && rows[0].payload) {
+                  state.settings = rows[0].payload.settings || state.settings;
+                  state.santriSummaryFallback = rows[0].payload.santriSummary || [];
+                  state.updatedAt = rows[0].updated_at || "";
+                  state.syncStatus = "Terhubung (Supabase)";
+                  if (state.settings.portalConfig && state.settings.portalConfig.theme) {
+                    applyTheme(state.settings.portalConfig.theme);
+                  }
+                  render();
+                  return;
+                }
               }
             }
           } catch (e) {
@@ -689,7 +731,57 @@ ${buildStandalonePortalCryptoJsHelper()}
             }
           }
 
-          // 3. Fallback jika data santri tersemat (Supabase / Standalone / GAS v1 / Legacy Firebase)
+          // 2c. Supabase v2 Server-Side RPC Login (tanpa bulk list)
+          if (__PORTAL_META__.provider === "supabase" && __PORTAL_META__.supabaseUrl && __PORTAL_META__.supabaseAnonKey) {
+            var sbUrlLogin = __PORTAL_META__.supabaseUrl.replace(/\\/+$/, "");
+            var sbKeyLogin = String(__PORTAL_META__.supabaseAnonKey || "").trim();
+            var sbHdrs = { "apikey": sbKeyLogin, "Content-Type": "application/json" };
+            if (sbKeyLogin.indexOf("eyJ") === 0) sbHdrs["Authorization"] = "Bearer " + sbKeyLogin;
+            var sbAttempts = authHashes.map(function(h) { return { n: h, d: "e2ee" }; });
+            if (!__PORTAL_META__.e2eePortal) {
+              sbAttempts.push({ n: nis, d: dob });
+            }
+            for (var si = 0; si < sbAttempts.length; si++) {
+              var sa = sbAttempts[si];
+              var resSbLogin = await fetch(sbUrlLogin + "/rest/v1/rpc/login_santri_portal", {
+                method: "POST",
+                headers: sbHdrs,
+                body: JSON.stringify({
+                  p_portal_id: pid,
+                  p_nis: sa.n,
+                  p_dob: sa.d,
+                  p_pin_auth_hash: pinAuthHash || ""
+                })
+              });
+              if (resSbLogin.status === 429) {
+                throw new Error("Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit.");
+              }
+              if (!resSbLogin.ok) {
+                var sbErrTxt = await resSbLogin.text().catch(function() { return ""; });
+                if (sbErrTxt.indexOf("Terlalu banyak") !== -1) {
+                  throw new Error("Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit.");
+                }
+                if (resSbLogin.status === 404 || sbErrTxt.indexOf("PGRST202") !== -1) {
+                  break;
+                }
+                continue;
+              }
+              var jsonSbLogin = await resSbLogin.json();
+              if (jsonSbLogin && jsonSbLogin.success && jsonSbLogin.santri) {
+                var decSb = await maybeDecrypt(jsonSbLogin.santri, pid);
+                if (decSb) {
+                  clearLoginBackoff();
+                  if (state.rememberNis) localStorage.setItem("esantri_saved_nis", state.nisInput);
+                  state.loggedInSantri = decSb;
+                  state.isLoggingIn = false;
+                  render();
+                  return;
+                }
+              }
+            }
+          }
+
+          // 3. Fallback jika data santri tersemat (Standalone / Supabase v1 / GAS v1 / Legacy Firebase)
           var matched = (state.santriSummaryFallback || []).find(function(s) {
             if (s && s.__e2eePortal === 1) {
               return authHashes.indexOf(s.nis) !== -1;

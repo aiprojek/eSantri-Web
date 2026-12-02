@@ -32,19 +32,19 @@ export const getPsbCloudProviderMeta = (
                 name: 'Cloudflare D1 + R2',
                 shortName: 'CF D1+R2',
                 storageLabel: 'Cloudflare D1 SQLite',
-                attachmentLabel: 'Cloudflare R2 Bucket',
+                attachmentLabel: 'Cloudflare R2 Bucket (Privat)',
                 endpointLabel: 'URL Cloudflare Worker PSB (D1 + R2)',
                 endpointPlaceholder: 'https://psb-api.namapondok.workers.dev',
                 requiresApiKey: false,
-                supportsApiKey: true,
-                apiKeyLabel: 'Worker API Key / Secret (Opsional)',
-                apiKeyPlaceholder: 'Kosongkan jika publik, atau isi X-API-Key Worker',
-                apiKeyHelp: 'Jika Worker memakai env API_KEY untuk keamanan, isi token yang sama agar formulir HTML dan Rekap eSantri terautentikasi.',
+                supportsApiKey: false,
+                apiKeyLabel: 'Worker Secret (Gunakan Dual Key: PUBLIC_WRITE_KEY & ADMIN_KEY)',
+                apiKeyPlaceholder: '',
+                apiKeyHelp: 'Keamanan Worker D1+R2 v1 memakai 2 kunci terpisah: PUBLIC_WRITE_KEY untuk formulir HTML & ADMIN_KEY untuk Admin eSantri Web.',
                 usesDriveFolder: false,
                 usesSupabaseBucket: false,
                 scriptButtonLabel: 'Kode Worker Cloudflare D1 + R2 & Panduan',
-                scriptBadge: 'CF Worker D1+R2',
-                helperSummary: 'Data teks pendaftar masuk ke tabel SQLite Cloudflare D1; berkas upload (KK/Akta/Foto) disimpan langsung ke Cloudflare R2 Bucket.'
+                scriptBadge: 'CF Worker D1+R2 v1 (Privat)',
+                helperSummary: 'Data teks pendaftar masuk ke tabel SQLite Cloudflare D1; berkas upload (KK/Akta/Foto) disimpan langsung ke Cloudflare R2 Bucket privat.'
             };
         case 'cloudflare_r2':
             return {
@@ -52,19 +52,19 @@ export const getPsbCloudProviderMeta = (
                 name: 'Cloudflare R2',
                 shortName: 'CF R2',
                 storageLabel: 'Cloudflare R2 Object Storage',
-                attachmentLabel: 'Cloudflare R2 Bucket',
+                attachmentLabel: 'Cloudflare R2 Bucket (Privat)',
                 endpointLabel: 'URL Cloudflare Worker R2 PSB',
                 endpointPlaceholder: 'https://psb-r2.namapondok.workers.dev',
                 requiresApiKey: false,
-                supportsApiKey: true,
-                apiKeyLabel: 'Worker API Key / Secret (Opsional)',
-                apiKeyPlaceholder: 'Kosongkan jika publik, atau isi X-API-Key Worker',
-                apiKeyHelp: 'Opsional. Isi jika Worker diproteksi dengan environment variable API_KEY.',
+                supportsApiKey: false,
+                apiKeyLabel: 'Worker Secret (Gunakan Dual Key: PUBLIC_WRITE_KEY & ADMIN_KEY)',
+                apiKeyPlaceholder: '',
+                apiKeyHelp: 'Keamanan Worker R2 v1 memakai 2 kunci terpisah: PUBLIC_WRITE_KEY untuk formulir HTML & ADMIN_KEY untuk Admin eSantri Web.',
                 usesDriveFolder: false,
                 usesSupabaseBucket: false,
                 scriptButtonLabel: 'Kode Worker Cloudflare R2 & Panduan',
-                scriptBadge: 'CF Worker R2 Only',
-                helperSummary: 'Tanpa database SQL terpisah: data pendaftar & seluruh berkas lampiran disimpan langsung di 1 Bucket Cloudflare R2 (Gratis 10 GB/bln).'
+                scriptBadge: 'CF Worker R2 v1 (Privat)',
+                helperSummary: 'Tanpa database SQL terpisah: data pendaftar & seluruh berkas lampiran disimpan langsung di 1 Bucket Cloudflare R2 privat (Gratis 10 GB/bln).'
             };
         case 'supabase':
             return {
@@ -72,19 +72,19 @@ export const getPsbCloudProviderMeta = (
                 name: 'Supabase + Storage',
                 shortName: 'Supabase',
                 storageLabel: 'Supabase PostgreSQL',
-                attachmentLabel: 'Supabase Storage Bucket',
+                attachmentLabel: 'Supabase Storage (Privat)',
                 endpointLabel: 'URL Project Supabase (atau URL REST /rest/v1/psb_submissions)',
                 endpointPlaceholder: 'https://xyzcompany.supabase.co',
                 requiresApiKey: true,
                 supportsApiKey: true,
-                apiKeyLabel: 'Supabase Anon / Public Key (Wajib)',
-                apiKeyPlaceholder: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
-                apiKeyHelp: 'Tempel Project anon public key dari Supabase Dashboard > Settings > API.',
+                apiKeyLabel: 'Supabase Anon / Publishable Key (Wajib)',
+                apiKeyPlaceholder: 'sb_publishable_... atau eyJhbGci...',
+                apiKeyHelp: 'Tempel Publishable Key (sb_publishable_...) atau anon key legacy dari Supabase Dashboard > Settings > API. Jangan gunakan secret/service_role key!',
                 usesDriveFolder: false,
                 usesSupabaseBucket: true,
-                scriptButtonLabel: 'SQL Tabel PSB & Storage Bucket Supabase',
-                scriptBadge: 'PostgreSQL + Storage',
-                helperSummary: 'Data pendaftar disimpan di tabel PostgreSQL psb_submissions; berkas lampiran otomatis diunggah ke Supabase Storage Bucket.'
+                scriptButtonLabel: 'SQL Tabel PSB & Storage Bucket Privat Supabase',
+                scriptBadge: 'PostgreSQL + Storage Privat v2',
+                helperSummary: 'Data pendaftar dikirim publik (hanya INSERT, dilindungi RLS & rate limit) ke psb_submissions; berkas disimpan di bucket privat psb-berkas dan hanya terbaca setelah Admin login.'
             };
         case 'gas':
         default:
@@ -105,9 +105,35 @@ export const getPsbCloudProviderMeta = (
                 usesSupabaseBucket: false,
                 scriptButtonLabel: 'Kode Script GAS (Code.gs v3.1) & Panduan Drive',
                 scriptBadge: 'v3.1 Smart Multi-Sheet & GDrive',
-                helperSummary: 'Data masuk ke Google Sheets (tab per formulir/jenjang) & berkas tersimpan rapi di Folder Google Drive pilihan panitia. Buat GAS baru per tahun ajaran agar arsip antar-tahun terpisah.'
+                helperSummary: '1 link GAS yang sama bisa dipakai lintas tahun: tab Google Sheets & folder Google Drive otomatis terpisah per tahun ajaran, dan penarikan data memfilter tahun ajaran aktif.'
             };
     }
+};
+
+export const buildPsbYearScopedSheetName = (
+    baseSheetName: string,
+    tahunAjaran?: string
+): string => {
+    const cleanBase = String(baseSheetName || 'Pendaftar Baru')
+        .replace(/[:\\/?*[\]]+/g, '-')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Pendaftar Baru';
+    const rawTa = String(tahunAjaran || '').trim();
+    if (!rawTa) {
+        return cleanBase.slice(0, 95);
+    }
+    const taSlash = rawTa.replace(/\s+/g, '');
+    const taDash = taSlash.replace(/[:\\/?*[\]]+/g, '-');
+    const baseLower = cleanBase.toLowerCase();
+    if (
+        (taDash && baseLower.includes(taDash.toLowerCase())) ||
+        (taSlash && baseLower.includes(taSlash.toLowerCase()))
+    ) {
+        return cleanBase.slice(0, 95);
+    }
+    const suffix = ` (${taDash})`;
+    const maxBaseLen = Math.max(10, 95 - suffix.length);
+    return `${cleanBase.slice(0, maxBaseLen).trim()}${suffix}`.slice(0, 95);
 };
 
 export const isPsbCloudEndpointValid = (
@@ -145,21 +171,66 @@ export const normalizePsbCloudEndpoint = (
     return clean;
 };
 
-const buildSupabaseHeaders = (apiKey?: string, extra?: Record<string, string>): Record<string, string> => {
+export const isSupabaseJwtToken = (token?: string): boolean => {
+    const clean = (token || '').trim();
+    return Boolean(clean && clean.startsWith('eyJ') && !clean.startsWith('sb_'));
+};
+
+export const isSupabaseSecretKey = (key?: string): boolean => {
+    const clean = (key || '').trim();
+    return clean.startsWith('sb_secret_');
+};
+
+export const buildSupabaseHeaders = (
+    apiKey?: string,
+    bearerToken?: string,
+    extra?: Record<string, string>
+): Record<string, string> => {
     const key = (apiKey || '').trim();
+    const bearer = (bearerToken || '').trim();
     const headers: Record<string, string> = { ...(extra || {}) };
     if (key) {
         headers['apikey'] = key;
+    }
+    // Authorization: Bearer HANYA dikirim bila nilainya JWT (diawali eyJ).
+    // Jangan pernah mengirim sb_publishable_ atau sb_secret_ sebagai Bearer.
+    if (isSupabaseJwtToken(bearer)) {
+        headers['Authorization'] = `Bearer ${bearer}`;
+    } else if (!bearer && isSupabaseJwtToken(key)) {
         headers['Authorization'] = `Bearer ${key}`;
     }
     return headers;
 };
 
-const buildWorkerHeaders = (apiKey?: string, contentType?: string): Record<string, string> => {
+export const buildWorkerHeaders = (apiKey?: string, contentType?: string): Record<string, string> => {
     const headers: Record<string, string> = {};
     if (contentType) headers['Content-Type'] = contentType;
     const key = (apiKey || '').trim();
     if (key) {
+        headers['X-API-Key'] = key;
+        headers['Authorization'] = `Bearer ${key}`;
+    }
+    return headers;
+};
+
+export const buildWorkerPublicHeaders = (publicKey?: string, contentType?: string): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    if (contentType) headers['Content-Type'] = contentType;
+    const key = (publicKey || '').trim();
+    if (key) {
+        headers['X-Public-Key'] = key;
+        headers['X-API-Key'] = key;
+        headers['Authorization'] = `Bearer ${key}`;
+    }
+    return headers;
+};
+
+export const buildWorkerAdminHeaders = (adminKey?: string, contentType?: string): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    if (contentType) headers['Content-Type'] = contentType;
+    const key = (adminKey || '').trim();
+    if (key) {
+        headers['X-Admin-Key'] = key;
         headers['X-API-Key'] = key;
         headers['Authorization'] = `Bearer ${key}`;
     }
@@ -524,6 +595,359 @@ export const probePsbGasVersion = async (endpointUrl: string): Promise<PsbGasPro
     return legacyResult;
 };
 
+export const CURRENT_PSB_WORKER_SCRIPT_VERSION = 1;
+
+export interface PsbWorkerProbeResult {
+    isLegacyWorker: boolean;
+    scriptVersion: number | null;
+    probedAt: number;
+    service?: string;
+    versionErrorMessage?: string;
+}
+
+const psbWorkerProbeCache = new Map<string, PsbWorkerProbeResult>();
+
+export const clearPsbWorkerProbeCache = (endpointUrl?: string): void => {
+    if (!endpointUrl) {
+        psbWorkerProbeCache.clear();
+        return;
+    }
+    const clean = endpointUrl.trim().replace(/\/+$/, '');
+    psbWorkerProbeCache.delete(endpointUrl.trim());
+    psbWorkerProbeCache.delete(clean);
+};
+
+export const probePsbWorkerVersion = async (endpointUrl: string): Promise<PsbWorkerProbeResult> => {
+    const cleanUrl = (endpointUrl || '').trim().replace(/\/+$/, '');
+    if (!cleanUrl) {
+        throw new Error('URL Cloudflare Worker PSB belum diisi.');
+    }
+    const cached = psbWorkerProbeCache.get(cleanUrl);
+    if (cached) {
+        return cached;
+    }
+
+    const probeUrl = new URL(cleanUrl);
+    probeUrl.searchParams.set('action', 'version');
+
+    const res = await fetch(probeUrl.toString(), { method: 'GET' });
+    if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        const legacyRes: PsbWorkerProbeResult = {
+            isLegacyWorker: true,
+            scriptVersion: null,
+            probedAt: Date.now(),
+            versionErrorMessage: `HTTP ${res.status}${errText ? ': ' + errText.slice(0, 120) : ''}`,
+        };
+        psbWorkerProbeCache.set(cleanUrl, legacyRes);
+        return legacyRes;
+    }
+
+    const rawText = await res.text().catch(() => '');
+    let parsed: any = null;
+    try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+        parsed = null;
+    }
+
+    if (
+        !Array.isArray(parsed) &&
+        parsed &&
+        typeof parsed === 'object' &&
+        typeof parsed.scriptVersion === 'number' &&
+        parsed.scriptVersion >= CURRENT_PSB_WORKER_SCRIPT_VERSION
+    ) {
+        const result: PsbWorkerProbeResult = {
+            isLegacyWorker: false,
+            scriptVersion: parsed.scriptVersion,
+            probedAt: Date.now(),
+            service: typeof parsed.service === 'string' ? parsed.service : undefined,
+        };
+        psbWorkerProbeCache.set(cleanUrl, result);
+        return result;
+    }
+
+    const legacyResult: PsbWorkerProbeResult = {
+        isLegacyWorker: true,
+        scriptVersion: !Array.isArray(parsed) && parsed && typeof parsed.scriptVersion === 'number' ? parsed.scriptVersion : null,
+        probedAt: Date.now(),
+    };
+    psbWorkerProbeCache.set(cleanUrl, legacyResult);
+    return legacyResult;
+};
+
+export const CURRENT_PSB_SUPABASE_SCHEMA_VERSION = 2;
+
+export interface PsbSupabaseProbeResult {
+    isLegacySchema: boolean;
+    schemaVersion: number | null;
+    probedAt: number;
+    service?: string;
+}
+
+export interface PsbSupabaseAdminSession {
+    baseUrl: string;
+    email: string;
+    accessToken: string;
+    refreshToken: string;
+    expiresAt: number; // unix ms
+}
+
+const SB_SESSION_STORAGE_KEY = 'esantri_psb_sb_admin_session_v1';
+const psbSupabaseProbeCache = new Map<string, PsbSupabaseProbeResult>();
+const psbSupabaseAdminSessions = new Map<string, PsbSupabaseAdminSession>();
+
+const readSessionStorageJson = (): Record<string, PsbSupabaseAdminSession> => {
+    try {
+        if (typeof globalThis === 'undefined' || !(globalThis as any).sessionStorage) return {};
+        const raw = (globalThis as any).sessionStorage.getItem(SB_SESSION_STORAGE_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+};
+
+const writeSessionStorageJson = (mapObj: Record<string, PsbSupabaseAdminSession>): void => {
+    try {
+        if (typeof globalThis === 'undefined' || !(globalThis as any).sessionStorage) return;
+        const keys = Object.keys(mapObj);
+        if (keys.length === 0) {
+            (globalThis as any).sessionStorage.removeItem(SB_SESSION_STORAGE_KEY);
+        } else {
+            (globalThis as any).sessionStorage.setItem(SB_SESSION_STORAGE_KEY, JSON.stringify(mapObj));
+        }
+    } catch {
+        // abaikan bila sessionStorage tidak tersedia (SSR/test)
+    }
+};
+
+const emitSupabaseSessionChanged = (): void => {
+    try {
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('esantri:psb-supabase-session-changed'));
+        }
+    } catch {
+        // abaikan
+    }
+};
+
+export const clearPsbSupabaseProbeCache = (endpointUrl?: string): void => {
+    if (!endpointUrl) {
+        psbSupabaseProbeCache.clear();
+        return;
+    }
+    const base = extractPsbSupabaseBaseUrl(endpointUrl);
+    if (base) psbSupabaseProbeCache.delete(base);
+    psbSupabaseProbeCache.delete(endpointUrl.trim());
+};
+
+export const getPsbSupabaseAdminSession = (endpointUrl?: string): PsbSupabaseAdminSession | null => {
+    const base = extractPsbSupabaseBaseUrl(endpointUrl || '');
+    if (!base) return null;
+    const inMem = psbSupabaseAdminSessions.get(base);
+    if (inMem) return inMem;
+    const stored = readSessionStorageJson()[base];
+    if (stored && stored.accessToken) {
+        psbSupabaseAdminSessions.set(base, stored);
+        return stored;
+    }
+    return null;
+};
+
+const savePsbSupabaseAdminSession = (session: PsbSupabaseAdminSession): void => {
+    psbSupabaseAdminSessions.set(session.baseUrl, session);
+    const stored = readSessionStorageJson();
+    stored[session.baseUrl] = session;
+    writeSessionStorageJson(stored);
+    emitSupabaseSessionChanged();
+};
+
+export const clearPsbSupabaseAdminSession = (endpointUrl?: string): void => {
+    if (!endpointUrl) {
+        psbSupabaseAdminSessions.clear();
+        writeSessionStorageJson({});
+        emitSupabaseSessionChanged();
+        return;
+    }
+    const base = extractPsbSupabaseBaseUrl(endpointUrl);
+    if (base) {
+        psbSupabaseAdminSessions.delete(base);
+        const stored = readSessionStorageJson();
+        delete stored[base];
+        writeSessionStorageJson(stored);
+    }
+    emitSupabaseSessionChanged();
+};
+
+export const signInPsbSupabaseAdmin = async (params: {
+    endpointUrl: string;
+    apiKey: string;
+    email: string;
+    password: string;
+}): Promise<PsbSupabaseAdminSession> => {
+    const base = extractPsbSupabaseBaseUrl(params.endpointUrl);
+    const apiKey = (params.apiKey || '').trim();
+    const email = (params.email || '').trim();
+    const password = params.password || '';
+    if (!base) throw new Error('URL Project Supabase belum diisi.');
+    if (!apiKey) throw new Error('Supabase Anon / Publishable Key wajib diisi.');
+    if (isSupabaseSecretKey(apiKey)) {
+        throw new Error('Dilarang memasukkan sb_secret_ key di aplikasi! Gunakan Anon / Publishable Key.');
+    }
+    if (!email || !password) throw new Error('Email dan kata sandi Admin Supabase wajib diisi.');
+
+    const res = await fetch(`${base}/auth/v1/token?grant_type=password`, {
+        method: 'POST',
+        headers: buildSupabaseHeaders(apiKey, undefined, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ email, password }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body || !isSupabaseJwtToken(body.access_token)) {
+        const msg = body?.error_description || body?.msg || body?.message || body?.error || `HTTP ${res.status}`;
+        throw new Error(`Login Admin Supabase gagal: ${msg}`);
+    }
+
+    const expiresInSec = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : 3600;
+    const session: PsbSupabaseAdminSession = {
+        baseUrl: base,
+        email: String(body?.user?.email || email),
+        accessToken: String(body.access_token).trim(),
+        refreshToken: String(body.refresh_token || '').trim(),
+        expiresAt: Date.now() + expiresInSec * 1000,
+    };
+    savePsbSupabaseAdminSession(session);
+    clearPsbSupabaseProbeCache(base);
+    return session;
+};
+
+export const signOutPsbSupabaseAdmin = async (endpointUrl: string, apiKey?: string): Promise<void> => {
+    const base = extractPsbSupabaseBaseUrl(endpointUrl);
+    const current = getPsbSupabaseAdminSession(base);
+    if (base && apiKey && current?.accessToken) {
+        try {
+            await fetch(`${base}/auth/v1/logout`, {
+                method: 'POST',
+                headers: buildSupabaseHeaders(apiKey, current.accessToken, { 'Content-Type': 'application/json' }),
+            });
+        } catch {
+            // abaikan kegagalan logout remote
+        }
+    }
+    clearPsbSupabaseAdminSession(base);
+    clearPsbSupabaseProbeCache(base);
+};
+
+export const ensureValidPsbSupabaseAdminToken = async (
+    endpointUrl: string,
+    apiKey: string
+): Promise<string | null> => {
+    const base = extractPsbSupabaseBaseUrl(endpointUrl);
+    if (!base) return null;
+    const session = getPsbSupabaseAdminSession(base);
+    if (!session) return null;
+
+    if (isSupabaseJwtToken(session.accessToken) && session.expiresAt > Date.now() + 30_000) {
+        return session.accessToken;
+    }
+
+    if (!session.refreshToken) {
+        clearPsbSupabaseAdminSession(base);
+        return null;
+    }
+
+    try {
+        const res = await fetch(`${base}/auth/v1/token?grant_type=refresh_token`, {
+            method: 'POST',
+            headers: buildSupabaseHeaders(apiKey, undefined, { 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ refresh_token: session.refreshToken }),
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body || !isSupabaseJwtToken(body.access_token)) {
+            clearPsbSupabaseAdminSession(base);
+            return null;
+        }
+        const expiresInSec = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : 3600;
+        const refreshed: PsbSupabaseAdminSession = {
+            baseUrl: base,
+            email: String(body?.user?.email || session.email),
+            accessToken: String(body.access_token).trim(),
+            refreshToken: String(body.refresh_token || session.refreshToken).trim(),
+            expiresAt: Date.now() + expiresInSec * 1000,
+        };
+        savePsbSupabaseAdminSession(refreshed);
+        return refreshed.accessToken;
+    } catch {
+        return null;
+    }
+};
+
+export const probePsbSupabaseSchema = async (
+    endpointUrl: string,
+    apiKey: string,
+    bearerToken?: string
+): Promise<PsbSupabaseProbeResult> => {
+    const base = extractPsbSupabaseBaseUrl(endpointUrl);
+    if (!base) {
+        throw new Error('URL Project Supabase belum valid.');
+    }
+    const cached = psbSupabaseProbeCache.get(base);
+    if (cached) return cached;
+
+    const res = await fetch(`${base}/rest/v1/rpc/psb_schema_version`, {
+        method: 'POST',
+        headers: buildSupabaseHeaders(apiKey, bearerToken, { 'Content-Type': 'application/json' }),
+        body: '{}',
+    });
+
+    if (res.status === 404) {
+        const legacyRes: PsbSupabaseProbeResult = {
+            isLegacySchema: true,
+            schemaVersion: null,
+            probedAt: Date.now(),
+        };
+        psbSupabaseProbeCache.set(base, legacyRes);
+        return legacyRes;
+    }
+
+    const rawText = await res.text().catch(() => '');
+    let parsed: any = null;
+    try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+        parsed = null;
+    }
+
+    if (!res.ok) {
+        const errCode = String(parsed?.code || '');
+        if (errCode === 'PGRST202' || /could not find the function/i.test(rawText)) {
+            const legacyRes: PsbSupabaseProbeResult = {
+                isLegacySchema: true,
+                schemaVersion: null,
+                probedAt: Date.now(),
+            };
+            psbSupabaseProbeCache.set(base, legacyRes);
+            return legacyRes;
+        }
+        throw new Error(`Gagal memeriksa versi skema Supabase (HTTP ${res.status})${rawText ? ': ' + rawText.slice(0, 120) : ''}`);
+    }
+
+    const versionNum =
+        parsed && typeof parsed === 'object' && typeof parsed.schemaVersion === 'number'
+            ? parsed.schemaVersion
+            : null;
+    const result: PsbSupabaseProbeResult = {
+        isLegacySchema: versionNum === null || versionNum < CURRENT_PSB_SUPABASE_SCHEMA_VERSION,
+        schemaVersion: versionNum,
+        probedAt: Date.now(),
+        service: parsed && typeof parsed.service === 'string' ? parsed.service : undefined,
+    };
+    psbSupabaseProbeCache.set(base, result);
+    return result;
+};
+
 export interface PsbCloudConnectionParams {
     endpointUrl: string;
     backendProvider?: PsbCloudProvider;
@@ -535,16 +959,22 @@ export interface PsbCloudConnectionParams {
 
 export interface PsbGasDiagnostics {
     hasPublicKey?: boolean;
+    hasPublicWriteKey?: boolean;
     hasAdminKey?: boolean;
     keysEqual?: boolean;
     hasSpreadsheet?: boolean;
     hasDriveFolder?: boolean;
     driveFolderAccessible?: boolean | null;
+    hasDbBinding?: boolean;
+    hasR2Binding?: boolean;
+    hasRateLimiter?: boolean;
 }
 
 export interface PsbCloudFetchResult {
     rows: any[];
     isLegacyGas: boolean;
+    isLegacyWorker?: boolean;
+    isLegacySchema?: boolean;
     scriptVersion: number | null;
     diagnostics?: PsbGasDiagnostics;
 }
@@ -559,20 +989,49 @@ export const fetchPsbFromCloudWithMeta = async (
     }
 
     if (provider === 'supabase') {
-        if (!(params.apiKey || '').trim()) {
-            throw new Error('Supabase Anon / Public Key wajib diisi.');
+        const apiKey = (params.apiKey || '').trim();
+        if (!apiKey) {
+            throw new Error('Supabase Anon / Publishable Key wajib diisi.');
         }
+        if (isSupabaseSecretKey(apiKey)) {
+            throw new Error('Kunci sb_secret_ tidak boleh dipakai di aplikasi klien. Gunakan Anon / Publishable Key dan Login Admin Supabase.');
+        }
+
+        const sbBase = extractPsbSupabaseBaseUrl(baseUrl);
+        const explicitJwt = isSupabaseJwtToken(params.adminKey) ? (params.adminKey || '').trim() : null;
+        const sessionJwt = explicitJwt || (await ensureValidPsbSupabaseAdminToken(sbBase, apiKey));
+        const probe = await probePsbSupabaseSchema(sbBase, apiKey, sessionJwt || undefined);
+
+        if (!probe.isLegacySchema && !sessionJwt) {
+            throw new Error(
+                'Sesi Admin Supabase belum login. Buka Pengaturan Koneksi Cloud PSB lalu masuk dengan Email & Password Admin Supabase terlebih dahulu.'
+            );
+        }
+
         const sep = baseUrl.includes('?') ? '&' : '?';
         const res = await fetch(`${baseUrl}${sep}select=*&order=created_at.asc`, {
             method: 'GET',
-            headers: buildSupabaseHeaders(params.apiKey)
+            headers: buildSupabaseHeaders(apiKey, sessionJwt || undefined),
         });
         if (!res.ok) {
             const errTxt = await res.text().catch(() => '');
+            if (res.status === 401 || res.status === 403) {
+                if (sessionJwt && !explicitJwt) {
+                    clearPsbSupabaseAdminSession(sbBase);
+                }
+                throw new Error(
+                    `Akses Supabase ditolak (HTTP ${res.status}). Pastikan Anda sudah Login sebagai Admin Supabase dan akun tersebut aktif.`
+                );
+            }
             throw new Error(`Gagal mengambil data dari Supabase (HTTP ${res.status})${errTxt ? ': ' + errTxt.slice(0, 140) : ''}`);
         }
         const rawJson = await res.json();
-        return { rows: normalizePsbCloudRows(rawJson), isLegacyGas: false, scriptVersion: null };
+        return {
+            rows: normalizePsbCloudRows(rawJson),
+            isLegacyGas: false,
+            isLegacySchema: probe.isLegacySchema,
+            scriptVersion: probe.schemaVersion,
+        };
     }
 
     if (provider === 'gas') {
@@ -730,15 +1189,122 @@ export const fetchPsbFromCloudWithMeta = async (
         );
     }
 
-    const response = await fetch(baseUrl, { method: 'GET', headers: buildWorkerHeaders(params.apiKey) });
     const meta = getPsbCloudProviderMeta(provider);
+    const probe = await probePsbWorkerVersion(baseUrl);
+
+    if (!probe.isLegacyWorker) {
+        const adminKey = (params.adminKey || '').trim();
+        if (!adminKey) {
+            throw new Error(`Kunci Admin Worker (${meta.name} - ADMIN_KEY) belum diisi di Pengaturan Koneksi Cloud PSB.`);
+        }
+        const publicKey = (params.publicKey || '').trim();
+        if (publicKey && adminKey === publicKey) {
+            throw new Error('ADMIN_KEY tidak boleh sama dengan PUBLIC_WRITE_KEY.');
+        }
+
+        let diagnostics: PsbGasDiagnostics | undefined;
+        if (params.includeDiagnostics) {
+            const diagUrl = new URL(baseUrl);
+            diagUrl.searchParams.set('action', 'diagnose');
+            const diagRes = await fetch(diagUrl.toString(), {
+                method: 'POST',
+                headers: buildWorkerAdminHeaders(adminKey, 'application/json'),
+                body: JSON.stringify({ action: 'diagnose' }),
+            });
+            if (diagRes.status === 401 || diagRes.status === 403) {
+                throw new Error(
+                    `Akses ditolak ${meta.name} (HTTP ${diagRes.status}): ADMIN_KEY tidak valid atau belum dikonfigurasi di Cloudflare Worker Secrets.`
+                );
+            }
+            if (diagRes.ok) {
+                const diagJson = await diagRes.json().catch(() => null);
+                if (diagJson && diagJson.diagnostics && typeof diagJson.diagnostics === 'object') {
+                    const workerDiag: PsbGasDiagnostics = diagJson.diagnostics;
+                    diagnostics = workerDiag;
+                    if (provider === 'cloudflare_d1' && workerDiag.hasDbBinding === false) {
+                        throw new Error('Binding D1 database ("DB") belum terpasang pada Worker Cloudflare D1 + R2.');
+                    }
+                    if (provider === 'cloudflare_r2' && workerDiag.hasR2Binding === false) {
+                        throw new Error('Binding R2 bucket ("R2_BUCKET") belum terpasang pada Worker Cloudflare R2.');
+                    }
+                }
+            }
+        }
+
+        const pageLimit = provider === 'cloudflare_r2' ? 100 : 200;
+        const allRawRows: any[] = [];
+        let cursor: string | null = null;
+        for (let page = 0; page < 200; page++) {
+            const pageUrl = new URL(baseUrl);
+            pageUrl.searchParams.set('limit', String(pageLimit));
+            if (cursor) {
+                pageUrl.searchParams.set('cursor', cursor);
+            }
+            const response = await fetch(pageUrl.toString(), {
+                method: 'GET',
+                headers: buildWorkerAdminHeaders(adminKey),
+            });
+            if (response.status === 401 || response.status === 403) {
+                throw new Error(
+                    `Akses ditolak ${meta.name} (HTTP ${response.status}): periksa kecocokan ADMIN_KEY antara Worker Cloudflare dan aplikasi eSantri.`
+                );
+            }
+            if (!response.ok) {
+                const errJson = await response.json().catch(() => null);
+                throw new Error(
+                    (errJson && (errJson.error || errJson.message)) ||
+                        `Gagal menghubungi ${meta.name} (HTTP ${response.status}).`
+                );
+            }
+
+            const parsed = await response.json();
+            if (parsed && parsed.result === 'error') {
+                throw new Error(parsed.error || parsed.message || `Server ${meta.name} mengembalikan error.`);
+            }
+            const pageRows = Array.isArray(parsed)
+                ? parsed
+                : parsed && Array.isArray(parsed.records)
+                ? parsed.records
+                : parsed && Array.isArray(parsed.data)
+                ? parsed.data
+                : null;
+            if (!pageRows) {
+                throw new Error(`Format respons ${meta.name} bukan daftar pendaftar.`);
+            }
+            allRawRows.push(...pageRows);
+
+            const nextCursor = parsed && typeof parsed.nextCursor === 'string' && parsed.nextCursor.trim() ? parsed.nextCursor.trim() : null;
+            if (parsed && parsed.truncated && nextCursor && nextCursor !== cursor) {
+                cursor = nextCursor;
+            } else {
+                break;
+            }
+        }
+
+        return {
+            rows: normalizePsbCloudRows(allRawRows),
+            isLegacyGas: false,
+            isLegacyWorker: false,
+            scriptVersion: probe.scriptVersion,
+            diagnostics,
+        };
+    }
+
+    // Fallback untuk Worker Cloudflare versi lama (sebelum hardening v1)
+    const legacyKey = (params.apiKey || params.adminKey || '').trim();
+    const response = await fetch(baseUrl, { method: 'GET', headers: buildWorkerHeaders(legacyKey) });
     if (!response.ok) {
-        throw new Error(`Gagal menghubungi ${meta.name} (HTTP ${response.status}).`);
+        throw new Error(`Gagal menghubungi ${meta.name} versi lama (HTTP ${response.status}).`);
     }
 
     const parsed = await response.json();
     if (Array.isArray(parsed) || (parsed && (Array.isArray(parsed.records) || Array.isArray(parsed.data)))) {
-        return { rows: normalizePsbCloudRows(parsed), isLegacyGas: false, scriptVersion: null };
+        return {
+            rows: normalizePsbCloudRows(parsed),
+            isLegacyGas: false,
+            isLegacyWorker: true,
+            scriptVersion: probe.scriptVersion,
+        };
     }
     if (parsed && parsed.result === 'error') {
         throw new Error(parsed.error || parsed.message || `Server ${meta.name} mengembalikan error.`);
@@ -756,7 +1322,15 @@ export const fetchPsbFromCloudAdapter = async (
 
 export const testPsbCloudConnection = async (
     params: PsbCloudConnectionParams
-): Promise<{ ok: boolean; rowCount: number; message: string; isLegacyGas?: boolean; scriptVersion?: number | null }> => {
+): Promise<{
+    ok: boolean;
+    rowCount: number;
+    message: string;
+    isLegacyGas?: boolean;
+    isLegacyWorker?: boolean;
+    isLegacySchema?: boolean;
+    scriptVersion?: number | null;
+}> => {
     const provider: PsbCloudProvider = params.backendProvider || 'gas';
     const cleanUrl = (params.endpointUrl || '').trim();
     if (!cleanUrl) {
@@ -768,8 +1342,15 @@ export const testPsbCloudConnection = async (
         }
         throw new Error('Format URL Endpoint harus diawali https:// yang valid.');
     }
-    if (provider === 'supabase' && !(params.apiKey || '').trim()) {
-        throw new Error('Masukkan Supabase Anon / Public Key terlebih dahulu.');
+    if (provider === 'supabase') {
+        const cleanKey = (params.apiKey || '').trim();
+        if (!cleanKey) {
+            throw new Error('Masukkan Supabase Anon / Publishable Key terlebih dahulu.');
+        }
+        if (isSupabaseSecretKey(cleanKey)) {
+            throw new Error('Dilarang memakai sb_secret_ key di aplikasi klien. Gunakan Anon / Publishable Key lalu Login Admin Supabase.');
+        }
+        clearPsbSupabaseProbeCache(cleanUrl);
     }
     if (provider === 'gas') {
         const cleanAdmin = (params.adminKey || '').trim();
@@ -782,6 +1363,18 @@ export const testPsbCloudConnection = async (
         }
         clearPsbGasProbeCache(cleanUrl);
     }
+    if (provider === 'cloudflare_d1' || provider === 'cloudflare_r2') {
+        const cleanAdmin = (params.adminKey || '').trim();
+        const cleanPub = (params.publicKey || '').trim();
+        const cleanLegacyApi = (params.apiKey || '').trim();
+        if (!cleanAdmin && !cleanLegacyApi) {
+            throw new Error('Masukkan Kunci Admin Worker (ADMIN_KEY) terlebih dahulu sebelum menguji koneksi Cloudflare.');
+        }
+        if (cleanPub && cleanAdmin && cleanAdmin === cleanPub) {
+            throw new Error('ADMIN_KEY tidak boleh sama dengan PUBLIC_WRITE_KEY.');
+        }
+        clearPsbWorkerProbeCache(cleanUrl);
+    }
 
     const res = await fetchPsbFromCloudWithMeta({
         endpointUrl: cleanUrl,
@@ -789,7 +1382,7 @@ export const testPsbCloudConnection = async (
         apiKey: params.apiKey,
         publicKey: params.publicKey,
         adminKey: params.adminKey,
-        includeDiagnostics: provider === 'gas',
+        includeDiagnostics: provider === 'gas' || provider === 'cloudflare_d1' || provider === 'cloudflare_r2',
     });
 
     const meta = getPsbCloudProviderMeta(provider);
@@ -797,9 +1390,21 @@ export const testPsbCloudConnection = async (
     if (res.isLegacyGas) {
         warnings.push('PERINGATAN: Script GAS masih versi lama (data dapat terbaca lewat GET publik). Segera perbarui script & deploy versi baru.');
     }
+    if (res.isLegacyWorker) {
+        warnings.push(`PERINGATAN: Worker ${meta.name} masih versi lama (belum memiliki proteksi Dual Key & bucket privat). Segera salin kode Worker terbaru dan deploy ulang.`);
+    }
+    if (res.isLegacySchema) {
+        warnings.push('PERINGATAN: Skrip SQL Supabase masih versi lama (tabel & berkas dapat diakses publik). Jalankan ulang SQL Setup v2 terbaru di Supabase SQL Editor.');
+    }
     if (res.diagnostics) {
         if (res.diagnostics.hasPublicKey === false) {
             warnings.push('Catatan: PUBLIC_KEY belum diset di Script GAS — formulir publik tidak dapat mengirim pendaftar sebelum PUBLIC_KEY diisi.');
+        }
+        if (res.diagnostics.hasPublicWriteKey === false) {
+            warnings.push('Catatan: Secret PUBLIC_WRITE_KEY belum diset di Cloudflare Worker — formulir publik tidak dapat mengirim pendaftar sebelum PUBLIC_WRITE_KEY dipasang.');
+        }
+        if ((provider === 'cloudflare_d1' || provider === 'cloudflare_r2') && res.diagnostics.hasRateLimiter === false) {
+            warnings.push('Catatan opsional: Binding RATE_LIMITER belum dipasang pada Worker ini — tambahkan di Cloudflare Dashboard untuk proteksi anti-spam per IP.');
         }
         if (res.diagnostics.hasDriveFolder && res.diagnostics.driveFolderAccessible === false) {
             warnings.push('Peringatan: Folder Google Drive induk yang dikonfigurasi tidak dapat diakses oleh akun GAS; unggahan akan otomatis masuk ke folder My Drive/berkas-psb-<tahun>.');
@@ -811,6 +1416,8 @@ export const testPsbCloudConnection = async (
         rowCount: res.rows.length,
         message: `Terhubung ke ${meta.name}! Terbaca ${res.rows.length} baris data pendaftar.${warningNote}`,
         isLegacyGas: res.isLegacyGas,
+        isLegacyWorker: res.isLegacyWorker,
+        isLegacySchema: res.isLegacySchema,
         scriptVersion: res.scriptVersion,
     };
 };
@@ -836,9 +1443,9 @@ export const buildPsbStandaloneCloudHelperJs = (options: {
 }): string => {
     const providerLiteral = JSON.stringify(options.provider || 'gas');
     const embeddedClientKey =
-        options.provider === 'gas'
-            ? (options.publicKey || '').trim()
-            : (options.apiKey || '').trim();
+        options.provider === 'supabase'
+            ? (options.apiKey || '').trim()
+            : (options.publicKey || options.apiKey || '').trim();
     const apiKeyBytesJson = JSON.stringify(obfuscateSecretToCodeArray(embeddedClientKey));
     const bucketLiteral = JSON.stringify((options.supabaseBucket || 'psb-berkas').trim() || 'psb-berkas');
     const taLiteral = JSON.stringify(options.tahunAjaranAktif || '');
@@ -1013,21 +1620,43 @@ function getSupabaseBaseFromEndpoint(ep){
     return clean.replace(/\\/rest\\/v1\\/.*$/i, '').replace(/\\/storage\\/v1\\/.*$/i, '').replace(/\\/+$/, '');
 }
 
+function buildStandaloneSupabaseHeaders(extraHeaders){
+    const headers = Object.assign({}, extraHeaders || {});
+    if(_SEC_API_KEY){
+        headers['apikey'] = _SEC_API_KEY;
+        // Authorization: Bearer hanya dikirim bila nilainya JWT (diawali eyJ), bukan sb_publishable_
+        if(_SEC_API_KEY.indexOf('eyJ') === 0){
+            headers['Authorization'] = 'Bearer ' + _SEC_API_KEY;
+        }
+    }
+    return headers;
+}
+
 async function uploadFileToSupabaseStorage(baseUrl, bucketName, file, targetKey, fieldLabel, regNumber, santriName){
-    const yearFolder = psbSlug(PSB_TAHUN_AJARAN || String(new Date().getFullYear()));
+    const allowedMimes = {
+        'application/pdf': 'pdf',
+        'image/jpeg': 'jpg',
+        'image/jpg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp'
+    };
+    const rawMime = String(file.type || '').split(';')[0].trim().toLowerCase();
+    const fallbackExt = psbExt(file.name, rawMime);
+    const resolvedMime = allowedMimes[rawMime] ? (rawMime === 'image/jpg' ? 'image/jpeg' : rawMime) : '';
+    if(!resolvedMime){
+        throw new Error('Format berkas "' + (fieldLabel || file.name) + '" tidak didukung. Gunakan PDF, JPG, PNG, atau WebP.');
+    }
+    const finalExt = allowedMimes[resolvedMime] || fallbackExt;
+
+    const yearFolder = psbSlug(PSB_TAHUN_AJARAN || String(new Date().getFullYear())).slice(0, 48);
     const prefix = psbDocPrefix(targetKey, file.name, fieldLabel);
-    const fileName = psbMakeFileName(regNumber, santriName, prefix, psbExt(file.name, file.type));
+    const fileName = psbMakeFileName(regNumber, santriName, prefix, finalExt);
     const objectPath = yearFolder + '/' + fileName;
     const uploadUrl = baseUrl + '/storage/v1/object/' + encodeURIComponent(bucketName) + '/' + objectPath;
 
-    const headers = {
-        'Content-Type': file.type || 'application/octet-stream',
-        'x-upsert': 'true'
-    };
-    if(_SEC_API_KEY){
-        headers['apikey'] = _SEC_API_KEY;
-        headers['Authorization'] = 'Bearer ' + _SEC_API_KEY;
-    }
+    const headers = buildStandaloneSupabaseHeaders({
+        'Content-Type': resolvedMime
+    });
 
     const res = await fetch(uploadUrl, {
         method: 'POST',
@@ -1038,7 +1667,7 @@ async function uploadFileToSupabaseStorage(baseUrl, bucketName, file, targetKey,
         const errText = await res.text().catch(() => '');
         throw new Error('Gagal unggah berkas "' + (fieldLabel || file.name) + '" ke Supabase Storage (HTTP ' + res.status + ')' + (errText ? ': ' + errText.slice(0, 100) : ''));
     }
-    return baseUrl + '/storage/v1/object/public/' + encodeURIComponent(bucketName) + '/' + objectPath;
+    return baseUrl + '/storage/v1/object/authenticated/' + encodeURIComponent(bucketName) + '/' + objectPath;
 }
 
 async function collectPsbFormPayload(form){
@@ -1048,6 +1677,12 @@ async function collectPsbFormPayload(form){
 
     for(const [key, value] of formData.entries()){
         const targetKey = resolveFieldKey(key);
+        if((key === '_hp' || key === 'website_hp' || targetKey === '_hp' || targetKey === 'website_hp') && !(value instanceof File)){
+            if(String(value || '').trim()){
+                data[targetKey] = String(value).trim();
+            }
+            continue;
+        }
         if(value instanceof File){
             if(value.size > 0){
                 if(value.size > 5 * 1024 * 1024){
@@ -1080,7 +1715,7 @@ async function buildEncryptedPsbWirePayload(rawData, attachmentKeys) {
     if (typeof window.__esantriEncryptHybrid !== 'function') {
         return rawData;
     }
-    const metaKeys = ['nomorRegistrasi', 'tanggalDaftar', 'jenjangId', 'tahunAjaranAktif', 'sheetName', 'status'];
+    const metaKeys = ['nomorRegistrasi', 'tanggalDaftar', 'jenjangId', 'tahunAjaranAktif', 'sheetName', 'status', '_hp', 'website_hp'];
     const wirePayload = {};
     const sensitiveBio = {};
     const attSet = {};
@@ -1134,21 +1769,17 @@ async function dispatchPsbToCloud(form){
         }
 
         const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
-        const headers = {
+        const headers = buildStandaloneSupabaseHeaders({
             'Content-Type': 'application/json',
             'Prefer': 'return=minimal'
-        };
-        if(_SEC_API_KEY){
-            headers['apikey'] = _SEC_API_KEY;
-            headers['Authorization'] = 'Bearer ' + _SEC_API_KEY;
-        }
-        const rowId = 'psb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        });
+        const rowId = 'psb_' + Date.now() + '_' + psbRandomCode(6).toLowerCase();
         const rowPayload = {
             id: rowId,
-            tahun_ajaran: PSB_TAHUN_AJARAN,
-            jenjang_id: PSB_JENJANG_ID,
-            sheet_name: PSB_SHEET_NAME,
-            nama_lengkap: wireData.namaLengkap || santriName,
+            tahun_ajaran: String(PSB_TAHUN_AJARAN || '').slice(0, 32),
+            jenjang_id: String(PSB_JENJANG_ID || '').slice(0, 32),
+            sheet_name: String(PSB_SHEET_NAME || '').slice(0, 100),
+            nama_lengkap: String(wireData.namaLengkap || santriName || 'Santri').slice(0, 200),
             data_json: wireData,
             created_at: wireData.tanggalDaftar
         };
@@ -1165,19 +1796,17 @@ async function dispatchPsbToCloud(form){
         return { success: true, data: data };
     }
 
-    // GAS, Cloudflare D1+R2, Cloudflare R2 -> decode files as base64 object
-    await Promise.all(pendingFiles.map(function(pf){
-        return readFileAsBase64Obj(pf.file, pf.fieldLabel).then(function(fileObj){
-            data[pf.targetKey] = fileObj;
-        });
-    }));
-
-    const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
-
     if(PSB_CLOUD_PROVIDER === 'gas'){
         if(!_SEC_API_KEY){
             throw new Error('Kunci kirim formulir (PUBLIC_KEY) belum diatur. Silakan terbitkan ulang formulir dari aplikasi eSantri Web.');
         }
+        // GAS menerima lampiran sebagai Base64 JSON di body text/plain
+        await Promise.all(pendingFiles.map(function(pf){
+            return readFileAsBase64Obj(pf.file, pf.fieldLabel).then(function(fileObj){
+                data[pf.targetKey] = fileObj;
+            });
+        }));
+        const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
         wireData.action = 'submit';
         wireData.publicKey = _SEC_API_KEY;
         try{
@@ -1216,16 +1845,31 @@ async function dispatchPsbToCloud(form){
         }
     }
 
-    // Cloudflare D1+R2 & Cloudflare R2
-    const workerHeaders = { 'Content-Type': 'application/json' };
+    // Cloudflare D1+R2 & Cloudflare R2: kirim utama memakai multipart/form-data (biner langsung + JSON payload)
+    const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
+    const multipart = new FormData();
+    multipart.append('payload', JSON.stringify(wireData));
+    const fieldLabelMap = {};
+    for(let i = 0; i < pendingFiles.length; i++){
+        const pf = pendingFiles[i];
+        fieldLabelMap[pf.targetKey] = pf.fieldLabel || pf.targetKey;
+    }
+    multipart.append('fieldLabels', JSON.stringify(fieldLabelMap));
+    for(let i = 0; i < pendingFiles.length; i++){
+        const pf = pendingFiles[i];
+        multipart.append(pf.targetKey, pf.file, pf.file.name || (pf.targetKey + '.bin'));
+    }
+
+    const workerHeaders = {};
     if(_SEC_API_KEY){
+        workerHeaders['X-Public-Key'] = _SEC_API_KEY;
         workerHeaders['X-API-Key'] = _SEC_API_KEY;
         workerHeaders['Authorization'] = 'Bearer ' + _SEC_API_KEY;
     }
     const res = await fetch(_SEC_TARGET_EP, {
         method: 'POST',
         headers: workerHeaders,
-        body: JSON.stringify(wireData)
+        body: multipart
     });
     if(!res.ok){
         const errBody = await res.json().catch(() => null);
@@ -1771,7 +2415,24 @@ function doPost(e) {
       data.nomorRegistrasi = 'PSB-' + new Date().getFullYear() + '-REG-' + makeGasRandomCode(6);
     }
 
-    var sheetName = String(rawData.sheetName || data.sheetName || "Pendaftar Baru").trim().slice(0, 95);
+    var rawSheetBase = String(rawData.sheetName || data.sheetName || "Pendaftar Baru")
+      .replace(/[:\\\\/?*\\[\\]]+/g, "-")
+      .replace(/\\s+/g, " ")
+      .trim() || "Pendaftar Baru";
+    var taForSheet = String(data.tahunAjaranAktif || rawData.tahunAjaranAktif || "").trim();
+    var sheetName = rawSheetBase;
+    if (taForSheet) {
+      var taDash = taForSheet.replace(/[:\\\\/?*\\[\\]]+/g, "-").replace(/\\s+/g, "");
+      if (
+        taDash &&
+        rawSheetBase.toLowerCase().indexOf(taDash.toLowerCase()) === -1 &&
+        rawSheetBase.toLowerCase().indexOf(taForSheet.toLowerCase()) === -1
+      ) {
+        var taSuffix = " (" + taDash + ")";
+        sheetName = rawSheetBase.slice(0, Math.max(10, 95 - taSuffix.length)).trim() + taSuffix;
+      }
+    }
+    sheetName = sheetName.slice(0, 95);
     var sheet = ss.getSheetByName(sheetName);
 
     if (!sheet) {
@@ -2031,7 +2692,7 @@ function makeExistingFilesPrivate() {
  * 2. CLOUDFLARE WORKER: D1 SQLITE + R2 ATTACHMENT STORAGE
  * ============================================================================ */
 export const PSB_CLOUDFLARE_D1_WORKER_SCRIPT = `/* ============================================================================
- * CLOUDFLARE WORKER + D1 SQLITE + R2 STORAGE UNTUK PSB eSANTRI
+ * CLOUDFLARE WORKER + D1 SQLITE + R2 STORAGE UNTUK PSB eSANTRI (TERHARDEN v1)
  * Langkah Setup:
  * 1) Buat D1 Database (misal: db_psb) & jalankan SQL berikut di D1 Console:
  *
@@ -2046,17 +2707,34 @@ export const PSB_CLOUDFLARE_D1_WORKER_SCRIPT = `/* =============================
  * );
  * CREATE INDEX IF NOT EXISTS idx_psb_ta ON psb_submissions(tahun_ajaran, created_at);
  *
- * 2) Buat R2 Bucket (misal: psb-berkas) untuk menampung file upload KK/Akta/Foto.
- * 3) Buat Worker baru, tempel kode ini, lalu di Settings > Bindings:
- *    - D1 database binding bernama: DB -> pilih db_psb
- *    - R2 bucket binding bernama: R2_BUCKET -> pilih psb-berkas
- *    - (Opsional) Variable/Secret bernama: API_KEY = token-rahasia-anda
+ * 2) Buat R2 Bucket (misal: psb-berkas) untuk menampung file upload KK/Akta/Foto (tetap PRIVAT).
+ * 3) Buat Worker baru, tempel kode ini, lalu di Settings > Bindings & Variables/Secrets:
+ *    - D1 database binding : DB -> pilih db_psb
+ *    - R2 bucket binding   : R2_BUCKET -> pilih psb-berkas
+ *    - Secret (WAJIB)      : PUBLIC_WRITE_KEY -> kunci kirim formulir publik
+ *    - Secret (WAJIB)      : ADMIN_KEY        -> kunci admin RAHASIA (HARUS BERBEDA dari PUBLIC_WRITE_KEY)
+ *    - (Opsional) Binding  : RATE_LIMITER     -> Cloudflare Rate Limiting binding per IP
  * ============================================================================ */
+
+const SCRIPT_VERSION = 1;
+const MAX_MULTIPART_BODY_BYTES = 22 * 1024 * 1024;
+const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_FIELDS = 120;
+const MAX_FILES = 12;
+const CROCKFORD_SAFE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const LONG_E2EE_FIELDS = new Set(["customData", "__e2ee_bio", "e2eeEnvelope", "e2eeBio", "rawCustomData"]);
+const ALLOWED_MIME_TO_EXT = {
+  "application/pdf": "pdf",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp"
+};
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-API-Key, Authorization"
+  "Access-Control-Allow-Headers": "Content-Type, X-Public-Key, X-Admin-Key, X-API-Key, Authorization"
 };
 
 function jsonResponse(data, status = 200) {
@@ -2066,45 +2744,374 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-function checkAuth(request, env) {
-  if (!env.API_KEY) return true;
-  const headerKey = request.headers.get("X-API-Key") || "";
-  const auth = request.headers.get("Authorization") || "";
-  const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  return headerKey === env.API_KEY || bearer === env.API_KEY;
+function unauthorizedResponse() {
+  return jsonResponse({
+    result: "error",
+    success: false,
+    errorCode: "UNAUTHORIZED",
+    error: "Unauthorized"
+  }, 401);
 }
 
-function slugify(val) {
-  return String(val || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "santri";
+function constantTimeEqual(a, b) {
+  const enc = new TextEncoder();
+  const ba = enc.encode(String(a || ""));
+  const bb = enc.encode(String(b || ""));
+  const len = Math.max(ba.length, bb.length, 1);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    const ca = i < ba.length ? ba[i] : 0;
+    const cb = i < bb.length ? bb[i] : 0;
+    diff |= ca ^ cb;
+  }
+  return diff === 0;
 }
 
-function detectPrefix(fieldKey, fileName, fieldLabel) {
+function extractBearer(request) {
+  const auth = String(request.headers.get("Authorization") || "").trim();
+  return auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+}
+
+function checkAdminAuth(request, env) {
+  const adminKey = String(env.ADMIN_KEY || "").trim();
+  const publicKey = String(env.PUBLIC_WRITE_KEY || "").trim();
+  if (!adminKey) return false;
+  if (publicKey && constantTimeEqual(adminKey, publicKey)) return false;
+
+  const headerAdmin = String(request.headers.get("X-Admin-Key") || "").trim();
+  const bearer = extractBearer(request);
+  const candidate = headerAdmin || bearer;
+  if (!candidate) return false;
+  return constantTimeEqual(candidate, adminKey);
+}
+
+function checkPublicWriteAuth(request, env) {
+  const publicKey = String(env.PUBLIC_WRITE_KEY || "").trim();
+  const adminKey = String(env.ADMIN_KEY || "").trim();
+  if (!publicKey) return false;
+  if (adminKey && constantTimeEqual(adminKey, publicKey)) return false;
+
+  const hPublic = String(request.headers.get("X-Public-Key") || "").trim();
+  const hLegacy = String(request.headers.get("X-API-Key") || "").trim();
+  const bearer = extractBearer(request);
+  const candidate = hPublic || hLegacy || bearer;
+  if (!candidate) return false;
+  return constantTimeEqual(candidate, publicKey);
+}
+
+function slugifyYear(val) {
+  return String(val || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || String(new Date().getFullYear());
+}
+
+function sanitizePsbString(val, maxLen = 4000) {
+  const cleaned = String(val === undefined || val === null ? "" : val)
+    .replace(/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]/g, "");
+  return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
+}
+
+function sanitizeNestedValue(val, fieldKey, depth = 0) {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "number" || typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const maxLen = LONG_E2EE_FIELDS.has(fieldKey) ? 32000 : 4000;
+    return sanitizePsbString(val, maxLen);
+  }
+  if (depth >= 4) return "";
+  if (Array.isArray(val)) {
+    return val.slice(0, MAX_FIELDS).map((item) => sanitizeNestedValue(item, fieldKey, depth + 1));
+  }
+  if (typeof val === "object") {
+    const out = {};
+    const entries = Object.entries(val).slice(0, MAX_FIELDS);
+    for (const [k, v] of entries) {
+      out[sanitizePsbString(k, 120)] = sanitizeNestedValue(v, k, depth + 1);
+    }
+    return out;
+  }
+  return sanitizePsbString(String(val), 4000);
+}
+
+function generateSafeBase32Code(length) {
+  const len = Math.max(1, Math.floor(length));
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  let result = "";
+  for (let i = 0; i < len; i++) {
+    result += CROCKFORD_SAFE_ALPHABET[bytes[i] & 31];
+  }
+  return result;
+}
+
+function makeInitials(nama) {
+  const raw = String(nama || "")
+    .normalize("NFD")
+    .replace(/[\\u0300-\\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9\\s]/g, " ")
+    .trim();
+  if (!raw || raw.toUpperCase() === "TERENKRIPSI E2EE") return "X";
+  const tokens = raw.split(/\\s+/).filter(Boolean);
+  if (tokens.length === 0) return "X";
+  const initials = tokens.slice(0, 3).map((t) => t.charAt(0).toUpperCase()).join("").replace(/[^A-Z0-9]/g, "");
+  return initials || "X";
+}
+
+function makeRegNumber(year) {
+  const y = Number.isFinite(year) && Number(year) > 1900 ? Math.floor(Number(year)) : new Date().getFullYear();
+  return "PSB-" + y + "-REG-" + generateSafeBase32Code(6);
+}
+
+function detectPsbDocKind(fieldKey, fileName, fieldLabel) {
   const s = (String(fieldKey || "") + " " + String(fileName || "") + " " + String(fieldLabel || "")).toLowerCase();
-  if (s.includes("kartu keluarga") || s.includes("kk")) return "kk";
+  if (s.includes("kartu keluarga") || s.includes(" kk") || s.includes("kk ") || s.trim() === "kk" || s.includes("uploadkk") || s.includes("filekk")) return "kk";
   if (s.includes("akta")) return "akta";
   if (s.includes("ijazah")) return "ijazah";
-  if (s.includes("rapor")) return "rapor";
-  if (s.includes("foto")) return "foto";
+  if (s.includes("rapor") || s.includes("raport")) return "rapor";
+  if (s.includes("pasfoto") || s.includes("foto")) return "foto";
   if (s.includes("kip")) return "kip";
   if (s.includes("ktp")) return "ktp";
   return "dokumen";
 }
 
-function getExt(name, mime) {
-  const m = String(name || "").match(/\\.[a-zA-Z0-9]+$/);
-  if (m) return m[0].toLowerCase();
-  if (mime === "application/pdf") return ".pdf";
-  if (mime === "image/jpeg") return ".jpg";
-  if (mime === "image/png") return ".png";
-  return "";
+function makeSafeFileName(regNo, nama, jenisBerkas, ext) {
+  const cleanReg = String(regNo || "").trim().toUpperCase().replace(/[^A-Z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || makeRegNumber();
+  const inisial = makeInitials(nama);
+  const slugJenis = String(jenisBerkas || "dokumen").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "dokumen";
+  const cleanExt = String(ext || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const base = cleanReg + "_" + inisial + "_" + slugJenis + "-" + generateSafeBase32Code(4);
+  return cleanExt ? (base + "." + cleanExt) : base;
+}
+
+function normalizeMime(rawMime) {
+  const m = String(rawMime || "").split(";")[0].trim().toLowerCase();
+  return m === "image/jpg" ? "image/jpeg" : m;
+}
+
+function verifyMagicBytes(mime, bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return false;
+  const head = bytes.slice(0, 12);
+  if (mime === "application/pdf") {
+    return head.length >= 5 && head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46 && head[4] === 0x2d;
+  }
+  if (mime === "image/jpeg") {
+    return head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  }
+  if (mime === "image/png") {
+    return head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47 && head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a;
+  }
+  if (mime === "image/webp") {
+    return head.length >= 12 && head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46 && head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50;
+  }
+  return false;
 }
 
 function base64ToBytes(dataUrlOrB64) {
-  const clean = String(dataUrlOrB64 || "").includes(",") ? String(dataUrlOrB64).split(",")[1] : String(dataUrlOrB64 || "");
+  const raw = String(dataUrlOrB64 || "");
+  const clean = (raw.includes(",") ? raw.split(",")[1] : raw).replace(/\\s+/g, "");
+  if (!clean) throw new Error("Data base64 berkas kosong.");
+  if (clean.length > Math.ceil(MAX_FILE_BYTES * 1.4)) {
+    const err = new Error("Ukuran berkas melebihi batas 5 MB.");
+    err.statusCode = 413;
+    throw err;
+  }
   const bin = atob(clean);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
+}
+
+function isValidBerkasKey(key) {
+  if (!key || typeof key !== "string") return false;
+  if (!key.startsWith("berkas/")) return false;
+  if (key.includes("..") || key.includes("//") || key.includes("\\\\")) return false;
+  if (/[\\x00-\\x1F\\x7F]/.test(key)) return false;
+  if (key.length > 512) return false;
+  return /^berkas\\/[a-zA-Z0-9._\\-\\/]+$/.test(key);
+}
+
+function extractBerkasKeyFromInput(val) {
+  const s = String(val || "").trim();
+  if (!s) return "";
+  if (s.startsWith("berkas/")) return s;
+  try {
+    const parsed = new URL(s);
+    return String(parsed.searchParams.get("key") || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+async function checkRateLimit(request, env) {
+  if (env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const res = await env.RATE_LIMITER.limit({ key: "psb:" + ip });
+    if (res && res.success === false) {
+      return jsonResponse({
+        result: "error",
+        success: false,
+        errorCode: "RATE_LIMITED",
+        error: "Terlalu banyak permintaan. Coba lagi sebentar."
+      }, 429);
+    }
+  }
+  return null;
+}
+
+function makeHttpError(message, statusCode = 400, errorCode = "BAD_REQUEST") {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.errorCode = errorCode;
+  return err;
+}
+
+async function parseSubmissionRequest(request) {
+  const contentType = String(request.headers.get("Content-Type") || "").toLowerCase();
+  const rawContentLen = Number(request.headers.get("Content-Length") || 0);
+
+  if (contentType.includes("multipart/form-data")) {
+    if (rawContentLen > MAX_MULTIPART_BODY_BYTES) {
+      throw makeHttpError("Ukuran permintaan multipart melebihi batas 22 MB.", 413, "PAYLOAD_TOO_LARGE");
+    }
+    const formData = await request.formData();
+    const data = {};
+    const fieldLabels = {};
+    const pendingFiles = [];
+    let fieldCount = 0;
+
+    for (const [rawKey, val] of formData.entries()) {
+      fieldCount++;
+      if (fieldCount > MAX_FIELDS) {
+        throw makeHttpError("Jumlah field melebihi batas maksimum.", 400, "TOO_MANY_FIELDS");
+      }
+      const key = sanitizePsbString(rawKey, 120);
+      if (val && typeof val !== "string" && typeof val.arrayBuffer === "function") {
+        if (val.size === 0 && !val.name) continue;
+        if (pendingFiles.length >= MAX_FILES) {
+          throw makeHttpError("Jumlah berkas melebihi batas maksimum.", 400, "TOO_MANY_FILES");
+        }
+        if (val.size > MAX_FILE_BYTES) {
+          throw makeHttpError("Ukuran berkas melebihi batas 5 MB.", 413, "FILE_TOO_LARGE");
+        }
+        const bytes = new Uint8Array(await val.arrayBuffer());
+        if (bytes.byteLength > MAX_FILE_BYTES) {
+          throw makeHttpError("Ukuran berkas melebihi batas 5 MB.", 413, "FILE_TOO_LARGE");
+        }
+        pendingFiles.push({
+          fieldKey: key,
+          name: sanitizePsbString(val.name || "lampiran", 180),
+          mime: normalizeMime(val.type),
+          bytes
+        });
+      } else {
+        const strVal = String(val || "");
+        if (key === "__payload" || key === "payload") {
+          let parsedPayload;
+          try {
+            parsedPayload = JSON.parse(strVal);
+          } catch {
+            throw makeHttpError("Payload JSON pada multipart tidak valid.", 400, "INVALID_JSON");
+          }
+          if (!parsedPayload || typeof parsedPayload !== "object" || Array.isArray(parsedPayload)) {
+            throw makeHttpError("Payload JSON harus berupa objek.", 400, "INVALID_PAYLOAD");
+          }
+          const payloadKeys = Object.keys(parsedPayload);
+          if (fieldCount + payloadKeys.length > MAX_FIELDS) {
+            throw makeHttpError("Jumlah field melebihi batas maksimum.", 400, "TOO_MANY_FIELDS");
+          }
+          for (const pk of payloadKeys) {
+            const cleanPk = sanitizePsbString(pk, 120);
+            data[cleanPk] = sanitizeNestedValue(parsedPayload[pk], cleanPk);
+          }
+        } else if (key === "__fieldLabels" || key === "fieldLabels") {
+          try {
+            const parsedLabels = JSON.parse(strVal);
+            if (parsedLabels && typeof parsedLabels === "object" && !Array.isArray(parsedLabels)) {
+              for (const [lk, lv] of Object.entries(parsedLabels)) {
+                fieldLabels[sanitizePsbString(lk, 120)] = sanitizePsbString(lv, 160);
+              }
+            }
+          } catch {
+            throw makeHttpError("Field labels JSON tidak valid.", 400, "INVALID_JSON");
+          }
+        } else {
+          const cleanVal = sanitizePsbString(strVal, LONG_E2EE_FIELDS.has(key) ? 32000 : 4000);
+          data[key] = data[key] ? (data[key] + ", " + cleanVal) : cleanVal;
+        }
+      }
+    }
+    return { data, pendingFiles, fieldLabels };
+  }
+
+  if (contentType.includes("application/json") || contentType.includes("text/plain") || !contentType) {
+    if (rawContentLen > MAX_JSON_BODY_BYTES) {
+      throw makeHttpError("Ukuran body JSON melebihi batas 10 MB.", 413, "PAYLOAD_TOO_LARGE");
+    }
+    const rawText = await request.text();
+    if (new TextEncoder().encode(rawText).byteLength > MAX_JSON_BODY_BYTES) {
+      throw makeHttpError("Ukuran body JSON melebihi batas 10 MB.", 413, "PAYLOAD_TOO_LARGE");
+    }
+    let body;
+    try {
+      body = JSON.parse(rawText || "{}");
+    } catch {
+      throw makeHttpError("Body JSON tidak valid.", 400, "INVALID_JSON");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      throw makeHttpError("Body harus berupa objek JSON.", 400, "INVALID_PAYLOAD");
+    }
+    const entries = Object.entries(body);
+    if (entries.length > MAX_FIELDS) {
+      throw makeHttpError("Jumlah field melebihi batas maksimum.", 400, "TOO_MANY_FIELDS");
+    }
+    const data = {};
+    const fieldLabels = {};
+    const pendingFiles = [];
+
+    for (const [rawKey, val] of entries) {
+      const key = sanitizePsbString(rawKey, 120);
+      if (val && typeof val === "object" && !Array.isArray(val) && val.isFile) {
+        if (pendingFiles.length >= MAX_FILES) {
+          throw makeHttpError("Jumlah berkas melebihi batas maksimum.", 400, "TOO_MANY_FILES");
+        }
+        const bytes = base64ToBytes(val.data);
+        if (bytes.byteLength > MAX_FILE_BYTES) {
+          throw makeHttpError("Ukuran berkas melebihi batas 5 MB.", 413, "FILE_TOO_LARGE");
+        }
+        if (val.fieldLabel) {
+          fieldLabels[key] = sanitizePsbString(val.fieldLabel, 160);
+        }
+        pendingFiles.push({
+          fieldKey: key,
+          name: sanitizePsbString(val.name || "lampiran", 180),
+          mime: normalizeMime(val.mime),
+          bytes
+        });
+      } else {
+        data[key] = sanitizeNestedValue(val, key);
+      }
+    }
+    return { data, pendingFiles, fieldLabels };
+  }
+
+  throw makeHttpError("Tipe konten tidak didukung.", 415, "UNSUPPORTED_MEDIA_TYPE");
+}
+
+function buildDiagnostics(env) {
+  const publicKey = String(env.PUBLIC_WRITE_KEY || "").trim();
+  const adminKey = String(env.ADMIN_KEY || "").trim();
+  return {
+    result: "success",
+    success: true,
+    scriptVersion: SCRIPT_VERSION,
+    service: "esantri-psb-cf-d1",
+    diagnostics: {
+      hasPublicWriteKey: Boolean(publicKey),
+      hasAdminKey: Boolean(adminKey),
+      keysEqual: Boolean(publicKey && adminKey && constantTimeEqual(publicKey, adminKey)),
+      hasDbBinding: Boolean(env.DB),
+      hasR2Binding: Boolean(env.R2_BUCKET),
+      hasRateLimiter: Boolean(env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function")
+    }
+  };
 }
 
 export default {
@@ -2114,38 +3121,87 @@ export default {
     }
 
     const url = new URL(request.url);
-    const action = (url.searchParams.get("action") || "").trim();
+    const urlAction = (url.searchParams.get("action") || "").trim();
 
-    // Tampilkan / unduh lampiran berkas dari R2 secara langsung (untuk preview di PendaftarModal & Arsip ZIP)
-    if (request.method === "GET" && action === "file") {
-      const key = url.searchParams.get("key") || "";
-      if (!key || !env.R2_BUCKET) return new Response("Berkas tidak ditemukan", { status: 404, headers: CORS_HEADERS });
+    if (request.method === "GET" && urlAction === "version") {
+      return jsonResponse({
+        result: "success",
+        success: true,
+        scriptVersion: SCRIPT_VERSION,
+        service: "esantri-psb-cf-d1"
+      });
+    }
+
+    if (request.method === "GET" && urlAction === "file") {
+      if (!checkAdminAuth(request, env)) {
+        return unauthorizedResponse();
+      }
+      const key = String(url.searchParams.get("key") || "").trim();
+      if (!isValidBerkasKey(key)) {
+        return jsonResponse({ result: "error", success: false, errorCode: "INVALID_KEY", error: "Kunci berkas tidak valid." }, 400);
+      }
+      if (!env.R2_BUCKET) {
+        return jsonResponse({ result: "error", success: false, error: "Binding R2_BUCKET belum dikonfigurasi." }, 500);
+      }
       const obj = await env.R2_BUCKET.get(key);
-      if (!obj) return new Response("Berkas tidak ditemukan", { status: 404, headers: CORS_HEADERS });
+      if (!obj) {
+        return jsonResponse({ result: "error", success: false, error: "Berkas tidak ditemukan." }, 404);
+      }
       const headers = new Headers(CORS_HEADERS);
       obj.writeHttpMetadata(headers);
       headers.set("Content-Disposition", "inline");
-      headers.set("Cache-Control", "public, max-age=86400");
+      headers.set("Cache-Control", "private, no-store");
+      headers.set("X-Content-Type-Options", "nosniff");
       return new Response(obj.body, { status: 200, headers });
     }
 
-    if (!checkAuth(request, env)) {
-      return jsonResponse({ result: "error", error: "Unauthorized: API Key tidak valid" }, 401);
-    }
-
     if (request.method === "GET") {
-      const ta = (url.searchParams.get("tahunAjaran") || "").trim();
-      const sql = ta
-        ? "SELECT * FROM psb_submissions WHERE tahun_ajaran = ? ORDER BY created_at ASC"
-        : "SELECT * FROM psb_submissions ORDER BY created_at ASC";
-      const stmt = ta ? env.DB.prepare(sql).bind(ta) : env.DB.prepare(sql);
-      const { results } = await stmt.all();
+      if (!checkAdminAuth(request, env)) {
+        return unauthorizedResponse();
+      }
+      if (!env.DB) {
+        return jsonResponse({ result: "error", success: false, error: "Binding DB (D1) belum dikonfigurasi." }, 500);
+      }
+      const ta = String(url.searchParams.get("tahunAjaran") || "").trim();
+      const limitParam = url.searchParams.get("limit");
+      const cursorParam = url.searchParams.get("cursor");
+      const usePagination = limitParam !== null || cursorParam !== null;
 
-      const rows = (results || []).map((r) => {
+      let results;
+      let nextCursor = null;
+      let truncated = false;
+
+      if (usePagination) {
+        const parsedLimit = parseInt(limitParam || "100", 10);
+        const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 100, 1), 500);
+        const parsedOffset = parseInt(cursorParam || "0", 10);
+        const offset = Math.max(Number.isFinite(parsedOffset) ? parsedOffset : 0, 0);
+        const sql = ta
+          ? "SELECT * FROM psb_submissions WHERE tahun_ajaran = ? ORDER BY created_at ASC LIMIT ? OFFSET ?"
+          : "SELECT * FROM psb_submissions ORDER BY created_at ASC LIMIT ? OFFSET ?";
+        const stmt = ta
+          ? env.DB.prepare(sql).bind(ta, limit + 1, offset)
+          : env.DB.prepare(sql).bind(limit + 1, offset);
+        const res = await stmt.all();
+        const raw = res.results || [];
+        truncated = raw.length > limit;
+        results = truncated ? raw.slice(0, limit) : raw;
+        nextCursor = truncated ? String(offset + results.length) : null;
+      } else {
+        const sql = ta
+          ? "SELECT * FROM psb_submissions WHERE tahun_ajaran = ? ORDER BY created_at ASC"
+          : "SELECT * FROM psb_submissions ORDER BY created_at ASC";
+        const stmt = ta ? env.DB.prepare(sql).bind(ta) : env.DB.prepare(sql);
+        const res = await stmt.all();
+        results = res.results || [];
+      }
+
+      const records = results.map((r) => {
         let parsed = {};
         try { parsed = JSON.parse(r.data_json || "{}"); } catch {}
         return {
           ...parsed,
+          id: parsed.id || r.id,
           Timestamp: parsed.tanggalDaftar || r.created_at,
           tahunAjaranAktif: parsed.tahunAjaranAktif || r.tahun_ajaran || "",
           jenjangId: parsed.jenjangId || r.jenjang_id || "",
@@ -2153,52 +3209,163 @@ export default {
           namaLengkap: parsed.namaLengkap || r.nama_lengkap || ""
         };
       });
-      return jsonResponse(rows);
+      return jsonResponse({
+        result: "success",
+        success: true,
+        scriptVersion: SCRIPT_VERSION,
+        records,
+        nextCursor,
+        truncated
+      });
     }
 
     if (request.method === "POST") {
       try {
-        const body = await request.json();
-        const data = { ...(body || {}) };
-        const nowIso = data.tanggalDaftar || new Date().toISOString();
-        const ta = String(data.tahunAjaranAktif || "");
-        const jenjangId = String(data.jenjangId || "");
-        const sheetName = String(data.sheetName || "Cloudflare D1");
-        const namaLengkap = String(data.namaLengkap || data.namaSantri || "santri");
-        const yearSlug = slugify(ta || String(new Date().getFullYear()));
+        if (urlAction === "diagnose" || urlAction === "deleteFile") {
+          if (!checkAdminAuth(request, env)) {
+            return unauthorizedResponse();
+          }
+          if (urlAction === "diagnose") {
+            return jsonResponse(buildDiagnostics(env));
+          }
+          const rawBody = await request.json().catch(() => ({}));
+          const rawTarget = rawBody.key || rawBody.fileKey || rawBody.url || rawBody.fileUrl || url.searchParams.get("key") || "";
+          const key = extractBerkasKeyFromInput(rawTarget);
+          if (!isValidBerkasKey(key)) {
+            return jsonResponse({ result: "error", success: false, errorCode: "INVALID_KEY", error: "Kunci berkas tidak valid." }, 400);
+          }
+          if (!env.R2_BUCKET) {
+            return jsonResponse({ result: "error", success: false, error: "Binding R2_BUCKET belum dikonfigurasi." }, 500);
+          }
+          await env.R2_BUCKET.delete(key);
+          return jsonResponse({ result: "success", success: true, deletedKey: key });
+        }
 
-        for (const [k, v] of Object.entries(data)) {
-          if (v && typeof v === "object" && v.isFile) {
-            if (!env.R2_BUCKET) {
-              return jsonResponse({
-                result: "error",
-                error: "Binding R2_BUCKET belum dipasang pada Worker D1 ini sehingga file lampiran tidak dapat disimpan."
-              }, 400);
-            }
-            const prefix = detectPrefix(k, v.name, v.fieldLabel);
-            const ext = getExt(v.name, v.mime);
-            const stamp = Date.now() + "-" + Math.random().toString(36).slice(2, 6);
-            const fileKey = "berkas/" + yearSlug + "/" + prefix + "-" + slugify(namaLengkap) + "-" + stamp + ext;
-            const bytes = base64ToBytes(v.data);
-            await env.R2_BUCKET.put(fileKey, bytes, {
-              httpMetadata: { contentType: v.mime || "application/octet-stream" }
-            });
-            data[k] = url.origin + "?action=file&key=" + encodeURIComponent(fileKey);
+        const isAdmin = checkAdminAuth(request, env);
+        const isPublic = checkPublicWriteAuth(request, env);
+        if (!isAdmin && !isPublic) {
+          return unauthorizedResponse();
+        }
+
+        const contentType = String(request.headers.get("Content-Type") || "").toLowerCase();
+        if (contentType.includes("multipart/form-data")) {
+          if (!isPublic) return unauthorizedResponse();
+          const limited = await checkRateLimit(request, env);
+          if (limited) return limited;
+        }
+
+        const { data, pendingFiles, fieldLabels } = await parseSubmissionRequest(request);
+        const bodyAction = String(data.action || "").trim();
+
+        if (bodyAction === "diagnose") {
+          if (!isAdmin) return unauthorizedResponse();
+          return jsonResponse(buildDiagnostics(env));
+        }
+
+        if (bodyAction === "deleteFile") {
+          if (!isAdmin) return unauthorizedResponse();
+          const rawTarget = data.key || data.fileKey || data.url || data.fileUrl || "";
+          const key = extractBerkasKeyFromInput(rawTarget);
+          if (!isValidBerkasKey(key)) {
+            return jsonResponse({ result: "error", success: false, errorCode: "INVALID_KEY", error: "Kunci berkas tidak valid." }, 400);
+          }
+          if (!env.R2_BUCKET) {
+            return jsonResponse({ result: "error", success: false, error: "Binding R2_BUCKET belum dikonfigurasi." }, 500);
+          }
+          await env.R2_BUCKET.delete(key);
+          return jsonResponse({ result: "success", success: true, deletedKey: key });
+        }
+
+        if (!isPublic) {
+          return unauthorizedResponse();
+        }
+
+        if (!contentType.includes("multipart/form-data")) {
+          const limited = await checkRateLimit(request, env);
+          if (limited) return limited;
+        }
+
+        const hp1 = String(data._hp || "").trim();
+        const hp2 = String(data.website_hp || "").trim();
+        if (hp1 || hp2) {
+          return jsonResponse({ result: "error", success: false, errorCode: "SPAM_DETECTED", error: "Permintaan ditolak." }, 400);
+        }
+        delete data._hp;
+        delete data.website_hp;
+        delete data.adminKey;
+        delete data.publicKey;
+        delete data.apiKey;
+        delete data.action;
+
+        if (!env.DB) {
+          return jsonResponse({ result: "error", success: false, error: "Binding DB (D1) belum dikonfigurasi." }, 500);
+        }
+
+        for (const pf of pendingFiles) {
+          const safeExt = ALLOWED_MIME_TO_EXT[pf.mime];
+          if (!safeExt) {
+            return jsonResponse({
+              result: "error",
+              success: false,
+              errorCode: "UNSUPPORTED_FILE_TYPE",
+              error: "Tipe berkas tidak diizinkan. Hanya PDF, JPG, PNG, dan WebP yang diperbolehkan."
+            }, 400);
+          }
+          if (!verifyMagicBytes(pf.mime, pf.bytes)) {
+            return jsonResponse({
+              result: "error",
+              success: false,
+              errorCode: "INVALID_FILE_CONTENT",
+              error: "Isi berkas tidak cocok dengan tipe MIME yang dideklarasikan."
+            }, 400);
           }
         }
 
-        const id = "psb_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+        const nowIso = sanitizePsbString(data.tanggalDaftar || new Date().toISOString(), 64);
+        const ta = sanitizePsbString(data.tahunAjaranAktif || "", 64);
+        const jenjangId = sanitizePsbString(data.jenjangId || "", 64);
+        const sheetName = sanitizePsbString(data.sheetName || "Cloudflare D1", 120);
+        const namaLengkap = sanitizePsbString(data.namaLengkap || data.namaSantri || "santri", 200);
+        const yearNum = parseInt(ta.slice(0, 4), 10) || new Date().getFullYear();
+        const yearSlug = slugifyYear(ta || String(yearNum));
+        const regNumber = sanitizePsbString(data.nomorRegistrasi || "", 64) || makeRegNumber(yearNum);
+        data.nomorRegistrasi = regNumber;
+
+        if (pendingFiles.length > 0 && !env.R2_BUCKET) {
+          return jsonResponse({
+            result: "error",
+            success: false,
+            error: "Binding R2_BUCKET belum dipasang pada Worker D1 ini sehingga file lampiran tidak dapat disimpan."
+          }, 400);
+        }
+
+        for (const pf of pendingFiles) {
+          const safeExt = ALLOWED_MIME_TO_EXT[pf.mime];
+          const docKind = detectPsbDocKind(pf.fieldKey, pf.name, fieldLabels[pf.fieldKey] || "");
+          const fileName = makeSafeFileName(regNumber, namaLengkap, docKind, safeExt);
+          const fileKey = "berkas/" + yearSlug + "/" + fileName;
+          await env.R2_BUCKET.put(fileKey, pf.bytes, {
+            httpMetadata: { contentType: pf.mime }
+          });
+          data[pf.fieldKey] = url.origin + "?action=file&key=" + encodeURIComponent(fileKey);
+        }
+
+        const id = crypto.randomUUID();
+        data.id = id;
         await env.DB.prepare(
           "INSERT INTO psb_submissions (id, tahun_ajaran, jenjang_id, sheet_name, nama_lengkap, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
         ).bind(id, ta, jenjangId, sheetName, namaLengkap, JSON.stringify(data), nowIso).run();
 
-        return jsonResponse({ result: "success", success: true, id });
+        return jsonResponse({ result: "success", success: true, id, scriptVersion: SCRIPT_VERSION });
       } catch (err) {
-        return jsonResponse({ result: "error", success: false, error: err.message }, 500);
+        const status = err && err.statusCode ? err.statusCode : 500;
+        const payload = { result: "error", success: false, error: err && err.message ? err.message : "Terjadi kesalahan server." };
+        if (err && err.errorCode) payload.errorCode = err.errorCode;
+        return jsonResponse(payload, status);
       }
     }
 
-    return jsonResponse({ result: "error", error: "Method not allowed" }, 405);
+    return jsonResponse({ result: "error", success: false, error: "Method not allowed" }, 405);
   }
 };`;
 
@@ -2206,21 +3373,37 @@ export default {
  * 3. CLOUDFLARE WORKER: R2 ONLY (DATA JSON + LAMPIRAN DI 1 BUCKET R2)
  * ============================================================================ */
 export const PSB_CLOUDFLARE_R2_WORKER_SCRIPT = `/* ============================================================================
- * CLOUDFLARE WORKER + R2 OBJECT STORAGE UNTUK PSB eSANTRI (TANPA SQL)
+ * CLOUDFLARE WORKER + R2 OBJECT STORAGE UNTUK PSB eSANTRI (TERHARDEN v1, TANPA SQL)
  * Langkah Setup:
- * 1) Buat R2 Bucket (misal: psb-bucket) di Cloudflare Dashboard.
- * 2) Buat Worker baru, tempel kode ini, lalu di Settings > Bindings:
- *    - R2 bucket binding bernama: R2_BUCKET -> pilih psb-bucket
- *    - (Opsional) Variable/Secret bernama: API_KEY = token-rahasia-anda
+ * 1) Buat R2 Bucket (misal: psb-bucket) di Cloudflare Dashboard (tetap PRIVAT).
+ * 2) Buat Worker baru, tempel kode ini, lalu di Settings > Bindings & Variables/Secrets:
+ *    - R2 bucket binding   : R2_BUCKET        -> pilih psb-bucket
+ *    - Secret (WAJIB)      : PUBLIC_WRITE_KEY -> kunci kirim formulir publik
+ *    - Secret (WAJIB)      : ADMIN_KEY        -> kunci admin RAHASIA (HARUS BERBEDA dari PUBLIC_WRITE_KEY)
+ *    - (Opsional) Binding  : RATE_LIMITER     -> Cloudflare Rate Limiting binding per IP
  * ============================================================================ */
+
+const SCRIPT_VERSION = 1;
+const LEGACY_INDEX_KEY = "psb_submissions_index.json";
+const MAX_MULTIPART_BODY_BYTES = 22 * 1024 * 1024;
+const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_FIELDS = 120;
+const MAX_FILES = 12;
+const CROCKFORD_SAFE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const LONG_E2EE_FIELDS = new Set(["customData", "__e2ee_bio", "e2eeEnvelope", "e2eeBio", "rawCustomData"]);
+const ALLOWED_MIME_TO_EXT = {
+  "application/pdf": "pdf",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp"
+};
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-API-Key, Authorization"
+  "Access-Control-Allow-Headers": "Content-Type, X-Public-Key, X-Admin-Key, X-API-Key, Authorization"
 };
-
-const INDEX_KEY = "psb_submissions_index.json";
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -2229,49 +3412,377 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-function checkAuth(request, env) {
-  if (!env.API_KEY) return true;
-  const headerKey = request.headers.get("X-API-Key") || "";
-  const auth = request.headers.get("Authorization") || "";
-  const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  return headerKey === env.API_KEY || bearer === env.API_KEY;
+function unauthorizedResponse() {
+  return jsonResponse({
+    result: "error",
+    success: false,
+    errorCode: "UNAUTHORIZED",
+    error: "Unauthorized"
+  }, 401);
 }
 
-function slugify(val) {
-  return String(val || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "santri";
+function constantTimeEqual(a, b) {
+  const enc = new TextEncoder();
+  const ba = enc.encode(String(a || ""));
+  const bb = enc.encode(String(b || ""));
+  const len = Math.max(ba.length, bb.length, 1);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    const ca = i < ba.length ? ba[i] : 0;
+    const cb = i < bb.length ? bb[i] : 0;
+    diff |= ca ^ cb;
+  }
+  return diff === 0;
 }
 
-function detectPrefix(fieldKey, fileName, fieldLabel) {
+function extractBearer(request) {
+  const auth = String(request.headers.get("Authorization") || "").trim();
+  return auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+}
+
+function checkAdminAuth(request, env) {
+  const adminKey = String(env.ADMIN_KEY || "").trim();
+  const publicKey = String(env.PUBLIC_WRITE_KEY || "").trim();
+  if (!adminKey) return false;
+  if (publicKey && constantTimeEqual(adminKey, publicKey)) return false;
+
+  const headerAdmin = String(request.headers.get("X-Admin-Key") || "").trim();
+  const bearer = extractBearer(request);
+  const candidate = headerAdmin || bearer;
+  if (!candidate) return false;
+  return constantTimeEqual(candidate, adminKey);
+}
+
+function checkPublicWriteAuth(request, env) {
+  const publicKey = String(env.PUBLIC_WRITE_KEY || "").trim();
+  const adminKey = String(env.ADMIN_KEY || "").trim();
+  if (!publicKey) return false;
+  if (adminKey && constantTimeEqual(adminKey, publicKey)) return false;
+
+  const hPublic = String(request.headers.get("X-Public-Key") || "").trim();
+  const hLegacy = String(request.headers.get("X-API-Key") || "").trim();
+  const bearer = extractBearer(request);
+  const candidate = hPublic || hLegacy || bearer;
+  if (!candidate) return false;
+  return constantTimeEqual(candidate, publicKey);
+}
+
+function slugifyYear(val) {
+  return String(val || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || String(new Date().getFullYear());
+}
+
+function sanitizePsbString(val, maxLen = 4000) {
+  const cleaned = String(val === undefined || val === null ? "" : val)
+    .replace(/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]/g, "");
+  return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
+}
+
+function sanitizeNestedValue(val, fieldKey, depth = 0) {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "number" || typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const maxLen = LONG_E2EE_FIELDS.has(fieldKey) ? 32000 : 4000;
+    return sanitizePsbString(val, maxLen);
+  }
+  if (depth >= 4) return "";
+  if (Array.isArray(val)) {
+    return val.slice(0, MAX_FIELDS).map((item) => sanitizeNestedValue(item, fieldKey, depth + 1));
+  }
+  if (typeof val === "object") {
+    const out = {};
+    const entries = Object.entries(val).slice(0, MAX_FIELDS);
+    for (const [k, v] of entries) {
+      out[sanitizePsbString(k, 120)] = sanitizeNestedValue(v, k, depth + 1);
+    }
+    return out;
+  }
+  return sanitizePsbString(String(val), 4000);
+}
+
+function generateSafeBase32Code(length) {
+  const len = Math.max(1, Math.floor(length));
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  let result = "";
+  for (let i = 0; i < len; i++) {
+    result += CROCKFORD_SAFE_ALPHABET[bytes[i] & 31];
+  }
+  return result;
+}
+
+function makeInitials(nama) {
+  const raw = String(nama || "")
+    .normalize("NFD")
+    .replace(/[\\u0300-\\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9\\s]/g, " ")
+    .trim();
+  if (!raw || raw.toUpperCase() === "TERENKRIPSI E2EE") return "X";
+  const tokens = raw.split(/\\s+/).filter(Boolean);
+  if (tokens.length === 0) return "X";
+  const initials = tokens.slice(0, 3).map((t) => t.charAt(0).toUpperCase()).join("").replace(/[^A-Z0-9]/g, "");
+  return initials || "X";
+}
+
+function makeRegNumber(year) {
+  const y = Number.isFinite(year) && Number(year) > 1900 ? Math.floor(Number(year)) : new Date().getFullYear();
+  return "PSB-" + y + "-REG-" + generateSafeBase32Code(6);
+}
+
+function detectPsbDocKind(fieldKey, fileName, fieldLabel) {
   const s = (String(fieldKey || "") + " " + String(fileName || "") + " " + String(fieldLabel || "")).toLowerCase();
-  if (s.includes("kartu keluarga") || s.includes("kk")) return "kk";
+  if (s.includes("kartu keluarga") || s.includes(" kk") || s.includes("kk ") || s.trim() === "kk" || s.includes("uploadkk") || s.includes("filekk")) return "kk";
   if (s.includes("akta")) return "akta";
   if (s.includes("ijazah")) return "ijazah";
-  if (s.includes("rapor")) return "rapor";
-  if (s.includes("foto")) return "foto";
+  if (s.includes("rapor") || s.includes("raport")) return "rapor";
+  if (s.includes("pasfoto") || s.includes("foto")) return "foto";
   if (s.includes("kip")) return "kip";
   if (s.includes("ktp")) return "ktp";
   return "dokumen";
 }
 
-function getExt(name, mime) {
-  const m = String(name || "").match(/\\.[a-zA-Z0-9]+$/);
-  if (m) return m[0].toLowerCase();
-  if (mime === "application/pdf") return ".pdf";
-  if (mime === "image/jpeg") return ".jpg";
-  if (mime === "image/png") return ".png";
-  return "";
+function makeSafeFileName(regNo, nama, jenisBerkas, ext) {
+  const cleanReg = String(regNo || "").trim().toUpperCase().replace(/[^A-Z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || makeRegNumber();
+  const inisial = makeInitials(nama);
+  const slugJenis = String(jenisBerkas || "dokumen").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "dokumen";
+  const cleanExt = String(ext || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const base = cleanReg + "_" + inisial + "_" + slugJenis + "-" + generateSafeBase32Code(4);
+  return cleanExt ? (base + "." + cleanExt) : base;
+}
+
+function normalizeMime(rawMime) {
+  const m = String(rawMime || "").split(";")[0].trim().toLowerCase();
+  return m === "image/jpg" ? "image/jpeg" : m;
+}
+
+function verifyMagicBytes(mime, bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return false;
+  const head = bytes.slice(0, 12);
+  if (mime === "application/pdf") {
+    return head.length >= 5 && head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46 && head[4] === 0x2d;
+  }
+  if (mime === "image/jpeg") {
+    return head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  }
+  if (mime === "image/png") {
+    return head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47 && head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a;
+  }
+  if (mime === "image/webp") {
+    return head.length >= 12 && head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46 && head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50;
+  }
+  return false;
 }
 
 function base64ToBytes(dataUrlOrB64) {
-  const clean = String(dataUrlOrB64 || "").includes(",") ? String(dataUrlOrB64).split(",")[1] : String(dataUrlOrB64 || "");
+  const raw = String(dataUrlOrB64 || "");
+  const clean = (raw.includes(",") ? raw.split(",")[1] : raw).replace(/\\s+/g, "");
+  if (!clean) throw new Error("Data base64 berkas kosong.");
+  if (clean.length > Math.ceil(MAX_FILE_BYTES * 1.4)) {
+    const err = new Error("Ukuran berkas melebihi batas 5 MB.");
+    err.statusCode = 413;
+    throw err;
+  }
   const bin = atob(clean);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
 
-async function readIndex(env) {
-  const obj = await env.R2_BUCKET.get(INDEX_KEY);
+function isValidBerkasKey(key) {
+  if (!key || typeof key !== "string") return false;
+  if (!key.startsWith("berkas/")) return false;
+  if (key.includes("..") || key.includes("//") || key.includes("\\\\")) return false;
+  if (/[\\x00-\\x1F\\x7F]/.test(key)) return false;
+  if (key.length > 512) return false;
+  return /^berkas\\/[a-zA-Z0-9._\\-\\/]+$/.test(key);
+}
+
+function extractBerkasKeyFromInput(val) {
+  const s = String(val || "").trim();
+  if (!s) return "";
+  if (s.startsWith("berkas/")) return s;
+  try {
+    const parsed = new URL(s);
+    return String(parsed.searchParams.get("key") || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+async function checkRateLimit(request, env) {
+  if (env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const res = await env.RATE_LIMITER.limit({ key: "psb:" + ip });
+    if (res && res.success === false) {
+      return jsonResponse({
+        result: "error",
+        success: false,
+        errorCode: "RATE_LIMITED",
+        error: "Terlalu banyak permintaan. Coba lagi sebentar."
+      }, 429);
+    }
+  }
+  return null;
+}
+
+function makeHttpError(message, statusCode = 400, errorCode = "BAD_REQUEST") {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.errorCode = errorCode;
+  return err;
+}
+
+async function parseSubmissionRequest(request) {
+  const contentType = String(request.headers.get("Content-Type") || "").toLowerCase();
+  const rawContentLen = Number(request.headers.get("Content-Length") || 0);
+
+  if (contentType.includes("multipart/form-data")) {
+    if (rawContentLen > MAX_MULTIPART_BODY_BYTES) {
+      throw makeHttpError("Ukuran permintaan multipart melebihi batas 22 MB.", 413, "PAYLOAD_TOO_LARGE");
+    }
+    const formData = await request.formData();
+    const data = {};
+    const fieldLabels = {};
+    const pendingFiles = [];
+    let fieldCount = 0;
+
+    for (const [rawKey, val] of formData.entries()) {
+      fieldCount++;
+      if (fieldCount > MAX_FIELDS) {
+        throw makeHttpError("Jumlah field melebihi batas maksimum.", 400, "TOO_MANY_FIELDS");
+      }
+      const key = sanitizePsbString(rawKey, 120);
+      if (val && typeof val !== "string" && typeof val.arrayBuffer === "function") {
+        if (val.size === 0 && !val.name) continue;
+        if (pendingFiles.length >= MAX_FILES) {
+          throw makeHttpError("Jumlah berkas melebihi batas maksimum.", 400, "TOO_MANY_FILES");
+        }
+        if (val.size > MAX_FILE_BYTES) {
+          throw makeHttpError("Ukuran berkas melebihi batas 5 MB.", 413, "FILE_TOO_LARGE");
+        }
+        const bytes = new Uint8Array(await val.arrayBuffer());
+        if (bytes.byteLength > MAX_FILE_BYTES) {
+          throw makeHttpError("Ukuran berkas melebihi batas 5 MB.", 413, "FILE_TOO_LARGE");
+        }
+        pendingFiles.push({
+          fieldKey: key,
+          name: sanitizePsbString(val.name || "lampiran", 180),
+          mime: normalizeMime(val.type),
+          bytes
+        });
+      } else {
+        const strVal = String(val || "");
+        if (key === "__payload" || key === "payload") {
+          let parsedPayload;
+          try {
+            parsedPayload = JSON.parse(strVal);
+          } catch {
+            throw makeHttpError("Payload JSON pada multipart tidak valid.", 400, "INVALID_JSON");
+          }
+          if (!parsedPayload || typeof parsedPayload !== "object" || Array.isArray(parsedPayload)) {
+            throw makeHttpError("Payload JSON harus berupa objek.", 400, "INVALID_PAYLOAD");
+          }
+          const payloadKeys = Object.keys(parsedPayload);
+          if (fieldCount + payloadKeys.length > MAX_FIELDS) {
+            throw makeHttpError("Jumlah field melebihi batas maksimum.", 400, "TOO_MANY_FIELDS");
+          }
+          for (const pk of payloadKeys) {
+            const cleanPk = sanitizePsbString(pk, 120);
+            data[cleanPk] = sanitizeNestedValue(parsedPayload[pk], cleanPk);
+          }
+        } else if (key === "__fieldLabels" || key === "fieldLabels") {
+          try {
+            const parsedLabels = JSON.parse(strVal);
+            if (parsedLabels && typeof parsedLabels === "object" && !Array.isArray(parsedLabels)) {
+              for (const [lk, lv] of Object.entries(parsedLabels)) {
+                fieldLabels[sanitizePsbString(lk, 120)] = sanitizePsbString(lv, 160);
+              }
+            }
+          } catch {
+            throw makeHttpError("Field labels JSON tidak valid.", 400, "INVALID_JSON");
+          }
+        } else {
+          const cleanVal = sanitizePsbString(strVal, LONG_E2EE_FIELDS.has(key) ? 32000 : 4000);
+          data[key] = data[key] ? (data[key] + ", " + cleanVal) : cleanVal;
+        }
+      }
+    }
+    return { data, pendingFiles, fieldLabels };
+  }
+
+  if (contentType.includes("application/json") || contentType.includes("text/plain") || !contentType) {
+    if (rawContentLen > MAX_JSON_BODY_BYTES) {
+      throw makeHttpError("Ukuran body JSON melebihi batas 10 MB.", 413, "PAYLOAD_TOO_LARGE");
+    }
+    const rawText = await request.text();
+    if (new TextEncoder().encode(rawText).byteLength > MAX_JSON_BODY_BYTES) {
+      throw makeHttpError("Ukuran body JSON melebihi batas 10 MB.", 413, "PAYLOAD_TOO_LARGE");
+    }
+    let body;
+    try {
+      body = JSON.parse(rawText || "{}");
+    } catch {
+      throw makeHttpError("Body JSON tidak valid.", 400, "INVALID_JSON");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      throw makeHttpError("Body harus berupa objek JSON.", 400, "INVALID_PAYLOAD");
+    }
+    const entries = Object.entries(body);
+    if (entries.length > MAX_FIELDS) {
+      throw makeHttpError("Jumlah field melebihi batas maksimum.", 400, "TOO_MANY_FIELDS");
+    }
+    const data = {};
+    const fieldLabels = {};
+    const pendingFiles = [];
+
+    for (const [rawKey, val] of entries) {
+      const key = sanitizePsbString(rawKey, 120);
+      if (val && typeof val === "object" && !Array.isArray(val) && val.isFile) {
+        if (pendingFiles.length >= MAX_FILES) {
+          throw makeHttpError("Jumlah berkas melebihi batas maksimum.", 400, "TOO_MANY_FILES");
+        }
+        const bytes = base64ToBytes(val.data);
+        if (bytes.byteLength > MAX_FILE_BYTES) {
+          throw makeHttpError("Ukuran berkas melebihi batas 5 MB.", 413, "FILE_TOO_LARGE");
+        }
+        if (val.fieldLabel) {
+          fieldLabels[key] = sanitizePsbString(val.fieldLabel, 160);
+        }
+        pendingFiles.push({
+          fieldKey: key,
+          name: sanitizePsbString(val.name || "lampiran", 180),
+          mime: normalizeMime(val.mime),
+          bytes
+        });
+      } else {
+        data[key] = sanitizeNestedValue(val, key);
+      }
+    }
+    return { data, pendingFiles, fieldLabels };
+  }
+
+  throw makeHttpError("Tipe konten tidak didukung.", 415, "UNSUPPORTED_MEDIA_TYPE");
+}
+
+function buildDiagnostics(env) {
+  const publicKey = String(env.PUBLIC_WRITE_KEY || "").trim();
+  const adminKey = String(env.ADMIN_KEY || "").trim();
+  return {
+    result: "success",
+    success: true,
+    scriptVersion: SCRIPT_VERSION,
+    service: "esantri-psb-cf-r2",
+    diagnostics: {
+      hasPublicWriteKey: Boolean(publicKey),
+      hasAdminKey: Boolean(adminKey),
+      keysEqual: Boolean(publicKey && adminKey && constantTimeEqual(publicKey, adminKey)),
+      hasR2Binding: Boolean(env.R2_BUCKET),
+      hasRateLimiter: Boolean(env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function")
+    }
+  };
+}
+
+async function readLegacyIndexReadOnly(env) {
+  const obj = await env.R2_BUCKET.get(LEGACY_INDEX_KEY);
   if (!obj) return [];
   try {
     const arr = await obj.json();
@@ -2288,72 +3799,239 @@ export default {
     }
 
     const url = new URL(request.url);
-    const action = (url.searchParams.get("action") || "").trim();
+    const urlAction = (url.searchParams.get("action") || "").trim();
 
-    if (request.method === "GET" && action === "file") {
-      const key = url.searchParams.get("key") || "";
-      if (!key) return new Response("Berkas tidak ditemukan", { status: 404, headers: CORS_HEADERS });
+    if (request.method === "GET" && urlAction === "version") {
+      return jsonResponse({
+        result: "success",
+        success: true,
+        scriptVersion: SCRIPT_VERSION,
+        service: "esantri-psb-cf-r2"
+      });
+    }
+
+    if (request.method === "GET" && urlAction === "file") {
+      if (!checkAdminAuth(request, env)) {
+        return unauthorizedResponse();
+      }
+      const key = String(url.searchParams.get("key") || "").trim();
+      if (!isValidBerkasKey(key)) {
+        return jsonResponse({ result: "error", success: false, errorCode: "INVALID_KEY", error: "Kunci berkas tidak valid." }, 400);
+      }
+      if (!env.R2_BUCKET) {
+        return jsonResponse({ result: "error", success: false, error: "Binding R2_BUCKET belum dikonfigurasi." }, 500);
+      }
       const obj = await env.R2_BUCKET.get(key);
-      if (!obj) return new Response("Berkas tidak ditemukan", { status: 404, headers: CORS_HEADERS });
+      if (!obj) {
+        return jsonResponse({ result: "error", success: false, error: "Berkas tidak ditemukan." }, 404);
+      }
       const headers = new Headers(CORS_HEADERS);
       obj.writeHttpMetadata(headers);
       headers.set("Content-Disposition", "inline");
-      headers.set("Cache-Control", "public, max-age=86400");
+      headers.set("Cache-Control", "private, no-store");
+      headers.set("X-Content-Type-Options", "nosniff");
       return new Response(obj.body, { status: 200, headers });
     }
 
-    if (!checkAuth(request, env)) {
-      return jsonResponse({ result: "error", error: "Unauthorized: API Key tidak valid" }, 401);
-    }
-
     if (request.method === "GET") {
-      const ta = (url.searchParams.get("tahunAjaran") || "").trim();
-      const list = await readIndex(env);
-      const filtered = ta ? list.filter((item) => String(item.tahunAjaranAktif || "") === ta) : list;
-      return jsonResponse(filtered);
+      if (!checkAdminAuth(request, env)) {
+        return unauthorizedResponse();
+      }
+      if (!env.R2_BUCKET) {
+        return jsonResponse({ result: "error", success: false, error: "Binding R2_BUCKET belum dikonfigurasi." }, 500);
+      }
+
+      const ta = String(url.searchParams.get("tahunAjaran") || "").trim();
+      const cursor = url.searchParams.get("cursor") || undefined;
+      const parsedLimit = parseInt(url.searchParams.get("limit") || "100", 10);
+      const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 100, 1), 200);
+      const prefix = "submissions/" + (ta ? (slugifyYear(ta) + "/") : "");
+
+      const records = [];
+      if (!cursor) {
+        const legacy = await readLegacyIndexReadOnly(env);
+        for (const item of legacy) {
+          if (!item || typeof item !== "object") continue;
+          if (ta && String(item.tahunAjaranAktif || "") !== ta) continue;
+          records.push(item);
+        }
+      }
+
+      const listed = await env.R2_BUCKET.list({ prefix, cursor, limit });
+      const objects = (listed && Array.isArray(listed.objects) ? listed.objects : []).filter((o) => o && o.key && o.key.endsWith(".json"));
+      const chunkSize = 10;
+      for (let i = 0; i < objects.length; i += chunkSize) {
+        const chunk = objects.slice(i, i + chunkSize);
+        const fetched = await Promise.all(
+          chunk.map(async (entry) => {
+            const obj = await env.R2_BUCKET.get(entry.key);
+            if (!obj) return null;
+            try {
+              return await obj.json();
+            } catch {
+              return null;
+            }
+          })
+        );
+        for (const rec of fetched) {
+          if (rec && typeof rec === "object") records.push(rec);
+        }
+      }
+
+      return jsonResponse({
+        result: "success",
+        success: true,
+        scriptVersion: SCRIPT_VERSION,
+        records,
+        nextCursor: listed && listed.truncated ? listed.cursor : null,
+        truncated: Boolean(listed && listed.truncated)
+      });
     }
 
     if (request.method === "POST") {
       try {
-        const body = await request.json();
-        const data = { ...(body || {}) };
-        const nowIso = data.tanggalDaftar || new Date().toISOString();
-        const namaLengkap = String(data.namaLengkap || data.namaSantri || "santri");
-        const yearSlug = slugify(data.tahunAjaranAktif || String(new Date().getFullYear()));
+        if (urlAction === "diagnose" || urlAction === "deleteFile") {
+          if (!checkAdminAuth(request, env)) {
+            return unauthorizedResponse();
+          }
+          if (urlAction === "diagnose") {
+            return jsonResponse(buildDiagnostics(env));
+          }
+          const rawBody = await request.json().catch(() => ({}));
+          const rawTarget = rawBody.key || rawBody.fileKey || rawBody.url || rawBody.fileUrl || url.searchParams.get("key") || "";
+          const key = extractBerkasKeyFromInput(rawTarget);
+          if (!isValidBerkasKey(key)) {
+            return jsonResponse({ result: "error", success: false, errorCode: "INVALID_KEY", error: "Kunci berkas tidak valid." }, 400);
+          }
+          if (!env.R2_BUCKET) {
+            return jsonResponse({ result: "error", success: false, error: "Binding R2_BUCKET belum dikonfigurasi." }, 500);
+          }
+          await env.R2_BUCKET.delete(key);
+          return jsonResponse({ result: "success", success: true, deletedKey: key });
+        }
 
-        for (const [k, v] of Object.entries(data)) {
-          if (v && typeof v === "object" && v.isFile) {
-            const prefix = detectPrefix(k, v.name, v.fieldLabel);
-            const ext = getExt(v.name, v.mime);
-            const stamp = Date.now() + "-" + Math.random().toString(36).slice(2, 6);
-            const fileKey = "berkas/" + yearSlug + "/" + prefix + "-" + slugify(namaLengkap) + "-" + stamp + ext;
-            const bytes = base64ToBytes(v.data);
-            await env.R2_BUCKET.put(fileKey, bytes, {
-              httpMetadata: { contentType: v.mime || "application/octet-stream" }
-            });
-            data[k] = url.origin + "?action=file&key=" + encodeURIComponent(fileKey);
+        const isAdmin = checkAdminAuth(request, env);
+        const isPublic = checkPublicWriteAuth(request, env);
+        if (!isAdmin && !isPublic) {
+          return unauthorizedResponse();
+        }
+
+        const contentType = String(request.headers.get("Content-Type") || "").toLowerCase();
+        if (contentType.includes("multipart/form-data")) {
+          if (!isPublic) return unauthorizedResponse();
+          const limited = await checkRateLimit(request, env);
+          if (limited) return limited;
+        }
+
+        const { data, pendingFiles, fieldLabels } = await parseSubmissionRequest(request);
+        const bodyAction = String(data.action || "").trim();
+
+        if (bodyAction === "diagnose") {
+          if (!isAdmin) return unauthorizedResponse();
+          return jsonResponse(buildDiagnostics(env));
+        }
+
+        if (bodyAction === "deleteFile") {
+          if (!isAdmin) return unauthorizedResponse();
+          const rawTarget = data.key || data.fileKey || data.url || data.fileUrl || "";
+          const key = extractBerkasKeyFromInput(rawTarget);
+          if (!isValidBerkasKey(key)) {
+            return jsonResponse({ result: "error", success: false, errorCode: "INVALID_KEY", error: "Kunci berkas tidak valid." }, 400);
+          }
+          if (!env.R2_BUCKET) {
+            return jsonResponse({ result: "error", success: false, error: "Binding R2_BUCKET belum dikonfigurasi." }, 500);
+          }
+          await env.R2_BUCKET.delete(key);
+          return jsonResponse({ result: "success", success: true, deletedKey: key });
+        }
+
+        if (!isPublic) {
+          return unauthorizedResponse();
+        }
+
+        if (!contentType.includes("multipart/form-data")) {
+          const limited = await checkRateLimit(request, env);
+          if (limited) return limited;
+        }
+
+        const hp1 = String(data._hp || "").trim();
+        const hp2 = String(data.website_hp || "").trim();
+        if (hp1 || hp2) {
+          return jsonResponse({ result: "error", success: false, errorCode: "SPAM_DETECTED", error: "Permintaan ditolak." }, 400);
+        }
+        delete data._hp;
+        delete data.website_hp;
+        delete data.adminKey;
+        delete data.publicKey;
+        delete data.apiKey;
+        delete data.action;
+
+        if (!env.R2_BUCKET) {
+          return jsonResponse({ result: "error", success: false, error: "Binding R2_BUCKET belum dikonfigurasi." }, 500);
+        }
+
+        for (const pf of pendingFiles) {
+          const safeExt = ALLOWED_MIME_TO_EXT[pf.mime];
+          if (!safeExt) {
+            return jsonResponse({
+              result: "error",
+              success: false,
+              errorCode: "UNSUPPORTED_FILE_TYPE",
+              error: "Tipe berkas tidak diizinkan. Hanya PDF, JPG, PNG, dan WebP yang diperbolehkan."
+            }, 400);
+          }
+          if (!verifyMagicBytes(pf.mime, pf.bytes)) {
+            return jsonResponse({
+              result: "error",
+              success: false,
+              errorCode: "INVALID_FILE_CONTENT",
+              error: "Isi berkas tidak cocok dengan tipe MIME yang dideklarasikan."
+            }, 400);
           }
         }
 
+        const nowIso = sanitizePsbString(data.tanggalDaftar || new Date().toISOString(), 64);
+        const ta = sanitizePsbString(data.tahunAjaranAktif || "", 64);
+        const namaLengkap = sanitizePsbString(data.namaLengkap || data.namaSantri || "santri", 200);
+        const yearNum = parseInt(ta.slice(0, 4), 10) || new Date().getFullYear();
+        const yearSlug = slugifyYear(ta || String(yearNum));
+        const regNumber = sanitizePsbString(data.nomorRegistrasi || "", 64) || makeRegNumber(yearNum);
+        data.nomorRegistrasi = regNumber;
+
+        for (const pf of pendingFiles) {
+          const safeExt = ALLOWED_MIME_TO_EXT[pf.mime];
+          const docKind = detectPsbDocKind(pf.fieldKey, pf.name, fieldLabels[pf.fieldKey] || "");
+          const fileName = makeSafeFileName(regNumber, namaLengkap, docKind, safeExt);
+          const fileKey = "berkas/" + yearSlug + "/" + fileName;
+          await env.R2_BUCKET.put(fileKey, pf.bytes, {
+            httpMetadata: { contentType: pf.mime }
+          });
+          data[pf.fieldKey] = url.origin + "?action=file&key=" + encodeURIComponent(fileKey);
+        }
+
+        const id = crypto.randomUUID();
+        const submissionKey = "submissions/" + yearSlug + "/" + id + ".json";
         const record = {
           ...data,
+          id,
           Timestamp: nowIso,
           status: data.status || "Baru"
         };
 
-        const list = await readIndex(env);
-        list.push(record);
-        await env.R2_BUCKET.put(INDEX_KEY, JSON.stringify(list), {
+        await env.R2_BUCKET.put(submissionKey, JSON.stringify(record), {
           httpMetadata: { contentType: "application/json; charset=utf-8" }
         });
 
-        return jsonResponse({ result: "success", success: true, total: list.length });
+        return jsonResponse({ result: "success", success: true, id, scriptVersion: SCRIPT_VERSION });
       } catch (err) {
-        return jsonResponse({ result: "error", success: false, error: err.message }, 500);
+        const status = err && err.statusCode ? err.statusCode : 500;
+        const payload = { result: "error", success: false, error: err && err.message ? err.message : "Terjadi kesalahan server." };
+        if (err && err.errorCode) payload.errorCode = err.errorCode;
+        return jsonResponse(payload, status);
       }
     }
 
-    return jsonResponse({ result: "error", error: "Method not allowed" }, 405);
+    return jsonResponse({ result: "error", success: false, error: "Method not allowed" }, 405);
   }
 };`;
 
@@ -2361,8 +4039,13 @@ export default {
  * 4. SUPABASE POSTGRESQL + SUPABASE STORAGE BUCKET SQL SETUP
  * ============================================================================ */
 export const PSB_SUPABASE_SQL_SETUP = `-- ============================================================================
--- SETUP SUPABASE POSTGRESQL + STORAGE BUCKET UNTUK PSB eSANTRI
+-- SETUP SUPABASE POSTGRESQL + STORAGE BUCKET PRIVAT UNTUK PSB eSANTRI (v2)
 -- Jalankan 1x di Supabase Dashboard > SQL Editor > New Query > Run
+--
+-- PENTING KEAMANAN AUTHENTICATION:
+-- 1) Buat akun admin panitia di Supabase Dashboard > Authentication > Users > Add User.
+-- 2) Matikan pendaftaran akun publik di Authentication > Settings >
+--    UNCHECK "Allow new users to sign up" agar orang luar tidak bisa membuat akun authenticated!
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.psb_submissions (
@@ -2380,38 +4063,177 @@ CREATE INDEX IF NOT EXISTS idx_psb_submissions_ta
 
 ALTER TABLE public.psb_submissions ENABLE ROW LEVEL SECURITY;
 
+-- Hapus policy lama yang terlalu terbuka maupun nama policy sebelumnya (idempoten)
 DROP POLICY IF EXISTS "psb_submissions_public_all" ON public.psb_submissions;
-CREATE POLICY "psb_submissions_public_all"
-  ON public.psb_submissions
-  FOR ALL
-  TO anon, authenticated
-  USING (true)
-  WITH CHECK (true);
+DROP POLICY IF EXISTS "psb_submissions_anon_insert" ON public.psb_submissions;
+DROP POLICY IF EXISTS "psb_submissions_admin_select" ON public.psb_submissions;
+DROP POLICY IF EXISTS "psb_submissions_admin_update" ON public.psb_submissions;
+DROP POLICY IF EXISTS "psb_submissions_admin_delete" ON public.psb_submissions;
 
--- Buat Storage Bucket publik bernama 'psb-berkas' untuk menampung lampiran upload (KK/Akta/Foto)
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('psb-berkas', 'psb-berkas', true)
-ON CONFLICT (id) DO UPDATE SET public = true;
+-- 1. Publik (anon) & authenticated HANYA boleh INSERT dengan validasi bentuk & batas ukuran
+CREATE POLICY "psb_submissions_anon_insert"
+  ON public.psb_submissions
+  FOR INSERT
+  TO anon, authenticated
+  WITH CHECK (
+    id ~ '^[a-zA-Z0-9_.-]{6,120}$'
+    AND length(btrim(coalesce(nama_lengkap, ''))) BETWEEN 1 AND 200
+    AND length(coalesce(tahun_ajaran, '')) <= 32
+    AND length(coalesce(jenjang_id, '')) <= 32
+    AND length(coalesce(sheet_name, '')) <= 100
+    AND jsonb_typeof(data_json) = 'object'
+    AND pg_column_size(data_json) <= 262144
+    AND coalesce(data_json->>'_hp', '') = ''
+    AND coalesce(data_json->>'website_hp', '') = ''
+  );
+
+-- 2. HANYA Admin terautentikasi (Supabase Auth) yang boleh membaca, mengubah, atau menghapus data
+CREATE POLICY "psb_submissions_admin_select"
+  ON public.psb_submissions
+  FOR SELECT
+  TO authenticated
+  USING (auth.role() = 'authenticated');
+
+CREATE POLICY "psb_submissions_admin_update"
+  ON public.psb_submissions
+  FOR UPDATE
+  TO authenticated
+  USING (auth.role() = 'authenticated')
+  WITH CHECK (auth.role() = 'authenticated');
+
+CREATE POLICY "psb_submissions_admin_delete"
+  ON public.psb_submissions
+  FOR DELETE
+  TO authenticated
+  USING (auth.role() = 'authenticated');
+
+-- ============================================================================
+-- RATE LIMITER PENDAFTARAN PUBLIK (maks. 20 kiriman/menit per IP hash)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.psb_submission_rate_limits (
+  bucket_key TEXT NOT NULL,
+  window_start TIMESTAMPTZ NOT NULL,
+  request_count INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (bucket_key, window_start)
+);
+
+REVOKE ALL ON TABLE public.psb_submission_rate_limits FROM PUBLIC, anon, authenticated;
+ALTER TABLE public.psb_submission_rate_limits ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.enforce_psb_insert_rate_limit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_headers JSONB := '{}'::jsonb;
+  v_ip TEXT := '';
+  v_bucket TEXT;
+  v_window TIMESTAMPTZ := date_trunc('minute', NOW());
+  v_count INTEGER;
+BEGIN
+  BEGIN
+    v_headers := COALESCE(NULLIF(current_setting('request.headers', true), ''), '{}')::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+    v_headers := '{}'::jsonb;
+  END;
+
+  v_ip := COALESCE(
+    NULLIF(btrim(split_part(COALESCE(v_headers->>'cf-connecting-ip', ''), ',', 1)), ''),
+    NULLIF(btrim(split_part(COALESCE(v_headers->>'x-forwarded-for', ''), ',', 1)), ''),
+    NULLIF(btrim(COALESCE(v_headers->>'x-real-ip', '')), ''),
+    'anon'
+  );
+  v_bucket := 'psb:' || md5(v_ip);
+
+  DELETE FROM public.psb_submission_rate_limits
+  WHERE window_start < NOW() - INTERVAL '15 minutes';
+
+  INSERT INTO public.psb_submission_rate_limits (bucket_key, window_start, request_count)
+  VALUES (v_bucket, v_window, 1)
+  ON CONFLICT (bucket_key, window_start)
+  DO UPDATE SET request_count = public.psb_submission_rate_limits.request_count + 1
+  RETURNING request_count INTO v_count;
+
+  IF v_count > 20 THEN
+    RAISE EXCEPTION 'Rate limit exceeded: terlalu banyak pendaftaran dari jaringan ini dalam 1 menit.'
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.enforce_psb_insert_rate_limit() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_psb_submissions_rate_limit ON public.psb_submissions;
+CREATE TRIGGER trg_psb_submissions_rate_limit
+  BEFORE INSERT ON public.psb_submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_psb_insert_rate_limit();
+
+-- ============================================================================
+-- PENANDA VERSI SKEMA (tanpa membocorkan rahasia)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.psb_schema_version()
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT jsonb_build_object(
+    'service', 'esantri-psb-supabase',
+    'schemaVersion', 2
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.psb_schema_version() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.psb_schema_version() TO anon, authenticated;
+
+-- ============================================================================
+-- STORAGE BUCKET PRIVAT 'psb-berkas' (maks 5MB, khusus PDF/JPG/PNG/WebP)
+-- ============================================================================
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'psb-berkas',
+  'psb-berkas',
+  false,
+  5242880,
+  ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
 
 DROP POLICY IF EXISTS "psb_berkas_public_select" ON storage.objects;
-CREATE POLICY "psb_berkas_public_select"
-  ON storage.objects
-  FOR SELECT
-  TO anon, authenticated
-  USING (bucket_id = 'psb-berkas');
-
 DROP POLICY IF EXISTS "psb_berkas_public_insert" ON storage.objects;
-CREATE POLICY "psb_berkas_public_insert"
+DROP POLICY IF EXISTS "psb_berkas_public_update" ON storage.objects;
+DROP POLICY IF EXISTS "psb_berkas_anon_insert" ON storage.objects;
+DROP POLICY IF EXISTS "psb_berkas_admin_select" ON storage.objects;
+DROP POLICY IF EXISTS "psb_berkas_admin_delete" ON storage.objects;
+
+-- Publik hanya boleh INSERT ke jalur tahun/nama-berkas yang aman (tanpa overwrite / traversal)
+CREATE POLICY "psb_berkas_anon_insert"
   ON storage.objects
   FOR INSERT
   TO anon, authenticated
-  WITH CHECK (bucket_id = 'psb-berkas');
+  WITH CHECK (
+    bucket_id = 'psb-berkas'
+    AND name NOT LIKE '%..%'
+    AND name ~ '^[a-z0-9-]{1,48}/[A-Za-z0-9_-]+\\.(pdf|jpg|jpeg|png|webp)$'
+  );
 
-DROP POLICY IF EXISTS "psb_berkas_public_update" ON storage.objects;
-CREATE POLICY "psb_berkas_public_update"
+-- HANYA Admin terautentikasi yang boleh membaca/unduh atau menghapus berkas
+CREATE POLICY "psb_berkas_admin_select"
   ON storage.objects
-  FOR UPDATE
-  TO anon, authenticated
-  USING (bucket_id = 'psb-berkas')
-  WITH CHECK (bucket_id = 'psb-berkas');
+  FOR SELECT
+  TO authenticated
+  USING (bucket_id = 'psb-berkas');
+
+CREATE POLICY "psb_berkas_admin_delete"
+  ON storage.objects
+  FOR DELETE
+  TO authenticated
+  USING (bucket_id = 'psb-berkas');
 `;

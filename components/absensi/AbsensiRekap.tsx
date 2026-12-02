@@ -6,7 +6,7 @@ import { SESI_ABSENSI_LIST, AtRiskSantriInfo } from './absensiConstants';
 import { AbsensiWarningBanner } from './AbsensiWarningBanner';
 import { AbsensiWaModal, AbsentStudentItem } from './AbsensiWaModal';
 import { AbsensiBkModal } from './AbsensiBkModal';
-import { PrintHeader } from '../common/PrintHeader';
+import { PrintHeader, getKopContactItems, getKopIdentityLines } from '../common/PrintHeader';
 import { ReportFooter } from '../reports/modules/Common';
 import { loadJsPdf, loadJsPdfAutoTable, loadXLSX } from '../../utils/lazyClientLibs';
 import { buildStandardExportFileName } from '../../utils/exportFileName';
@@ -358,8 +358,10 @@ export const AbsensiRekap: React.FC = () => {
 </head>
 <body>
     <div class="kop-container">
-        <h1 class="kop-title">${settings.namaPonpes || settings.namaYayasan || 'PONDOK PESANTREN'}</h1>
-        <p class="kop-sub">${settings.alamat || ''} ${settings.telepon ? '• Telp: ' + settings.telepon : ''}</p>
+        ${settings.namaYayasan ? `<p class="kop-sub" style="font-weight:bold; text-transform:uppercase; margin:0 0 2px 0;">${String(settings.namaYayasan).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m))}</p>` : ''}
+        <h1 class="kop-title">${String(settings.namaPonpes || settings.namaYayasan || 'PONDOK PESANTREN').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m))}</h1>
+        ${getKopIdentityLines(settings).length > 0 ? `<p class="kop-sub" style="font-weight:600;">${getKopIdentityLines(settings).map(s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m))).join(' | ')}</p>` : ''}
+        <p class="kop-sub">${[settings.alamat || '', ...getKopContactItems(settings)].filter(Boolean).map(s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m))).join(' • ')}</p>
         <p style="font-size: 12px; font-weight: bold; margin-top: 5px; text-transform: uppercase;">
             REKAPITULASI PRESENSI SANTRI
         </p>

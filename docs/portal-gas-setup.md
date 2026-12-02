@@ -50,15 +50,16 @@ Langkah setup awal &amp; pembaruan skrip:
 
 Endpoint GET (tanpa rahasia):
 
-- `?action=version` → probe versi skrip (`{ success: true, scriptVersion: 4 }`) tanpa membocorkan kunci
+- `?action=version` → probe versi skrip (`{ success: true, scriptVersion: 4, service: ... }`) tanpa membocorkan status kunci (`hasPublicKey`/`hasAdminKey`/`keysEqual` tidak lagi dikembalikan ke publik)
 - `?action=getPortalPublicInfo&portalId=...&publicKey=...` → hanya profil &amp; pengumuman publik (tanpa data santri/pendaftar)
 
-Endpoint POST:
+Endpoint POST (kegagalan autentikasi pra-validasi selalu mengembalikan galat seragam `UNAUTHORIZED`):
 
+- `action=diagnose` (wajib `adminKey` di body POST) — diagnostik konfigurasi kunci &amp; status skrip khusus admin terautentikasi
 - `action=upsertPortalConfig` (wajib `adminKey` di body POST) — sinkron data portal dari Admin
 - `action=list` / `action=getPsbSubmissions` (wajib `adminKey` di body POST) — tarik daftar pendaftar PSB
-- `action=getFile` (wajib `adminKey` di body POST, `fileId`/`fileUrl`) — unduh berkas dari dalam folder tujuan PSB (maks. 5 MB, allowlist MIME PDF/JPEG/PNG/WebP + SHA-256)
-- `action=deleteFile` (wajib `adminKey` di body POST, `fileId`/`fileUrl`) — pindahkan berkas di dalam folder tujuan PSB ke tempat sampah Drive
+- `action=getFile` (wajib `adminKey` di body POST, `fileId`/`fileUrl`) — unduh berkas (maks. 5 MB, allowlist MIME PDF/JPEG/PNG/WebP + SHA-256). Jika `DRIVE_FOLDER_ID` diatur, hanya meloloskan berkas di dalam folder tujuan tersebut; bila `DRIVE_FOLDER_ID` kosong, memakai fallback folder berawalan `berkas-psb-`.
+- `action=deleteFile` (wajib `adminKey` di body POST, `fileId`/`fileUrl`) — pindahkan berkas di dalam folder tujuan PSB ke tempat sampah Drive (aturan pembatasan folder sama dengan `getFile`)
 - `action=submitPortalPsb` (wajib `publicKey` di body POST) — simpan pendaftaran &amp; unggah lampiran tervalidasi (penamaan standar `<nomorRegistrasi>_<INISIAL>_<jenis>-<rand4>.<ext>`)
 
 Payload contoh `upsertPortalConfig`:
@@ -92,5 +93,4 @@ Payload contoh `submitPortalPsb`:
 
 - Untuk tautan portal berbasis GAS manual, kirim token pada URL fragment (`#token=...`) atau gunakan kunci terenkripsi pada fragment (`#k=ep2_...`), misalnya `https://domain-anda/?portal=true&gas=...#token=...` atau `https://domain-anda/?portal=true#k=ep2_...`. Fragment (`#`) tidak dikirim ke server web dan tidak tercatat di log/header `Referer`, dan **tidak pernah memuat `ADMIN_KEY`**.
 - Tautan lama dengan parameter query (`?token=...` atau `?k=...`) tetap didukung untuk kompatibilitas sementara; setelah dibaca oleh aplikasi, parameter sensitif tersebut otomatis dihapus dari URL melalui `history.replaceState`.
-- Jika `?gas` maupun `#k` tidak ada, portal akan memakai cache lokal bila pernah dibuka sebelumnya atau gagal load bila belum tersedia.
-- Rekomendasi operasional: selalu bagikan URL portal yang dihasilkan dari menu `Pengaturan > Portal Wali` (menggunakan `#k=ep2_...`).
+- Rekomendasi operasional: selalu bagikan URL portal yang dihasilkan dari menu `Pengaturan > Portal Wali` (menggunakan `#k=ep2_...`) dan tayangkan Portal melalui **HTTPS** agar fitur **E2EE Portal Wali Zero-Knowledge** (enkripsi per-santri AES-256-GCM + PBKDF2 600k dengan PIN v3/v4) dapat mendekripsi data di browser wali santri.

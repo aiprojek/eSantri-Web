@@ -1,7 +1,7 @@
 
 import React from 'react';
 import { Santri, PondokSettings, RiwayatStatus, GedungAsrama, AbsensiRecord, JurnalMengajarRecord, TahfizhRecord, KesehatanRecord, BkSession, Tagihan, TransaksiKas, Pendaftar } from '../../../types';
-import { PrintHeader } from '../../common/PrintHeader';
+import { PrintHeader, getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
 import { ReportFooter, formatDate, formatRupiah, formatAlamat } from './Common';
 import { getDefaultAcademicYear } from '../../../utils/academicYear';
 import { isSantriPutra, isSantriPutri } from '../../../utils/formatters';
@@ -1094,35 +1094,43 @@ export const SuratKeteranganAktifTemplate: React.FC<{ santri: Santri; settings: 
         <div className="font-serif text-black flex flex-col h-full justify-between leading-relaxed" style={{ fontSize: '10.5pt' }}>
             <div>
                 {/* Official Letterhead Header */}
-                <div className="flex items-center justify-between pb-3 border-b-2 border-black">
-                    <div className="w-20 h-20 flex items-center justify-center">
-                        {settings.logoYayasanUrl ? (
-                            <img src={settings.logoYayasanUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
-                        ) : settings.logoPonpesUrl ? (
-                            <img src={settings.logoPonpesUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
-                        ) : (
-                            <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-xl font-bold font-sans text-slate-800">PP</div>
-                        )}
-                    </div>
-                    <div className="text-center flex-1 px-4">
-                        <div className="text-xs uppercase tracking-wider font-sans font-semibold text-gray-700">Pondok Pesantren / Yayasan</div>
-                        <h2 className="text-xl font-bold uppercase tracking-wide">{settings.namaPonpes}</h2>
-                        <p className="text-xs font-sans mt-0.5">{settings.alamat}</p>
-                        <p className="text-xs font-sans text-gray-700">
-                            {settings.telepon && `Telp: ${settings.telepon}`}
-                            {settings.telepon && settings.website && ' | '}
-                            {settings.website && `Website: ${settings.website}`}
-                            {settings.email && ` | Email: ${settings.email}`}
-                        </p>
-                    </div>
-                    <div className="w-20 h-20 flex items-center justify-center">
-                        {settings.logoPonpesUrl && settings.logoYayasanUrl ? (
-                            <img src={settings.logoPonpesUrl} alt="Logo Ponpes" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
-                        ) : (
-                            <div className="w-20"></div>
-                        )}
-                    </div>
-                </div>
+                {(() => {
+                    const kopIdentityItems = getKopIdentityLines(settings);
+                    const kopContactItems = getKopContactItems(settings);
+                    return (
+                        <div className="flex items-center justify-between pb-3 border-b-2 border-black">
+                            <div className="w-20 h-20 flex items-center justify-center">
+                                {settings.logoYayasanUrl ? (
+                                    <img src={settings.logoYayasanUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
+                                ) : settings.logoPonpesUrl ? (
+                                    <img src={settings.logoPonpesUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
+                                ) : (
+                                    <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-xl font-bold font-sans text-slate-800">PP</div>
+                                )}
+                            </div>
+                            <div className="text-center flex-1 px-4">
+                                {settings.namaYayasan && (
+                                    <div className="text-xs uppercase tracking-wider font-sans font-semibold text-gray-700">{settings.namaYayasan}</div>
+                                )}
+                                <h2 className="text-xl font-bold uppercase tracking-wide">{settings.namaPonpes}</h2>
+                                {kopIdentityItems.length > 0 && (
+                                    <p className="text-[11px] font-sans font-semibold text-gray-700 mt-0.5">{kopIdentityItems.join(' | ')}</p>
+                                )}
+                                <p className="text-xs font-sans mt-0.5">{settings.alamat}</p>
+                                {kopContactItems.length > 0 && (
+                                    <p className="text-xs font-sans text-gray-700">{kopContactItems.join(' | ')}</p>
+                                )}
+                            </div>
+                            <div className="w-20 h-20 flex items-center justify-center">
+                                {settings.logoPonpesUrl && settings.logoYayasanUrl ? (
+                                    <img src={settings.logoPonpesUrl} alt="Logo Ponpes" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
+                                ) : (
+                                    <div className="w-20"></div>
+                                )}
+                            </div>
+                        </div>
+                    );
+                })()}
                 <div className="border-t border-black mt-0.5 mb-6"></div>
 
                 {/* Document Title & Number */}
@@ -1268,35 +1276,43 @@ export const SuratBerkelakuanBaikTemplate: React.FC<{ santri: Santri; settings: 
         <div className="font-serif text-black flex flex-col h-full justify-between leading-relaxed" style={{ fontSize: '10.5pt' }}>
             <div>
                 {/* Official Letterhead Header */}
-                <div className="flex items-center justify-between pb-3 border-b-2 border-black">
-                    <div className="w-20 h-20 flex items-center justify-center">
-                        {settings.logoYayasanUrl ? (
-                            <img src={settings.logoYayasanUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
-                        ) : settings.logoPonpesUrl ? (
-                            <img src={settings.logoPonpesUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
-                        ) : (
-                            <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-xl font-bold font-sans text-slate-800">PP</div>
-                        )}
-                    </div>
-                    <div className="text-center flex-1 px-4">
-                        <div className="text-xs uppercase tracking-wider font-sans font-semibold text-gray-700">Pondok Pesantren / Yayasan</div>
-                        <h2 className="text-xl font-bold uppercase tracking-wide">{settings.namaPonpes}</h2>
-                        <p className="text-xs font-sans mt-0.5">{settings.alamat}</p>
-                        <p className="text-xs font-sans text-gray-700">
-                            {settings.telepon && `Telp: ${settings.telepon}`}
-                            {settings.telepon && settings.website && ' | '}
-                            {settings.website && `Website: ${settings.website}`}
-                            {settings.email && ` | Email: ${settings.email}`}
-                        </p>
-                    </div>
-                    <div className="w-20 h-20 flex items-center justify-center">
-                        {settings.logoPonpesUrl && settings.logoYayasanUrl ? (
-                            <img src={settings.logoPonpesUrl} alt="Logo Ponpes" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
-                        ) : (
-                            <div className="w-20"></div>
-                        )}
-                    </div>
-                </div>
+                {(() => {
+                    const kopIdentityItems = getKopIdentityLines(settings);
+                    const kopContactItems = getKopContactItems(settings);
+                    return (
+                        <div className="flex items-center justify-between pb-3 border-b-2 border-black">
+                            <div className="w-20 h-20 flex items-center justify-center">
+                                {settings.logoYayasanUrl ? (
+                                    <img src={settings.logoYayasanUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
+                                ) : settings.logoPonpesUrl ? (
+                                    <img src={settings.logoPonpesUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
+                                ) : (
+                                    <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-xl font-bold font-sans text-slate-800">PP</div>
+                                )}
+                            </div>
+                            <div className="text-center flex-1 px-4">
+                                {settings.namaYayasan && (
+                                    <div className="text-xs uppercase tracking-wider font-sans font-semibold text-gray-700">{settings.namaYayasan}</div>
+                                )}
+                                <h2 className="text-xl font-bold uppercase tracking-wide">{settings.namaPonpes}</h2>
+                                {kopIdentityItems.length > 0 && (
+                                    <p className="text-[11px] font-sans font-semibold text-gray-700 mt-0.5">{kopIdentityItems.join(' | ')}</p>
+                                )}
+                                <p className="text-xs font-sans mt-0.5">{settings.alamat}</p>
+                                {kopContactItems.length > 0 && (
+                                    <p className="text-xs font-sans text-gray-700">{kopContactItems.join(' | ')}</p>
+                                )}
+                            </div>
+                            <div className="w-20 h-20 flex items-center justify-center">
+                                {settings.logoPonpesUrl && settings.logoYayasanUrl ? (
+                                    <img src={settings.logoPonpesUrl} alt="Logo Ponpes" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
+                                ) : (
+                                    <div className="w-20"></div>
+                                )}
+                            </div>
+                        </div>
+                    );
+                })()}
                 <div className="border-t border-black mt-0.5 mb-6"></div>
 
                 {/* Document Title & Number */}

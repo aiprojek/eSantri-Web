@@ -6,7 +6,6 @@ import { computeSha256Hex } from '../services/psbBerkasFetcher';
 import { lockDeviceVault, setupE2eeConfig, unlockWithPassword } from '../services/e2eeService';
 import {
     applyLocalFotoBerkasToSantri,
-    BERKAS_UNSUPPORTED_BACKEND_LABEL,
     buildPsbArchiveZip,
     canAccessSantriBerkas,
     decryptSantriBerkasBlob,
@@ -20,8 +19,10 @@ import {
     getSantriBerkasByPendaftar,
     getSantriBerkasBySantri,
     inspectBerkasBackupZip,
+    isAttachmentBackendOfflineSupported,
     isBerkasEligibleForCloudDeletion,
     linkPendaftarBerkasToSantri,
+    openPsbBerkasPreviewSafe,
     redownloadSingleSantriBerkas,
     restoreBerkasBackupZip,
     savePendaftarAttachmentsToDevice,
@@ -358,36 +359,90 @@ describe('santriBerkas End-to-End Offline Attachment Flows (Butir 3.10)', () => 
         expect(santriAfterApply?.fotoUrl).toBe(appliedDataUrl);
     });
 
-    it('marks unsupported providers (cloudflare_r2, supabase) without calling fetch', async () => {
+    it('supports offline pull, cloud delete, and safe local_cache blob preview for cloudflare_r2 and supabase', async () => {
         const admin = makeUser();
-        const settings = makeSettings({
+        const r2Settings = makeSettings({
             psbConfig: {
                 ...makeSettings().psbConfig!,
                 backendProvider: 'cloudflare_r2',
+                googleScriptUrl: 'https://r2-worker.example.com',
+                cloudPublicKey: 'pub_r2_flow_public_only',
+                cloudAdminKey: 'adm_r2_flow_secret_admin_key_32_characters',
             },
         });
+        expect(isAttachmentBackendOfflineSupported(r2Settings)).toEqual({
+            supported: true,
+            provider: 'cloudflare_r2',
+        });
+        expect(
+            isAttachmentBackendOfflineSupported(
+                makeSettings({
+                    psbConfig: { ...makeSettings().psbConfig!, backendProvider: 'supabase' },
+                })
+            )
+        ).toEqual({
+            supported: true,
+            provider: 'supabase',
+        });
+
+        const fileRef = 'https://r2-worker.example.com/?action=file&key=berkas/2026/kk.pdf';
         const pendaftar = makePendaftar({
             id: 202,
             customData: JSON.stringify({
-                uploadKk: 'https://r2-worker.example.com/?action=file&key=berkas/kk.pdf',
+                uploadKk: fileRef,
             }),
         });
         await db.pendaftar.put(pendaftar);
 
-        const mockFetch = vi.fn() as unknown as typeof fetch;
-        const summary = await savePendaftarAttachmentsToDevice([pendaftar], {
-            settings,
-            currentUser: admin,
-            fetcherConfig: { fetchImpl: mockFetch, baseBackoffMs: 0 },
-        });
+        const deletedKeys: string[] = [];
+        const r2Fetch = vi.fn(async (url: string, init?: RequestInit) => {
+            const headers = (init?.headers || {}) as Record<string, string>;
+            expect(headers['X-Admin-Key']).toBe('adm_r2_flow_secret_admin_key_32_characters');
+            if (url.includes('action=file')) {
+                return new Response(PDF_BYTES, { status: 200, headers: { 'Content-Type': 'application/pdf' } });
+            }
+            if (url.includes('action=deleteFile')) {
+                const body = JSON.parse(String(init?.body || '{}'));
+                deletedKeys.push(body.key);
+                return new Response(JSON.stringify({ result: 'success', deletedKey: body.key }), { status: 200 });
+            }
+            throw new Error(`Unexpected R2 URL: ${url}`);
+        }) as unknown as typeof fetch;
 
-        expect(mockFetch).not.toHaveBeenCalled();
-        expect(summary.unsupported).toBe(1);
+        const summary = await savePendaftarAttachmentsToDevice([pendaftar], {
+            settings: r2Settings,
+            currentUser: admin,
+            fetcherConfig: { fetchImpl: r2Fetch, baseBackoffMs: 0 },
+        });
+        expect(summary.saved).toBe(1);
+        expect(summary.unsupported).toBe(0);
         expect(summary.failed).toBe(0);
 
         const rows = await getSantriBerkasByPendaftar(202, admin);
-        expect(rows[0].statusUnduh).toBe('tidak_didukung');
-        expect(rows[0].pesanError).toBe(BERKAS_UNSUPPORTED_BACKEND_LABEL);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].statusUnduh).toBe('tersimpan');
+        expect(rows[0].sumber).toBe('cloudflare_r2');
+
+        const afterDel = await deleteCloudCopyForSantriBerkas(rows[0].id!, {
+            settings: r2Settings,
+            currentUser: admin,
+            fetcherConfig: { fetchImpl: r2Fetch, baseBackoffMs: 0 },
+        });
+        expect(deletedKeys).toEqual(['berkas/2026/kk.pdf']);
+        expect(afterDel.cloudDeletedAt).toBeTruthy();
+
+        const openedUrls: string[] = [];
+        const createObjSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-r2-preview');
+        const previewRes = await openPsbBerkasPreviewSafe(fileRef, {
+            settings: r2Settings,
+            currentUser: admin,
+            pendaftarId: 202,
+            fetcherConfig: { fetchImpl: vi.fn() as unknown as typeof fetch, baseBackoffMs: 0 },
+            openUrl: (u) => openedUrls.push(u),
+        });
+        expect(previewRes).toEqual({ source: 'local_cache', mime: 'application/pdf' });
+        expect(openedUrls).toEqual(['blob:local-r2-preview']);
+        createObjSpy.mockRestore();
     });
 
     it('encrypts local blobs with HKDF berkas-local when unlocked and fails closed (status=cloud, no plaintext) when E2EE is locked', async () => {

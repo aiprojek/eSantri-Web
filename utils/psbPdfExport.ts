@@ -1,6 +1,7 @@
 import { PondokSettings, PsbConfig, Pendaftar, PendaftarStatus } from '../types';
 import { calculatePsbAverageScore, getPsbRegistrationNumber } from '../components/psb/utils/psbUtils';
 import { loadJsPdf, loadJsPdfAutoTable } from './lazyClientLibs';
+import { getKopContactItems, getKopIdentityLines } from '../components/common/PrintHeader';
 
 // Helper to convert an image URL (such as logo) to base64 for embedding in jsPDF
 const tryLoadImageAsBase64 = (url?: string): Promise<string | null> => {
@@ -133,28 +134,48 @@ export const exportPsbDashboardReportPdf = async ({
     }
 
     const kopTextCenterX = hasLogo ? (marginX + 20 + (pageWidth - marginX - 20) / 2) : (pageWidth / 2);
+    const kopIdentityLine = getKopIdentityLines(settings).join(' | ');
+    const kopContactItems = getKopContactItems(settings);
+
+    let lineY = currentY + 1;
+    if (settings.namaYayasan) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(settings.namaYayasan.toUpperCase(), kopTextCenterX, lineY, { align: 'center' });
+        lineY += 4;
+    }
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(15, 118, 110); // Deep Teal
     const namaPonpes = (settings.namaPonpes || 'PONDOK PESANTREN').toUpperCase();
-    doc.text(namaPonpes, kopTextCenterX, currentY + 3, { align: 'center' });
+    doc.text(namaPonpes, kopTextCenterX, lineY + 1.5, { align: 'center' });
+    lineY += 5.5;
 
-    doc.setFontSize(9.5);
+    doc.setFontSize(9);
     doc.setTextColor(30, 41, 59); // Slate 800
-    doc.text('PANITIA PENERIMAAN SANTRI BARU (PSB)', kopTextCenterX, currentY + 8, { align: 'center' });
+    doc.text('PANITIA PENERIMAAN SANTRI BARU (PSB)', kopTextCenterX, lineY, { align: 'center' });
+    lineY += 3.8;
+
+    if (kopIdentityLine) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(71, 85, 105);
+        doc.text(kopIdentityLine, kopTextCenterX, lineY, { align: 'center' });
+        lineY += 3.5;
+    }
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139); // Slate 500
     const kontakLine = [
         settings.alamat || 'Alamat Lembaga Pondok Pesantren',
-        settings.telepon ? `Telp/WA: ${settings.telepon}` : '',
-        settings.email ? `Email: ${settings.email}` : ''
+        ...kopContactItems
     ].filter(Boolean).join(' • ');
-    doc.text(kontakLine, kopTextCenterX, currentY + 12.5, { align: 'center' });
+    doc.text(kontakLine, kopTextCenterX, lineY, { align: 'center' });
 
-    currentY += 16;
+    currentY = Math.max(currentY + 17, lineY + 3.5);
 
     // Double rule
     doc.setDrawColor(15, 118, 110);
@@ -666,28 +687,48 @@ export const exportPsbAnnouncementPdf = async ({
     }
 
     const kopTextCenterX = hasLogo ? (marginX + 18 + (pageWidth - marginX - 18) / 2) : (pageWidth / 2);
+    const kopIdentityLine = getKopIdentityLines(settings).join(' | ');
+    const kopContactItems = getKopContactItems(settings);
+
+    let lineY = currentY + 1;
+    if (settings.namaYayasan) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(71, 85, 105);
+        doc.text(settings.namaYayasan.toUpperCase(), kopTextCenterX, lineY, { align: 'center' });
+        lineY += 3.6;
+    }
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(15, 23, 42); // Slate 900
     const namaPonpes = (settings.namaPonpes || 'PONDOK PESANTREN').toUpperCase();
-    doc.text(namaPonpes, kopTextCenterX, currentY + 2.5, { align: 'center' });
+    doc.text(namaPonpes, kopTextCenterX, lineY + 1.2, { align: 'center' });
+    lineY += 5;
 
     doc.setFontSize(9);
     doc.setTextColor(15, 118, 110); // Deep Teal
-    doc.text('PANITIA PENERIMAAN SANTRI BARU (PSB)', kopTextCenterX, currentY + 7, { align: 'center' });
+    doc.text('PANITIA PENERIMAAN SANTRI BARU (PSB)', kopTextCenterX, lineY, { align: 'center' });
+    lineY += 3.6;
+
+    if (kopIdentityLine) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(71, 85, 105);
+        doc.text(kopIdentityLine, kopTextCenterX, lineY, { align: 'center' });
+        lineY += 3.4;
+    }
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.2);
     doc.setTextColor(100, 116, 139); // Slate 500
     const kontakLine = [
         settings.alamat || 'Alamat Lembaga Pondok Pesantren',
-        settings.telepon ? `Telp/WA: ${settings.telepon}` : '',
-        settings.email ? `Email: ${settings.email}` : ''
+        ...kopContactItems
     ].filter(Boolean).join(' • ');
-    doc.text(kontakLine, kopTextCenterX, currentY + 11.5, { align: 'center' });
+    doc.text(kontakLine, kopTextCenterX, lineY, { align: 'center' });
 
-    currentY += 15;
+    currentY = Math.max(currentY + 16, lineY + 3.2);
 
     // Double rule (border-b-2 border-double border-gray-900)
     doc.setDrawColor(15, 23, 42);

@@ -16,6 +16,7 @@ import { r2Panduan } from './panduan/r2Sync';
 import { supabasePanduan } from './panduan/supabaseSync';
 import { d1Panduan } from './panduan/d1Sync';
 import { psbPanduan } from './panduan/psb';
+import { e2eePanduan } from './panduan/e2ee';
 
 export interface PanduanStepData {
     title: string;
@@ -586,13 +587,13 @@ export const panduanData: PanduanSectionData[] = [
 
                             <div className="p-3 bg-white rounded-lg border border-teal-200 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-teal-900 flex items-center gap-1.5 text-xs">
-                                    <i className="bi bi-file-earmark-arrow-down text-teal-600"></i> SOP Backup &amp; Restore JSON
+                                    <i className="bi bi-file-earmark-arrow-down text-teal-600"></i> SOP Backup (.JSON, .ZIP Berkas) &amp; E2EE
                                 </h6>
                                 <p className="text-[11px] text-gray-600">
-                                    Lakukan unduh berkas cadangan (<strong>Backup JSON</strong>) rutin setiap hari Sabtu/Ahad di menu <em>Pengaturan &gt; Backup &amp; Restore</em>.
+                                    Unduh cadangan rutin <strong>Backup JSON</strong> (opsional enkripsi AES-GCM min. 6 karakter) serta <strong>Cadangan Berkas Lampiran (.ZIP Terpisah)</strong> untuk dokumen offline di <em>Pengaturan &gt; Backup &amp; Restore</em>.
                                 </p>
                                 <p className="text-[11px] text-gray-600">
-                                    Saat restore dilakukan, sistem menampilkan <strong>Laporan Hasil Restore</strong> yang merinci jumlah tabel dan data yang berhasil dipulihkan.
+                                    Untuk privasi penuh di cloud, aktifkan <strong>E2EE Zero-Knowledge</strong> di <em>Pengaturan &gt; User &amp; Keamanan</em> dan simpan file <code>kunci-darurat-e2ee-*.txt</code> di tempat aman.
                                 </p>
                             </div>
                         </div>
@@ -1387,7 +1388,7 @@ export const panduanData: PanduanSectionData[] = [
                                 <tbody className="divide-y divide-gray-100 text-[11px] text-gray-600">
                                     <tr>
                                         <td className="p-2.5 font-semibold text-slate-800">Admin Utama / IT Pusat (HUB)</td>
-                                        <td className="p-2.5">Konfigurasi Script GAS v2.0, Token API, Hosting HTML Mandiri (Cloudflare Pages), &amp; Sinkronisasi Utama.</td>
+                                        <td className="p-2.5">Konfigurasi Script GAS v4 (<code>ADMIN_KEY</code>/<code>PUBLIC_KEY</code>), Hosting HTML Mandiri (Cloudflare Pages), &amp; Sinkronisasi Utama.</td>
                                         <td className="p-2.5">Setiap sore (tutup kantor) setelah <em>Merge</em> data staf.</td>
                                     </tr>
                                     <tr>
@@ -1412,28 +1413,36 @@ export const panduanData: PanduanSectionData[] = [
                 )
             },
             {
-                title: '2. Keamanan Arsitektur Baru: Server-Side Login GAS v2.0 & Enkripsi Vault Key (ep2_)',
+                title: '2. Keamanan Berlapis: GAS v4, Fragment Vault Key (#k=ep2_) & Portal E2EE Zero-Knowledge',
                 color: 'blue',
                 content: (
                     <div className="space-y-3 text-sm text-gray-700">
                         <p className="leading-relaxed">
-                            Portal Wali eSantri Web kini dilengkapi sistem pengamanan berlapis untuk mengatasi kelemahan tautan panjang dan menutup celah intip data massal (<em>Bulk Data Leak</em>):
+                            Portal Wali eSantri Web kini dilengkapi sistem pengamanan berlapis untuk menutup celah intip data massal (<em>Bulk Data Leak</em>) dan menjaga kerahasiaan data di server publik:
                         </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                             <div className="bg-blue-50/70 p-3.5 rounded-xl border border-blue-200 space-y-1.5">
                                 <strong className="text-blue-950 flex items-center gap-1.5 font-bold">
-                                    <i className="bi bi-shield-check text-blue-600 text-base"></i> 1. Server-Side Login di GAS v2.0
+                                    <i className="bi bi-shield-check text-blue-600 text-base"></i> 1. Server-Side Login di GAS v4
                                 </strong>
                                 <p className="text-gray-700 text-[11px] leading-relaxed">
-                                    Saat wali santri membuka halaman portal, server <strong>hanya mengirimkan profil umum pondok &amp; pengumuman</strong> (<code>action=getPortalPublicInfo</code>) tanpa menyertakan daftar santri. Data seorang santri baru dikirim dari Google Sheets secara spesifik (<code>action=loginSantri</code>) <strong>hanya setelah NIS dan Tanggal Lahir cocok di sisi server GAS</strong>. Orang yang membuka link GAS secara langsung di browser tidak akan bisa melihat data seluruh santri.
+                                    Saat wali santri membuka halaman portal, server <strong>hanya mengirimkan profil umum pondok &amp; pengumuman</strong> (<code>action=getPortalPublicInfo</code>) tanpa daftar santri. Rincian santri baru dikirim (<code>action=loginSantri</code>) setelah kredensial cocok, dan penulisan portal memakai <code>ADMIN_KEY</code> (&ge; 32 karakter).
                                 </p>
                             </div>
                             <div className="bg-teal-50/70 p-3.5 rounded-xl border border-teal-200 space-y-1.5">
                                 <strong className="text-teal-950 flex items-center gap-1.5 font-bold">
-                                    <i className="bi bi-key-fill text-teal-600 text-base"></i> 2. Enkripsi Kunci Koneksi (Vault Key ep2_)
+                                    <i className="bi bi-key-fill text-teal-600 text-base"></i> 2. Fragment Vault Key (#k=ep2_)
                                 </strong>
                                 <p className="text-gray-700 text-[11px] leading-relaxed">
-                                    URL Google Apps Script dan Token API tidak lagi ditampilkan telanjang sebagai parameter <code>?gas=https://script.google.com/...</code> yang panjang dan rawan disalahgunakan, melainkan dienkripsi dengan algoritma <em>XOR Stream Cipher + Base64URL</em> menjadi kunci pendek <code>?k=ep2_...</code>.
+                                    URL GAS, Portal ID, dan <code>PUBLIC_KEY</code> disamarkan menjadi string ringkas pada URL fragment <code>#k=ep2_...</code> (bagian setelah <code>#</code> tidak pernah terkirim ke log server/header <code>Referer</code>, dan tidak pernah memuat <code>ADMIN_KEY</code>).
+                                </p>
+                            </div>
+                            <div className="bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200 space-y-1.5">
+                                <strong className="text-emerald-950 flex items-center gap-1.5 font-bold">
+                                    <i className="bi bi-lock-fill text-emerald-600 text-base"></i> 3. Portal E2EE Zero-Knowledge (HTTPS)
+                                </strong>
+                                <p className="text-gray-700 text-[11px] leading-relaxed">
+                                    Jika modul <strong>E2EE Portal Wali</strong> aktif, data tiap santri dienkripsi per individu dengan <strong>AES-256-GCM (PBKDF2 600.000 iterasi)</strong> dari kombinasi <em>NIS + Tanggal Lahir + PIN Portal Santri (v3/v4)</em>. Browser wali wajib mengakses Portal via <strong>HTTPS</strong> agar Web Crypto dapat mendekripsi data.
                                 </p>
                             </div>
                         </div>
@@ -1454,7 +1463,7 @@ export const panduanData: PanduanSectionData[] = [
                             <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 pb-2">
                                     <strong className="text-emerald-950 font-bold flex items-center gap-1.5 text-sm">
-                                        <i className="bi bi-google text-emerald-600 text-base"></i> 1. Google Apps Script v2.0 (Google Sheets DB)
+                                        <i className="bi bi-google text-emerald-600 text-base"></i> 1. Google Apps Script v4 (Google Sheets DB)
                                     </strong>
                                     <span className="px-2.5 py-0.5 rounded-full bg-emerald-200 text-emerald-900 text-[10px] font-extrabold uppercase">
                                         100% Gratis &amp; Tanpa Server
@@ -1475,19 +1484,19 @@ export const panduanData: PanduanSectionData[] = [
                                             <strong>Buka Editor Apps Script:</strong> Pada menu atas Google Sheets, klik <strong>Ekstensi &gt; Apps Script</strong>. Jendela editor skrip akan terbuka di tab baru.
                                         </li>
                                         <li>
-                                            <strong>Salin Kode Skrip v2.0:</strong> Buka menu <em>Portal Wali</em> di eSantri &gt; pilih opsi <em>Google Apps Script</em> &gt; klik tombol <strong>&quot;Lihat &amp; Salin Script GAS v2.0&quot;</strong> &gt; klik tombol <em>Salin Seluruh Script</em>.
+                                            <strong>Isi Kunci &amp; Salin Kode Skrip v4:</strong> Buka menu <em>Portal Wali</em> di eSantri &gt; pilih opsi <em>Google Apps Script</em> &gt; pastikan <code>PUBLIC_KEY</code> dan <code>ADMIN_KEY</code> (&ge; 32 karakter) terisi &gt; klik tombol <strong>&quot;Lihat &amp; Salin Script GAS v4&quot;</strong> &gt; salin seluruh skrip.
                                         </li>
                                         <li>
                                             <strong>Tempel Kode:</strong> Hapus seluruh kode default <code>function myFunction() &#123;&#125;</code> di editor Apps Script, tempelkan skrip yang baru disalin, lalu klik ikon <strong>Simpan (Ctrl+S)</strong>.
                                         </li>
                                         <li>
-                                            <strong>Terapkan sebagai Web App:</strong> Klik tombol biru <strong>Terapkan (Deploy) &gt; Penerapan baru (New deployment)</strong> di pojok kanan atas.
+                                            <strong>Terapkan sebagai Web App:</strong> Klik tombol biru <strong>Terapkan (Deploy) &gt; Penerapan baru (New deployment)</strong> (atau saat update skrip lama: <strong>Manage deployments &gt; Edit &gt; Version: New version</strong> agar URL <code>/exec</code> tetap sama).
                                         </li>
                                         <li>
                                             <strong>Atur Konfigurasi Akses:</strong>
                                             <ul className="list-disc pl-4 mt-0.5 space-y-0.5 text-gray-600">
                                                 <li>Pilih jenis (ikon roda gigi): <strong>Aplikasi web (Web app)</strong>.</li>
-                                                <li>Deskripsi: <code>Portal Wali eSantri v2.0</code>.</li>
+                                                <li>Deskripsi: <code>Portal Wali eSantri v4</code>.</li>
                                                 <li>Jalankan sebagai (Execute as): <strong>Saya / Me (email pondok)</strong>.</li>
                                                 <li>Yang memiliki akses (Who has access): <strong>Siapa saja / Anyone</strong> (Wajib pilih <em>Anyone</em> agar browser HP wali santri dapat melakukan verifikasi login tanpa login akun Google).</li>
                                             </ul>
@@ -1506,14 +1515,14 @@ export const panduanData: PanduanSectionData[] = [
                             <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-2">
                                     <strong className="text-amber-950 font-bold flex items-center gap-1.5 text-sm">
-                                        <i className="bi bi-lightning-charge-fill text-amber-600 text-base"></i> 2. Cloudflare Worker &amp; Pages (Edge Global)
+                                        <i className="bi bi-lightning-charge-fill text-amber-600 text-base"></i> 2. Cloudflare Worker v3 &amp; Pages (Edge Global)
                                     </strong>
                                     <span className="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 text-[10px] font-extrabold uppercase">
                                         Performa Tertinggi (&lt;50ms)
                                     </span>
                                 </div>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Dijalankan pada 300+ data center edge Cloudflare di seluruh dunia. Membuka portal wali santri secepat kilat tanpa limit kuota spreadsheet harian dan sudah terlindungi dari serangan DDoS otomatis.
+                                    Dijalankan pada 300+ data center edge Cloudflare di seluruh dunia. Membuka portal wali santri secepat kilat tanpa limit kuota spreadsheet harian, mendukung login <code>POST</code> server-side dengan rate limiter, dan dilindungi <code>ADMIN_KEY</code> (<em>fail-closed</em>).
                                 </p>
                                 <div className="p-3 bg-white rounded-lg border border-amber-100 text-[11px] text-gray-700 space-y-2">
                                     <div className="font-bold text-amber-900 flex items-center gap-1.5">
@@ -1524,25 +1533,22 @@ export const panduanData: PanduanSectionData[] = [
                                             <strong>Buka Cloudflare Dashboard:</strong> Masuk ke <a href="https://dash.cloudflare.com" target="_blank" rel="noreferrer" className="text-amber-700 underline font-semibold">dash.cloudflare.com</a> (daftar akun gratis jika belum memiliki).
                                         </li>
                                         <li>
-                                            <strong>Buat Worker Baru:</strong> Pada menu navigasi sebelah kiri, klik <strong>Workers &amp; Pages</strong> &gt; klik tombol <strong>Create application</strong> &gt; pilih tab <strong>Workers</strong> &gt; beri nama (misal: <code>portal-wali-pesantren</code>) &gt; klik <strong>Deploy</strong>.
+                                            <strong>Buat KV Namespace &amp; Worker:</strong> Buka menu <strong>Storage &amp; Databases &gt; KV</strong> &gt; buat namespace baru (misal: <code>PORTAL_KV</code>). Lalu buka <strong>Workers &amp; Pages &gt; Create application &gt; Workers</strong> &gt; beri nama (misal: <code>portal-wali-pesantren</code>) &gt; klik <strong>Deploy</strong>.
                                         </li>
                                         <li>
-                                            <strong>Buka Editor Worker:</strong> Setelah halaman sukses muncul, klik tombol <strong>Edit code</strong> (Quick Edit di browser).
+                                            <strong>Pasang Binding KV &amp; Secret <code>ADMIN_KEY</code>:</strong> Pada Worker tersebut buka <strong>Settings &gt; Bindings</strong> &gt; tambahkan <strong>KV Namespace</strong> dengan nama variabel <code>PORTAL_KV</code>. Kemudian di <strong>Variables and Secrets</strong> tambahkan Secret <code>ADMIN_KEY</code> (isi dengan kunci acak min. 32 karakter dari tombol <em>Acak Ulang</em> di eSantri).
                                         </li>
                                         <li>
-                                            <strong>Salin &amp; Tempel Script Worker:</strong> Di eSantri &gt; menu Portal Wali &gt; pilih tab <em>Cloudflare Worker</em> &gt; klik tombol <strong>&quot;Lihat Kode Worker Script (JS)&quot;</strong> &gt; salin seluruh kode. Hapus kode bawaan di editor Cloudflare lalu tempel script tadi &gt; klik <strong>Save and deploy</strong>.
+                                            <strong>Salin &amp; Tempel Script Worker v3:</strong> Di eSantri &gt; menu <em>Portal Wali</em> &gt; pilih tab <em>Cloudflare Pages &amp; Worker</em> &gt; klik <strong>&quot;Lihat Kode Worker Script v3 (JS)&quot;</strong> &gt; salin seluruh kode, tempel di editor Cloudflare (<strong>Edit code</strong>), lalu klik <strong>Deploy</strong>.
                                         </li>
                                         <li>
-                                            <strong>Hubungkan Endpoint ke eSantri:</strong> Salin URL worker yang tertera di bagian atas (contoh: <code>https://portal-wali-pesantren.namasubdomain.workers.dev</code>), tempelkan ke kolom <em>URL Cloudflare Worker</em> di eSantri.
+                                            <strong>Hubungkan Endpoint &amp; Kunci Admin ke eSantri:</strong> Salin URL Worker (contoh: <code>https://portal-wali-pesantren.namasubdomain.workers.dev</code>) ke kolom <em>URL Cloudflare Worker</em>, dan pastikan kolom <em>Kunci Admin Worker (<code>ADMIN_KEY</code>)</em> sama persis dengan Secret di Cloudflare.
                                         </li>
                                         <li>
-                                            <strong>Keamanan Bearer Token:</strong> Isi kolom <em>Worker Secret Token</em> di eSantri dengan password unik (misal: <code>token_rahasia_pondok_2026</code>) agar hanya aplikasi admin yang dapat memperbarui data portal.
+                                            <strong>Sinkronkan Data:</strong> Klik tombol <strong>&quot;Simpan &amp; Sinkronkan (CLOUDFLARE)&quot;</strong>. Data santri dan pengumuman seketika aktif di edge network Cloudflare.
                                         </li>
                                         <li>
-                                            <strong>Sinkronkan Data:</strong> Klik tombol <strong>&quot;Sinkronkan Sekarang&quot;</strong>. Data santri dan pengumuman seketika aktif di edge network Cloudflare.
-                                        </li>
-                                        <li>
-                                            <em>(Opsional Custom Domain Pondok):</em> Di Cloudflare Worker &gt; menu <strong>Settings &gt; Triggers &gt; Custom Domains</strong> &gt; klik <strong>Add Custom Domain</strong> &gt; masukkan domain pondok (contoh: <code>wali.pesantren.sch.id</code>).
+                                            <em>(Opsional Custom Domain Pondok):</em> Di Cloudflare Worker &gt; menu <strong>Settings &gt; Domains &amp; Routes</strong> &gt; klik <strong>Add</strong> &gt; masukkan domain pondok (contoh: <code>wali.pesantren.sch.id</code>).
                                         </li>
                                     </ol>
                                 </div>
@@ -1552,14 +1558,14 @@ export const panduanData: PanduanSectionData[] = [
                             <div className="p-4 bg-teal-50/70 border border-teal-200 rounded-xl space-y-2.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-200 pb-2">
                                     <strong className="text-teal-950 font-bold flex items-center gap-1.5 text-sm">
-                                        <i className="bi bi-database-fill-check text-emerald-700 text-base"></i> 3. Supabase PostgreSQL REST (Enterprise Scale)
+                                        <i className="bi bi-database-fill-check text-emerald-700 text-base"></i> 3. Supabase PostgreSQL REST (Skema v2 Aman)
                                     </strong>
                                     <span className="px-2.5 py-0.5 rounded-full bg-emerald-200 text-emerald-950 text-[10px] font-extrabold uppercase">
                                         Database SQL Andal
                                     </span>
                                 </div>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Memanfaatkan database relasional PostgreSQL cloud gratis dari Supabase dengan REST API bawaan dan Row-Level Security (RLS) tingkat tinggi. Sangat stabil untuk ribuan wali santri mengakses serentak pada saat pembagian rapor.
+                                    Memanfaatkan database relasional PostgreSQL cloud dari Supabase dengan Row-Level Security (RLS) khusus Admin, fungsi RPC server-side (<code>get_portal_public_info</code> &amp; <code>login_santri_portal</code>) agar browser wali hanya menerima data anaknya sendiri, serta pembatasan percobaan login.
                                 </p>
                                 <div className="p-3 bg-white rounded-lg border border-teal-100 text-[11px] text-gray-700 space-y-2">
                                     <div className="font-bold text-teal-900 flex items-center gap-1.5">
@@ -1570,23 +1576,16 @@ export const panduanData: PanduanSectionData[] = [
                                             <strong>Daftar Proyek Supabase:</strong> Masuk ke <a href="https://supabase.com" target="_blank" rel="noreferrer" className="text-teal-700 underline font-semibold">supabase.com</a> &gt; klik <strong>New Project</strong> &gt; beri nama (misal: <code>esantri-portal</code>) &gt; atur Password Database &gt; pilih Region terdekat (Singapore <code>ap-southeast-1</code>) &gt; klik <strong>Create new project</strong> (tunggu sekitar 1–2 menit hingga database aktif).
                                         </li>
                                         <li>
-                                            <strong>Jalankan Skema SQL di SQL Editor:</strong> Di menu navigasi samping kiri dashboard Supabase, klik ikon <strong>SQL Editor</strong> &gt; klik <strong>New query</strong>.
+                                            <strong>Jalankan Skema SQL v2 di SQL Editor:</strong> Di menu samping kiri dashboard Supabase klik <strong>SQL Editor &gt; New query</strong>. Dari eSantri &gt; menu Portal Wali &gt; klik <strong>&quot;Lihat Skema SQL &amp; RLS v2 Supabase&quot;</strong> &gt; salin seluruh skrip &gt; tempel lalu klik <strong>Run</strong>. Tabel <code>portal_data</code> (terkunci khusus Admin), tabel rate limiter, serta RPC <code>get_portal_public_info</code>, <code>login_santri_portal</code>, dan <code>portal_schema_version</code> akan dibuat otomatis.
                                         </li>
                                         <li>
-                                            <strong>Salin Skema dari eSantri:</strong> Di tab <em>Supabase</em> di menu Portal Wali eSantri, klik tombol <strong>&quot;Lihat Skema SQL &amp; RLS Supabase&quot;</strong> &gt; salin seluruh skrip SQL.
+                                            <strong>Buat Akun Admin &amp; Tutup Pendaftaran Publik:</strong> Buka <strong>Authentication &gt; Users &gt; Add User</strong> untuk membuat email &amp; kata sandi Admin Pondok. Lalu buka <strong>Authentication &gt; Settings</strong> dan pastikan <strong>Allow new users to sign up</strong> dimatikan (unchecked).
                                         </li>
                                         <li>
-                                            <strong>Eksekusi Skrip:</strong> Tempelkan script tadi ke dalam SQL Editor Supabase &gt; klik tombol hijau <strong>Run</strong> (atau tekan <code>Ctrl + Enter</code>). Tabel <code>portal_wali_data</code>, fungsi RPC <code>login_santri_portal</code>, dan aturan keamanan RLS akan dibuat secara otomatis.
+                                            <strong>Ambil Kredensial API Publik:</strong> Buka <strong>Project Settings &gt; API</strong>, salin <strong>Project URL</strong> dan <strong>Publishable key</strong> (<code>sb_publishable_...</code>) atau <strong>anon public</strong> (<code>eyJhbGci...</code>). <em>Jangan pernah memakai kunci rahasia <code>sb_secret_</code> atau <code>service_role</code> di aplikasi browser.</em>
                                         </li>
                                         <li>
-                                            <strong>Ambil Kredensial API:</strong> Buka menu <strong>Project Settings (ikon roda gigi di pojok kiri bawah) &gt; API</strong>:
-                                            <ul className="list-disc pl-4 mt-0.5 space-y-0.5 text-gray-600">
-                                                <li>Salin <strong>Project URL</strong> (contoh: <code>https://abcdefghijkl.supabase.co</code>).</li>
-                                                <li>Salin <strong>Project API Keys &gt; anon public</strong> (token panjang diawali <code>eyJhbGciOi...</code>).</li>
-                                            </ul>
-                                        </li>
-                                        <li>
-                                            <strong>Hubungkan &amp; Sinkronkan:</strong> Tempelkan Project URL dan Anon Key ke form Supabase di eSantri, lalu klik tombol <strong>&quot;Sinkronkan Sekarang&quot;</strong>.
+                                            <strong>Login Admin &amp; Sinkronkan:</strong> Tempelkan Project URL dan Publishable/Anon Key ke form Supabase di tab Portal Wali, masuk lewat panel <strong>Sesi Admin Supabase</strong> (Email &amp; Kata Sandi), lalu klik <strong>&quot;Simpan &amp; Sinkronkan (SUPABASE)&quot;</strong>.
                                         </li>
                                     </ol>
                                 </div>
@@ -1739,7 +1738,7 @@ export const panduanData: PanduanSectionData[] = [
                 content: (
                     <div className="space-y-3 text-sm text-gray-700">
                         <p className="leading-relaxed">
-                            Wali santri masuk menggunakan <strong>NIS (Nomor Induk Santri)</strong> dan <strong>Tanggal Lahir Santri</strong> (dilengkapi fitur <em>Ingat NIS Saya</em> di HP wali). Setelah berhasil login, wali santri dapat mengakses 6 panel informasi terpadu:
+                            Wali santri masuk menggunakan <strong>NIS (Nomor Induk Santri)</strong>, <strong>Tanggal Lahir Santri</strong>, serta <strong>PIN Portal</strong> (bila pengamanan E2EE v3/v4 dengan PIN diaktifkan). Dilengkapi fitur <em>Ingat NIS Saya</em> di HP wali. Setelah berhasil login, wali santri dapat mengakses 6 panel informasi terpadu:
                         </p>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                             <div className="p-3 bg-white rounded-xl border border-gray-200 shadow-2xs space-y-1">
@@ -2018,6 +2017,38 @@ export const panduanData: PanduanSectionData[] = [
                         <li><strong>Pindah Kelas Massal:</strong> Di menu Data Santri, filter kelas lama, centang semua (klik checkbox di header), klik tombol <strong>Pindah Kelas</strong> yang muncul di atas tabel.</li>
                         <li><strong>Kelulusan:</strong> Pilih santri, klik <strong>Ubah Status</strong>, pilih 'Lulus'. Data akan diarsipkan sebagai alumni dan tidak muncul di tagihan aktif.</li>
                     </ul>
+                )
+            },
+            {
+                title: 'Detail Santri: Tab Data Lain-lain & Tab Berkas (Lampiran Offline)',
+                color: 'teal',
+                content: (
+                    <div className="space-y-3 text-sm text-gray-700">
+                        <p className="text-xs leading-relaxed">
+                            Saat membuka detail atau edit seorang santri, tersedia dua tab khusus untuk mengelola riwayat pendaftaran dan dokumen fisik/digital santri:
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                            <div className="bg-teal-50/70 p-3 rounded-xl border border-teal-200 space-y-1">
+                                <strong className="text-teal-950 font-bold flex items-center gap-1.5">
+                                    <i className="bi bi-journal-text text-teal-700"></i> Tab Data Lain-lain
+                                </strong>
+                                <p className="text-[11px] text-gray-700 leading-relaxed">
+                                    Menampilkan catatan prestasi, pelanggaran, serta ringkasan riwayat PSB (Nomor Registrasi, Tahun Masuk, Jalur, Skor Ujian) dan seluruh jawaban pertanyaan kustom (<code>customData</code>) dari formulir pendaftaran.
+                                </p>
+                            </div>
+                            <div className="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-1">
+                                <strong className="text-indigo-950 font-bold flex items-center gap-1.5">
+                                    <i className="bi bi-folder2-open text-indigo-700"></i> Tab Berkas (<code>santriBerkas</code>)
+                                </strong>
+                                <p className="text-[11px] text-gray-700 leading-relaxed">
+                                    Menampilkan daftar berkas lampiran offline (KK, Akta, Ijazah, Foto) beserta status (<code>tersimpan</code> / <code>cloud</code> / <code>gagal</code>), pratinjau modal aman dalam aplikasi, tombol <strong>Unduh Ulang</strong>, <strong>Jadikan Foto Profil</strong>, <strong>Hapus Lokal</strong>, dan <strong>Hapus Salinan Cloud</strong>. Jika E2EE aktif, pratinjau wajib membuka Master Password terlebih dahulu.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-950">
+                            <strong>Hak Akses &amp; Batas Sisi Klien:</strong> Tab <strong>Berkas</strong> hanya tampil dan dapat diakses oleh <strong>Super Admin</strong> atau staf dengan izin tulis <code>psb: write</code> / <code>santri: write</code> (tersembunyi untuk akses baca saja/diblokir), dan setiap aksinya tercatat di Pusat Audit. Pengecekan peran ini merupakan pembatas antarmuka/layanan di sisi klien; proteksi kriptografis sejati bergantung pada pengaktifan E2EE.
+                        </div>
+                    </div>
                 )
             },
             {
@@ -3944,6 +3975,7 @@ export const panduanData: PanduanSectionData[] = [
         ]
     },
     auditlogPanduan,
+    e2eePanduan,
     pengaturanPanduan,
     pusatSyncPanduan,
     r2Panduan,
@@ -3990,7 +4022,7 @@ export const panduanData: PanduanSectionData[] = [
                     <ul className="list-disc pl-5 space-y-1 text-sm mt-1">
                         <li>Di menu <strong>Pengaturan &gt; Umum</strong>, klik tombol <strong>"Install Aplikasi (PWA)"</strong>.</li>
                         <li>Atau, klik ikon instal di bilah alamat browser (Google Chrome, Microsoft Edge, atau browser Android).</li>
-                        <li>Aplikasi akan terpasang di Homescreen / Desktop dan dapat dibuka layaknya aplikasi native tanpa address bar browser.</li>
+                        <li><strong>Penyimpanan Persisten &amp; Lampiran Offline:</strong> Di menu <strong>Pengaturan &gt; Backup &amp; Restore</strong>, aktifkan tombol <strong>Penyimpanan Persisten</strong> (<code>navigator.storage.persist()</code>) agar browser tidak otomatis membersihkan IndexedDB (termasuk tabel <code>santriBerkas</code>) ketika memori perangkat menipis.</li>
                     </ul>
                 )
             },
@@ -4109,14 +4141,14 @@ export const panduanData: PanduanSectionData[] = [
                 )
             },
             {
-                title: 'Teknologi & Integrasi',
+                title: 'Teknologi, Keamanan E2EE & Integrasi',
                 color: 'purple',
                 content: (
                     <ul className="list-disc pl-5 space-y-1 text-sm">
-                        <li><strong>Offline-First:</strong> Aplikasi tetap berjalan lancar tanpa internet.</li>
-                        <li><strong>Firebase Sync:</strong> Sinkronisasi data real-time antar perangkat (Multi-User) dengan database cloud yang aman.</li>
-                        <li><strong>Cloud Sync (Dropbox/WebDAV):</strong> Backup data dan kolaborasi tim menggunakan penyimpanan awan pribadi.</li>
-                        <li><strong>Portal Wali Santri (Enkripsi Vault &amp; HTML Mandiri):</strong> Akses online terproteksi <em>Server-Side Login GAS v2.0</em> (anti bocor data massal), enkripsi kunci URL (<code>ep2_</code>), generator file <code>index.html</code> mandiri untuk hosting gratis di Cloudflare Pages/Netlify, serta dasbor 6 tab lengkap (Tagihan/Cicilan, Tabungan, Rapor, Kamar, Presensi, Tahfizh, Poskestren, &amp; Perpustakaan).</li>
+                        <li><strong>Offline-First &amp; Berkas Lokal (<code>santriBerkas</code>):</strong> Aplikasi berjalan lancar tanpa internet lengkap dengan penyimpanan lampiran offline terisolasi (terenkripsi lokal HKDF <code>berkas-local</code> saat E2EE aktif) dan cadangan <strong>.ZIP Terpisah</strong> berchecksum SHA-256.</li>
+                        <li><strong>Keamanan Zero-Knowledge E2EE:</strong> Enkripsi AES-256-GCM sisi perangkat (Master Password &ge; 12 karakter, PBKDF2 600k, file kunci darurat <code>.txt</code> <em>self-contained</em>, karantina plaintext <em>fail-closed</em>) untuk modul Sync Cloud, Rapor Digital, PSB, dan Portal Wali.</li>
+                        <li><strong>Cloud Sync Multi-Arsitektur:</strong> Mendukung mode Real-Time (Firebase, Supabase, Cloudflare D1) maupun Hub &amp; Spoke (Cloudflare R2, Dropbox, WebDAV) untuk seluruh 41 tabel operasional.</li>
+                        <li><strong>Portal Wali Santri (GAS v4, Vault #k=ep2_ &amp; E2EE):</strong> Akses online terproteksi <em>Server-Side Login GAS v4</em>, tautan fragment aman (<code>#k=ep2_...</code>), dukungan enkripsi per-santri dengan PIN (v3/v4 AES-GCM via HTTPS), generator file <code>index.html</code> mandiri, serta dasbor 6 tab lengkap.</li>
                         <li><strong>Multi-Platform:</strong> Tersedia dalam versi Web, Desktop (Tauri), dan Android.</li>
                     </ul>
                 )

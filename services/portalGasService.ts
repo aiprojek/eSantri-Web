@@ -21,6 +21,18 @@ import {
 import { isFirebaseClientConfigReady } from '../firebaseApp';
 import { sanitizePsbSubmissionFields } from '../utils/sanitizePendaftar';
 import { makeRegNumber } from '../utils/psbNaming';
+import {
+    sanitizePortalConfigForPublic,
+    sanitizePsbConfigForPortalWali,
+    sanitizePsbConfigForPublicForm,
+} from '../utils/secretSanitizer';
+import {
+    buildSupabaseHeaders,
+    clearPsbSupabaseAdminSession,
+    ensureValidPsbSupabaseAdminToken,
+    extractPsbSupabaseBaseUrl,
+    isSupabaseSecretKey,
+} from './psbCloudService';
 
 interface PortalFetchResponse {
     success?: boolean;
@@ -245,6 +257,11 @@ export const mergePortalConfig = (
         gasApiKey: (winnerPortal.gasApiKey || '').trim() || (secondaryPortal.gasApiKey || '').trim() || '',
         gasPublicKey: (winnerPortal.gasPublicKey || '').trim() || (secondaryPortal.gasPublicKey || '').trim() || '',
         gasAdminKey: (winnerPortal.gasAdminKey || '').trim() || (secondaryPortal.gasAdminKey || '').trim() || '',
+        cloudflareWorkerUrl: (winnerPortal.cloudflareWorkerUrl || '').trim() || (secondaryPortal.cloudflareWorkerUrl || '').trim() || '',
+        cloudflareApiKey: (winnerPortal.cloudflareApiKey || '').trim() || (secondaryPortal.cloudflareApiKey || '').trim() || '',
+        supabaseUrl: (winnerPortal.supabaseUrl || '').trim() || (secondaryPortal.supabaseUrl || '').trim() || '',
+        supabaseAnonKey: (winnerPortal.supabaseAnonKey || '').trim() || (secondaryPortal.supabaseAnonKey || '').trim() || '',
+        supabaseTable: (winnerPortal.supabaseTable || '').trim() || (secondaryPortal.supabaseTable || '').trim() || '',
         baseUrl: (winnerPortal.baseUrl || '').trim() || (secondaryPortal.baseUrl || '').trim() || '',
         standalonePublicUrl: (winnerPortal.standalonePublicUrl || '').trim() || (secondaryPortal.standalonePublicUrl || '').trim() || '',
     };
@@ -651,24 +668,9 @@ export const buildFullPortalPayload = async (settings: PondokSettings): Promise<
         return st === 'aktif';
     });
 
-    // Sanitasi portalConfig & psbConfig agar tidak menyertakan gasAdminKey/cloudAdminKey ke objek publik
-    const publicPortalConfig = settings.portalConfig
-        ? {
-            ...settings.portalConfig,
-            gasApiKey: '', // Jangan ekspos token API di profil publik
-            gasPublicKey: '',
-            gasAdminKey: '',
-        }
-        : undefined;
-    const sanitizedPsbConfig = settings.psbConfig
-        ? {
-            ...settings.psbConfig,
-            cloudAdminKey: '',
-            templates: Array.isArray(settings.psbConfig.templates)
-                ? settings.psbConfig.templates.map((t) => ({ ...t, cloudAdminKey: '' }))
-                : undefined,
-        }
-        : undefined;
+    // Allowlist eksplisit untuk portalConfig & psbConfig agar rahasia admin/API tidak pernah bocor ke payload publik
+    const publicPortalConfig = sanitizePortalConfigForPublic(settings.portalConfig);
+    const sanitizedPsbConfig = sanitizePsbConfigForPortalWali(settings.psbConfig);
 
     const payload = {
         metadata: {
@@ -1078,23 +1080,8 @@ export const buildPublicPsbConfigPayload = (
     const portalId = settings.portalConfig?.portalId?.trim() || 'psb-online';
     const syncedAt = new Date().toISOString();
     const effectivePsbConfig = overridePsbConfig || settings.psbConfig;
-    const publicPortalConfig = settings.portalConfig
-        ? {
-            ...settings.portalConfig,
-            gasApiKey: '',
-            gasPublicKey: '',
-            gasAdminKey: '',
-        }
-        : undefined;
-    const sanitizedPsbConfig = effectivePsbConfig
-        ? {
-            ...effectivePsbConfig,
-            cloudAdminKey: '',
-            templates: Array.isArray(effectivePsbConfig.templates)
-                ? effectivePsbConfig.templates.map((t) => ({ ...t, cloudAdminKey: '' }))
-                : undefined,
-        }
-        : undefined;
+    const publicPortalConfig = sanitizePortalConfigForPublic(settings.portalConfig);
+    const sanitizedPsbConfig = sanitizePsbConfigForPublicForm(effectivePsbConfig);
 
     const effectiveFp = overridePsbE2eeFingerprint || settings.e2eeConfig?.publicKeyFingerprint || '';
     const psbE2ee =
@@ -1183,7 +1170,14 @@ export const syncPsbPublicConfigToGas = async (
                 psbConfig: effectivePsbConfig,
             };
             const fullBuilt = await buildFullPortalPayload(mergedSettings);
-            payloadToSend = fullBuilt.payload;
+            payloadToSend = {
+                ...fullBuilt.payload,
+                settings: {
+                    ...fullBuilt.payload.settings,
+                    psbConfig: publicPayload.settings.psbConfig,
+                },
+                ...(publicPayload.psbE2ee ? { psbE2ee: publicPayload.psbE2ee } : {}),
+            };
         }
         lastSize = JSON.stringify(payloadToSend).length;
 
@@ -1229,30 +1223,131 @@ export const syncPsbPublicConfigToGas = async (
     };
 };
 
+export const CURRENT_PORTAL_CLOUDFLARE_SCRIPT_VERSION = 3;
+export const CURRENT_PORTAL_SUPABASE_SCHEMA_VERSION = 2;
+
+export interface PortalSupabaseProbeResult {
+    isLegacySchema: boolean;
+    schemaVersion: number | null;
+    probedAt: number;
+    service?: string;
+}
+
+const portalSupabaseProbeCache = new Map<string, PortalSupabaseProbeResult>();
+
+export const clearPortalSupabaseProbeCache = (endpointUrl?: string): void => {
+    if (!endpointUrl) {
+        portalSupabaseProbeCache.clear();
+        return;
+    }
+    const base = extractPsbSupabaseBaseUrl(endpointUrl);
+    if (base) portalSupabaseProbeCache.delete(base);
+    portalSupabaseProbeCache.delete(endpointUrl.trim());
+};
+
+export const probePortalSupabaseSchema = async (
+    endpointUrl: string,
+    apiKey: string,
+    bearerToken?: string
+): Promise<PortalSupabaseProbeResult> => {
+    const cleanKey = (apiKey || '').trim();
+    if (isSupabaseSecretKey(cleanKey)) {
+        throw new Error('Dilarang memasukkan sb_secret_ key di aplikasi! Gunakan Publishable / Anon Public Key.');
+    }
+    const base = extractPsbSupabaseBaseUrl(endpointUrl);
+    if (!base) {
+        throw new Error('URL Project Supabase belum valid.');
+    }
+    const cached = portalSupabaseProbeCache.get(base);
+    if (cached) return cached;
+
+    const res = await fetch(`${base}/rest/v1/rpc/portal_schema_version`, {
+        method: 'POST',
+        headers: buildSupabaseHeaders(cleanKey, bearerToken, { 'Content-Type': 'application/json' }),
+        body: '{}',
+    });
+
+    if (res.status === 404) {
+        const legacyRes: PortalSupabaseProbeResult = {
+            isLegacySchema: true,
+            schemaVersion: null,
+            probedAt: Date.now(),
+        };
+        portalSupabaseProbeCache.set(base, legacyRes);
+        return legacyRes;
+    }
+
+    const rawText = await res.text().catch(() => '');
+    let parsed: any = null;
+    try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+        parsed = null;
+    }
+
+    if (!res.ok) {
+        const errCode = String(parsed?.code || '');
+        if (errCode === 'PGRST202' || /could not find the function/i.test(rawText)) {
+            const legacyRes: PortalSupabaseProbeResult = {
+                isLegacySchema: true,
+                schemaVersion: null,
+                probedAt: Date.now(),
+            };
+            portalSupabaseProbeCache.set(base, legacyRes);
+            return legacyRes;
+        }
+        throw new Error(`Gagal memeriksa versi skema Portal Supabase (HTTP ${res.status})${rawText ? ': ' + rawText.slice(0, 120) : ''}`);
+    }
+
+    const versionNum =
+        parsed && typeof parsed === 'object' && typeof parsed.schemaVersion === 'number'
+            ? parsed.schemaVersion
+            : null;
+    const result: PortalSupabaseProbeResult = {
+        isLegacySchema: versionNum === null || versionNum < CURRENT_PORTAL_SUPABASE_SCHEMA_VERSION,
+        schemaVersion: versionNum,
+        probedAt: Date.now(),
+        service: parsed && typeof parsed.service === 'string' ? parsed.service : undefined,
+    };
+    portalSupabaseProbeCache.set(base, result);
+    return result;
+};
+
 export const syncPortalToCloudflare = async (settings: PondokSettings): Promise<{ syncedCount: number; santriCount: number; syncedAt: string; payloadSize: number }> => {
     const workerUrl = settings.portalConfig?.cloudflareWorkerUrl?.trim();
     if (!workerUrl) {
         throw new Error('URL Cloudflare Worker belum diisi. Masukkan URL Worker Anda terlebih dahulu.');
     }
-    const apiKey = settings.portalConfig?.cloudflareApiKey || '';
+    const adminKey = (settings.portalConfig?.cloudflareApiKey || '').trim();
+    if (!adminKey) {
+        throw new Error('Kunci Admin Cloudflare Worker (ADMIN_KEY) wajib diisi di Pengaturan Portal Wali sebelum sinkronisasi.');
+    }
     const { payload, activeSantri, syncedAt, portalId } = await buildFullPortalPayload(settings);
 
     const response = await fetch(workerUrl, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+            'X-Admin-Key': adminKey,
+            'Authorization': `Bearer ${adminKey}`,
+            'X-API-Key': adminKey,
         },
         body: JSON.stringify({
             action: 'upsertPortalConfig',
             portalId,
-            apiKey,
             payload,
         }),
     });
 
-    if (!response.ok) {
-        throw new Error(`Gagal sinkronisasi ke Cloudflare Worker (HTTP ${response.status}).`);
+    const result: any = await response.json().catch(() => null);
+    if (!response.ok || result?.success === false) {
+        if (response.status === 401 || response.status === 403 || response.status === 503) {
+            throw new Error(
+                result?.message ||
+                    `Akses Cloudflare Worker ditolak (HTTP ${response.status}). Pastikan Secret ADMIN_KEY di Cloudflare Worker sudah diatur dan sama persis dengan Kunci Admin di aplikasi.`
+            );
+        }
+        throw new Error(result?.message || `Gagal sinkronisasi ke Cloudflare Worker (HTTP ${response.status}).`);
     }
 
     const payloadStr = JSON.stringify(payload);
@@ -1278,13 +1373,8 @@ export const syncPortalToFirebase = async (settings: PondokSettings): Promise<{ 
     const { payload, activeSantri, syncedAt, portalId } = await buildFullPortalPayload(settings);
     const santriList: any[] = Array.isArray(payload.santriSummary) ? payload.santriSummary : [];
 
-    const sanitizedPortalConfig = payload.settings?.portalConfig
-        ? {
-            ...payload.settings.portalConfig,
-            gasEndpoint: '',
-            gasApiKey: '',
-            gasPublicKey: '',
-            gasAdminKey: '',
+    const sanitizedPortalConfig =
+        sanitizePortalConfigForPublic(settings.portalConfig, {
             encryptedKey: settings.portalConfig?.gasEndpoint
                 ? encodePortalKey(
                       settings.portalConfig.gasEndpoint,
@@ -1292,8 +1382,7 @@ export const syncPortalToFirebase = async (settings: PondokSettings): Promise<{ 
                       settings.portalConfig.gasPublicKey || settings.portalConfig.gasApiKey || ''
                   )
                 : '',
-        }
-        : {};
+        }) || {};
 
     let psbE2eeFp = settings.e2eeConfig?.publicKeyFingerprint || '';
     if (!psbE2eeFp && settings.e2eeConfig?.enabled && settings.e2eeConfig?.modules?.psb && settings.e2eeConfig?.publicKeySpki) {
@@ -1394,22 +1483,35 @@ export const syncPortalToSupabase = async (settings: PondokSettings): Promise<{ 
     const supabaseUrl = settings.portalConfig?.supabaseUrl?.trim();
     const supabaseAnonKey = settings.portalConfig?.supabaseAnonKey?.trim();
     if (!supabaseUrl || !supabaseAnonKey) {
-        throw new Error('URL Supabase dan Anon Key wajib diisi untuk sinkronisasi Supabase.');
+        throw new Error('URL Supabase dan Publishable / Anon Public Key wajib diisi untuk sinkronisasi Supabase.');
     }
-    const tableName = settings.portalConfig?.supabaseTable?.trim() || 'portal_data';
-    const { payload, activeSantri, syncedAt, portalId } = await buildFullPortalPayload(settings);
+    if (isSupabaseSecretKey(supabaseAnonKey)) {
+        throw new Error('Dilarang memasukkan sb_secret_ key di aplikasi klien! Gunakan Publishable / Anon Public Key dan Login Admin Supabase.');
+    }
+    const rawTable = settings.portalConfig?.supabaseTable?.trim() || 'portal_data';
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable)) {
+        throw new Error('Nama tabel Supabase tidak valid. Gunakan huruf, angka, atau garis bawah.');
+    }
 
-    const cleanUrl = supabaseUrl.replace(/\/+$/, '');
-    const endpoint = `${cleanUrl}/rest/v1/${tableName}`;
+    const base = extractPsbSupabaseBaseUrl(supabaseUrl);
+    const sessionJwt = await ensureValidPsbSupabaseAdminToken(base, supabaseAnonKey);
+    const probe = await probePortalSupabaseSchema(base, supabaseAnonKey, sessionJwt || undefined);
+
+    if (!probe.isLegacySchema && !sessionJwt) {
+        throw new Error(
+            'Sesi Admin Supabase belum login. Silakan masuk dengan Email & Password Admin Supabase di tab Portal Wali terlebih dahulu.'
+        );
+    }
+
+    const { payload, activeSantri, syncedAt, portalId } = await buildFullPortalPayload(settings);
+    const endpoint = `${base}/rest/v1/${rawTable}`;
 
     const response = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-            'apikey': supabaseAnonKey,
-            'Authorization': `Bearer ${supabaseAnonKey}`,
+        headers: buildSupabaseHeaders(supabaseAnonKey, sessionJwt || undefined, {
             'Content-Type': 'application/json',
             'Prefer': 'resolution=merge-duplicates',
-        },
+        }),
         body: JSON.stringify([{
             portal_id: portalId,
             payload: payload,
@@ -1418,7 +1520,15 @@ export const syncPortalToSupabase = async (settings: PondokSettings): Promise<{ 
     });
 
     if (!response.ok) {
-        const errText = await response.text();
+        const errText = await response.text().catch(() => '');
+        if (response.status === 401 || response.status === 403) {
+            if (sessionJwt) {
+                clearPsbSupabaseAdminSession(base);
+            }
+            throw new Error(
+                `Akses Supabase ditolak (HTTP ${response.status}). Pastikan Anda sudah Login sebagai Admin Supabase dan akun tersebut aktif.`
+            );
+        }
         throw new Error(`Gagal kirim data ke Supabase (HTTP ${response.status}): ${errText.slice(0, 150)}`);
     }
 
@@ -1468,40 +1578,58 @@ export const syncPortalData = async (
 };
 
 export const getPortalCloudflareWorkerScript = (portalId: string = 'ponpes-alikhlas'): string => {
+    const safeDefaultPortalId = (portalId || 'ponpes-alikhlas').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80) || 'ponpes-alikhlas';
     return `/**
- * Cloudflare Worker Backend for eSantri Portal Wali Santri
- * Bind a KV namespace named PORTAL_KV to this worker
+ * ============================================================================
+ * Cloudflare Worker Backend (TERHARDEN v3) untuk eSantri Portal Wali Santri
+ * Langkah Setup di Cloudflare Dashboard > Workers & Pages:
+ * 1) KV Namespace Binding (WAJIB): PORTAL_KV
+ * 2) Secret (WAJIB, min 32 char)  : ADMIN_KEY  -> untuk sinkronisasi & diagnostik Admin
+ * 3) (Opsional) Binding           : RATE_LIMITER -> Cloudflare Rate Limiting per IP
+ *    (Catatan: jaga ADMIN_KEY tetap rahasia di Cloudflare Worker & app Admin saja)
+ * ============================================================================
  */
+const SCRIPT_VERSION = 3;
+const DEFAULT_PORTAL_ID = "${safeDefaultPortalId}";
+const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
+
 export default {
   async fetch(request, env, ctx) {
     const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, X-API-Key, Authorization"
+      "Access-Control-Allow-Headers": "Content-Type, X-Admin-Key, X-Public-Key, X-API-Key, Authorization",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store"
     };
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, { headers: corsHeaders });
+    function jsonRes(data, status = 200) {
+      return Response.json(data, { status, headers: corsHeaders });
     }
 
-    const url = new URL(request.url);
-    const action = url.searchParams.get("action");
-    const reqPortalId = url.searchParams.get("portalId") || "${portalId}";
-
-    // 1. GET PUBLIC INFO (0% data santri)
-    if (request.method === "GET" && (action === "getPortalPublicInfo" || action === "getPortalConfig")) {
-      const stored = await env.PORTAL_KV.get("portal_" + reqPortalId, "json");
-      if (!stored) {
-        return Response.json({ success: false, message: "Data portal belum disinkronkan." }, { headers: corsHeaders });
+    function constantTimeEqual(a, b) {
+      const enc = new TextEncoder();
+      const ba = enc.encode(String(a || ""));
+      const bb = enc.encode(String(b || ""));
+      const len = Math.max(ba.length, bb.length, 1);
+      let diff = ba.length ^ bb.length;
+      for (let i = 0; i < len; i++) {
+        const ca = i < ba.length ? ba[i] : 0;
+        const cb = i < bb.length ? bb[i] : 0;
+        diff |= ca ^ cb;
       }
-      return Response.json({
-        success: true,
-        version: 2,
-        portalId: reqPortalId,
-        syncedAt: stored.metadata?.updatedAt,
-        settings: stored.settings,
-        santriCount: stored.santriSummary?.length || 0
-      }, { headers: corsHeaders });
+      return diff === 0;
+    }
+
+    function extractBearer(req) {
+      const auth = String(req.headers.get("Authorization") || "").trim();
+      return auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    }
+
+    function normalizePortalId(raw) {
+      const cleaned = String(raw || DEFAULT_PORTAL_ID).trim();
+      if (!/^[a-zA-Z0-9._-]{1,80}$/.test(cleaned)) return "";
+      return cleaned;
     }
 
     async function sha256HexWorker(input) {
@@ -1509,78 +1637,266 @@ export default {
       return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
     }
 
-    // 2. POST LOGIN SANTRI (Server-Side Verification dengan Rate Limiting KV; tolak query GET plaintext)
-    if (action === "loginSantri" && (request.method === "GET" || request.method === "POST")) {
-      let body = {};
-      if (request.method === "POST") {
-        try { body = await request.json(); } catch {}
+    function checkAdminAuth(req, envBindings) {
+      const adminKey = String(envBindings.ADMIN_KEY || envBindings.API_KEY || "").trim();
+      const publicKey = String(envBindings.PUBLIC_KEY || "").trim();
+      if (!adminKey) {
+        return {
+          ok: false,
+          status: 503,
+          errorCode: "MISSING_ADMIN_KEY",
+          message: "ADMIN_KEY Worker belum dikonfigurasi di Cloudflare Settings > Variables and Secrets."
+        };
       }
-      const nis = String((body.nis != null ? body.nis : url.searchParams.get("nis")) || "").replace(/\\s+/g, "").toLowerCase();
-      const dob = String((body.dob != null ? body.dob : url.searchParams.get("dob")) || "").trim().slice(0, 10);
-      const pinAuthHash = String((body.pinAuthHash != null ? body.pinAuthHash : "") || "").trim();
-      const targetPortal = String((body.portalId != null ? body.portalId : reqPortalId) || "${portalId}");
+      if (publicKey && constantTimeEqual(adminKey, publicKey)) {
+        return {
+          ok: false,
+          status: 500,
+          errorCode: "ADMIN_EQUALS_PUBLIC",
+          message: "ADMIN_KEY tidak boleh sama dengan PUBLIC_KEY."
+        };
+      }
+      const headerAdmin = String(req.headers.get("X-Admin-Key") || "").trim();
+      const headerLegacy = String(req.headers.get("X-API-Key") || "").trim();
+      const bearer = extractBearer(req);
+      const candidate = headerAdmin || bearer || headerLegacy;
+      if (!candidate || !constantTimeEqual(candidate, adminKey)) {
+        return {
+          ok: false,
+          status: 401,
+          errorCode: "UNAUTHORIZED",
+          message: "Unauthorized: Kunci Admin Worker tidak valid."
+        };
+      }
+      return { ok: true };
+    }
 
-      if (request.method === "GET" && dob !== "e2ee") {
-        return Response.json({ success: false, message: "Data tidak ditemukan atau kredensial tidak sesuai." }, { status: 400, headers: corsHeaders });
+    async function readJsonLimited(req) {
+      const lenHeader = Number(req.headers.get("Content-Length") || "0");
+      if (lenHeader && lenHeader > MAX_JSON_BODY_BYTES) {
+        const err = new Error("Ukuran payload melebihi batas maksimum.");
+        err.statusCode = 413;
+        throw err;
+      }
+      const text = await req.text();
+      const bytes = new TextEncoder().encode(text).byteLength;
+      if (bytes > MAX_JSON_BODY_BYTES) {
+        const err = new Error("Ukuran payload melebihi batas maksimum.");
+        err.statusCode = 413;
+        throw err;
+      }
+      if (!text.trim()) return {};
+      try {
+        const parsed = JSON.parse(text);
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: corsHeaders });
+    }
+
+    const url = new URL(request.url);
+    const action = url.searchParams.get("action") || "";
+    const reqPortalId = normalizePortalId(url.searchParams.get("portalId") || DEFAULT_PORTAL_ID);
+
+    // 0. PROBE VERSI SKRIP PUBLIK (tanpa rahasia)
+    if (request.method === "GET" && action === "version") {
+      return jsonRes({
+        success: true,
+        version: SCRIPT_VERSION,
+        scriptVersion: SCRIPT_VERSION,
+        service: "esantri-portal-cf"
+      });
+    }
+
+    if (!reqPortalId) {
+      return jsonRes({ success: false, message: "Portal ID tidak valid." }, 400);
+    }
+
+    if (!env.PORTAL_KV) {
+      return jsonRes({ success: false, errorCode: "MISSING_KV", message: "Binding PORTAL_KV belum dikonfigurasi pada Worker." }, 500);
+    }
+
+    // 0b. DIAGNOSTIK ADMIN (wajib ADMIN_KEY)
+    if (request.method === "GET" && action === "diagnose") {
+      const authRes = checkAdminAuth(request, env);
+      if (!authRes.ok) return jsonRes({ success: false, errorCode: authRes.errorCode, message: authRes.message }, authRes.status);
+      const adminKey = String(env.ADMIN_KEY || env.API_KEY || "").trim();
+      const publicKey = String(env.PUBLIC_KEY || "").trim();
+      return jsonRes({
+        success: true,
+        version: SCRIPT_VERSION,
+        scriptVersion: SCRIPT_VERSION,
+        diagnostics: {
+          hasAdminKey: Boolean(adminKey),
+          hasPublicKey: Boolean(publicKey),
+          keysEqual: Boolean(adminKey && publicKey && constantTimeEqual(adminKey, publicKey)),
+          hasKvBinding: Boolean(env.PORTAL_KV),
+          hasRateLimiter: Boolean(env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function")
+        }
+      });
+    }
+
+    // 1. GET PUBLIC INFO (0% data santri; tolak alias legacy getPortalConfig)
+    if (request.method === "GET" && action === "getPortalPublicInfo") {
+      const stored = await env.PORTAL_KV.get("portal_" + reqPortalId, "json");
+      if (!stored) {
+        return jsonRes({ success: false, message: "Data portal belum disinkronkan." });
+      }
+      const updatedIso = stored.metadata?.updatedAt || "";
+      return jsonRes({
+        success: true,
+        version: SCRIPT_VERSION,
+        scriptVersion: SCRIPT_VERSION,
+        portalId: reqPortalId,
+        syncedAt: updatedIso,
+        updatedAt: updatedIso,
+        settings: stored.settings,
+        santriCount: Array.isArray(stored.santriSummary) ? stored.santriSummary.length : 0
+      });
+    }
+
+    // 2. POST LOGIN SANTRI (Wajib POST; Rate Limiting per-IP & per-NIS di KV/RATE_LIMITER)
+    if (action === "loginSantri") {
+      if (request.method !== "POST") {
+        return jsonRes({ success: false, message: "Method not allowed: gunakan POST untuk login." }, 405);
+      }
+      let body = {};
+      try {
+        body = await readJsonLimited(request);
+      } catch (err) {
+        return jsonRes({ success: false, message: err?.message || "Payload tidak valid." }, err?.statusCode || 400);
+      }
+
+      const nis = String(body.nis != null ? body.nis : "").replace(/\\s+/g, "").toLowerCase();
+      const dob = String(body.dob != null ? body.dob : "").trim().slice(0, 10);
+      const pinAuthHash = String(body.pinAuthHash != null ? body.pinAuthHash : "").trim();
+      const targetPortal = normalizePortalId(body.portalId != null ? body.portalId : reqPortalId);
+
+      if (!targetPortal || !nis || !dob) {
+        return jsonRes({ success: false, message: "Data tidak ditemukan atau kredensial tidak sesuai." }, 400);
       }
 
       const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
-      const rlKey = "rl_login_" + await sha256HexWorker(targetPortal + "|" + clientIp + "|" + nis.slice(0, 32));
-      const failCount = Number((await env.PORTAL_KV.get(rlKey)) || "0");
-      if (failCount >= 5) {
-        return Response.json({ success: false, message: "Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit." }, { status: 429, headers: corsHeaders });
+      if (env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
+        try {
+          const rlOutcome = await env.RATE_LIMITER.limit({ key: "portal-login:" + targetPortal + ":" + clientIp });
+          if (rlOutcome && rlOutcome.success === false) {
+            return jsonRes({ success: false, message: "Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit." }, 429);
+          }
+        } catch {}
+      }
+
+      const ipRlKey = "rl_ip_" + await sha256HexWorker(targetPortal + "|" + clientIp);
+      const nisRlKey = "rl_login_" + await sha256HexWorker(targetPortal + "|" + clientIp + "|" + nis.slice(0, 64));
+      const [ipFailRaw, nisFailRaw] = await Promise.all([
+        env.PORTAL_KV.get(ipRlKey),
+        env.PORTAL_KV.get(nisRlKey)
+      ]);
+      const ipFailCount = Number(ipFailRaw || "0");
+      const nisFailCount = Number(nisFailRaw || "0");
+      if (nisFailCount >= 5 || ipFailCount >= 25) {
+        return jsonRes({ success: false, message: "Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit." }, 429);
       }
 
       const stored = await env.PORTAL_KV.get("portal_" + targetPortal, "json");
-      if (!stored || !stored.santriSummary) {
-        await env.PORTAL_KV.put(rlKey, String(failCount + 1), { expirationTtl: 300 });
-        return Response.json({ success: false, message: "Data tidak ditemukan atau kredensial tidak sesuai." }, { headers: corsHeaders });
+      if (!stored || !Array.isArray(stored.santriSummary)) {
+        await Promise.all([
+          env.PORTAL_KV.put(nisRlKey, String(nisFailCount + 1), { expirationTtl: 300 }),
+          env.PORTAL_KV.put(ipRlKey, String(ipFailCount + 1), { expirationTtl: 300 })
+        ]);
+        return jsonRes({ success: false, message: "Data tidak ditemukan atau kredensial tidak sesuai." });
       }
 
       const match = stored.santriSummary.find(s =>
+        s &&
         String(s.nis || "").replace(/\\s+/g, "").toLowerCase() === nis &&
         String(s.tanggalLahir || "").trim().slice(0, 10) === dob &&
-        (!s.pinAuthHash || String(s.pinAuthHash) === pinAuthHash)
+        (!s.pinAuthHash || constantTimeEqual(String(s.pinAuthHash), pinAuthHash))
       );
 
       if (!match) {
-        await env.PORTAL_KV.put(rlKey, String(failCount + 1), { expirationTtl: 300 });
-        return Response.json({ success: false, message: "Data tidak ditemukan atau kredensial tidak sesuai." }, { headers: corsHeaders });
+        await Promise.all([
+          env.PORTAL_KV.put(nisRlKey, String(nisFailCount + 1), { expirationTtl: 300 }),
+          env.PORTAL_KV.put(ipRlKey, String(ipFailCount + 1), { expirationTtl: 300 })
+        ]);
+        return jsonRes({ success: false, message: "Data tidak ditemukan atau kredensial tidak sesuai." });
       }
 
-      await env.PORTAL_KV.delete(rlKey);
-      return Response.json({ success: true, version: 2, data: { santri: match }, santri: match }, { headers: corsHeaders });
+      await env.PORTAL_KV.delete(nisRlKey);
+      return jsonRes({
+        success: true,
+        version: SCRIPT_VERSION,
+        scriptVersion: SCRIPT_VERSION,
+        data: { santri: match },
+        santri: match
+      });
     }
 
-    function checkPostAuth(request, env, body) {
-      if (!env.API_KEY) return true;
-      const headerKey = request.headers.get("X-API-Key") || "";
-      const auth = request.headers.get("Authorization") || "";
-      const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-      const bodyKey = (body && body.apiKey) ? String(body.apiKey).trim() : "";
-      return headerKey === env.API_KEY || bearer === env.API_KEY || bodyKey === env.API_KEY;
-    }
-
-    // 3. POST UPSERT FROM ESANTRI WEB ADMIN (Wajib cek env.API_KEY jika diset)
+    // 3. POST ADMIN ACTIONS (Wajib ADMIN_KEY di header; fail-closed)
     if (request.method === "POST") {
-      let body = {};
-      try { body = await request.json(); } catch { body = {}; }
-      if (!checkPostAuth(request, env, body)) {
-        return Response.json({ success: false, message: "Unauthorized: API Key Worker tidak valid." }, { status: 401, headers: corsHeaders });
+      const authRes = checkAdminAuth(request, env);
+      if (!authRes.ok) {
+        return jsonRes({ success: false, errorCode: authRes.errorCode, message: authRes.message }, authRes.status);
       }
-      if (body.action === "upsertPortalConfig" && body.payload) {
-        await env.PORTAL_KV.put("portal_" + (body.portalId || reqPortalId), JSON.stringify(body.payload));
-        return Response.json({ success: true, message: "Berhasil update data portal." }, { headers: corsHeaders });
+
+      let body = {};
+      try {
+        body = await readJsonLimited(request);
+      } catch (err) {
+        return jsonRes({ success: false, message: err?.message || "Payload tidak valid." }, err?.statusCode || 400);
+      }
+
+      if (body.action === "diagnose") {
+        const adminKey = String(env.ADMIN_KEY || env.API_KEY || "").trim();
+        const publicKey = String(env.PUBLIC_KEY || "").trim();
+        return jsonRes({
+          success: true,
+          version: SCRIPT_VERSION,
+          scriptVersion: SCRIPT_VERSION,
+          diagnostics: {
+            hasAdminKey: Boolean(adminKey),
+            hasPublicKey: Boolean(publicKey),
+            keysEqual: Boolean(adminKey && publicKey && constantTimeEqual(adminKey, publicKey)),
+            hasKvBinding: Boolean(env.PORTAL_KV),
+            hasRateLimiter: Boolean(env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function")
+          }
+        });
+      }
+
+      if (body.action === "upsertPortalConfig" && body.payload && typeof body.payload === "object") {
+        const targetPortal = normalizePortalId(body.portalId || reqPortalId);
+        if (!targetPortal) {
+          return jsonRes({ success: false, message: "Portal ID tidak valid." }, 400);
+        }
+        const safePayload = { ...body.payload };
+        delete safePayload.adminKey;
+        delete safePayload.apiKey;
+        delete safePayload.publicKey;
+        await env.PORTAL_KV.put("portal_" + targetPortal, JSON.stringify(safePayload));
+        return jsonRes({ success: true, version: SCRIPT_VERSION, scriptVersion: SCRIPT_VERSION, message: "Berhasil update data portal." });
       }
     }
 
-    return Response.json({ success: false, message: "Endpoint tidak dikenali." }, { headers: corsHeaders });
+    return jsonRes({ success: false, message: "Endpoint tidak dikenali." }, 404);
   }
 };`;
 };
 
 export const getPortalSupabaseSchemaSql = (): string => {
-    return `-- SQL Schema untuk Portal Wali Santri eSantri di Supabase
+    return `-- ============================================================================
+-- SKEMA SQL PORTAL WALI SANTRI eSANTRI DI SUPABASE (TERHARDEN v2)
+-- Jalankan 1x di Supabase Dashboard > SQL Editor > New Query > Run
+--
+-- PENTING KEAMANAN AUTHENTICATION:
+-- 1) Buat akun admin pondok di Supabase Dashboard > Authentication > Users > Add User.
+-- 2) Matikan pendaftaran akun publik di Authentication > Settings >
+--    UNCHECK "Allow new users to sign up" agar orang luar tidak bisa membuat akun authenticated!
+-- ============================================================================
+
 CREATE TABLE IF NOT EXISTS public.portal_data (
     portal_id TEXT PRIMARY KEY,
     payload JSONB NOT NULL,
@@ -1590,18 +1906,214 @@ CREATE TABLE IF NOT EXISTS public.portal_data (
 -- Aktifkan Row Level Security (RLS)
 ALTER TABLE public.portal_data ENABLE ROW LEVEL SECURITY;
 
--- Izinkan publik membaca profil portal (SELECT)
-CREATE POLICY "Public Read Portal Data" 
-ON public.portal_data 
-FOR SELECT 
-USING (true);
+-- Hapus policy lama yang terlalu terbuka (idempoten)
+DROP POLICY IF EXISTS "Public Read Portal Data" ON public.portal_data;
+DROP POLICY IF EXISTS "Admin Upsert Portal Data" ON public.portal_data;
+DROP POLICY IF EXISTS "portal_data_admin_all" ON public.portal_data;
 
--- Izinkan admin eSantri menyimpan data (INSERT / UPDATE)
-CREATE POLICY "Admin Upsert Portal Data" 
-ON public.portal_data 
-FOR ALL 
-USING (true) 
-WITH CHECK (true);
+-- HANYA Admin terautentikasi (Supabase Auth) yang boleh membaca, menulis, atau menghapus tabel portal_data
+-- Publik (anon) TIDAK bisa mengunduh daftar santri massal (santriSummary) lewat REST GET.
+CREATE POLICY "portal_data_admin_all"
+ON public.portal_data
+FOR ALL
+TO authenticated
+USING (auth.role() = 'authenticated')
+WITH CHECK (auth.role() = 'authenticated');
+
+-- ============================================================================
+-- TABEL RATE LIMITER LOGIN WALI SANTRI (Anti-Brute-Force)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.portal_login_rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    fail_count INTEGER NOT NULL DEFAULT 0,
+    window_expires_at TIMESTAMPTZ NOT NULL
+);
+
+REVOKE ALL ON TABLE public.portal_login_rate_limits FROM PUBLIC, anon, authenticated;
+ALTER TABLE public.portal_login_rate_limits ENABLE ROW LEVEL SECURITY;
+
+-- ============================================================================
+-- RPC 1: AMBIL INFORMASI PUBLIK PORTAL (0% data santri)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.get_portal_public_info(p_portal_id TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_row public.portal_data%ROWTYPE;
+    v_settings JSONB;
+    v_metadata JSONB;
+    v_count INTEGER := 0;
+BEGIN
+    SELECT * INTO v_row
+    FROM public.portal_data
+    WHERE portal_id = btrim(coalesce(p_portal_id, ''))
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('success', false, 'message', 'Data portal belum disinkronkan.');
+    END IF;
+
+    v_settings := coalesce(v_row.payload->'settings', '{}'::jsonb);
+    v_metadata := coalesce(v_row.payload->'metadata', '{}'::jsonb);
+    IF jsonb_typeof(v_row.payload->'santriSummary') = 'array' THEN
+        v_count := jsonb_array_length(v_row.payload->'santriSummary');
+    END IF;
+
+    RETURN jsonb_build_object(
+        'success', true,
+        'version', 2,
+        'portalId', v_row.portal_id,
+        'updatedAt', coalesce(v_row.updated_at::text, v_metadata->>'updatedAt', ''),
+        'metadata', v_metadata,
+        'settings', v_settings,
+        'santriCount', v_count
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_portal_public_info(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_portal_public_info(TEXT) TO anon, authenticated;
+
+-- ============================================================================
+-- RPC 2: LOGIN WALI SANTRI SERVER-SIDE (Hanya kembalikan 1 santri + Rate Limit)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.login_santri_portal(
+    p_portal_id TEXT,
+    p_nis TEXT,
+    p_dob TEXT,
+    p_pin_auth_hash TEXT DEFAULT ''
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_headers JSONB := '{}'::jsonb;
+    v_ip TEXT := 'unknown';
+    v_portal TEXT := btrim(coalesce(p_portal_id, ''));
+    v_nis TEXT := lower(regexp_replace(btrim(coalesce(p_nis, '')), '\\s+', '', 'g'));
+    v_dob TEXT := left(btrim(coalesce(p_dob, '')), 10);
+    v_pin TEXT := btrim(coalesce(p_pin_auth_hash, ''));
+    v_ip_bucket TEXT;
+    v_nis_bucket TEXT;
+    v_ip_fails INTEGER := 0;
+    v_nis_fails INTEGER := 0;
+    v_payload JSONB;
+    v_match JSONB;
+BEGIN
+    IF v_portal = '' OR v_nis = '' OR v_dob = '' THEN
+        RETURN jsonb_build_object('success', false, 'message', 'Data tidak ditemukan atau kredensial tidak sesuai.');
+    END IF;
+
+    BEGIN
+        v_headers := COALESCE(NULLIF(current_setting('request.headers', true), ''), '{}')::jsonb;
+    EXCEPTION WHEN OTHERS THEN
+        v_headers := '{}'::jsonb;
+    END;
+
+    v_ip := COALESCE(
+        NULLIF(btrim(split_part(COALESCE(v_headers->>'cf-connecting-ip', ''), ',', 1)), ''),
+        NULLIF(btrim(split_part(COALESCE(v_headers->>'x-forwarded-for', ''), ',', 1)), ''),
+        NULLIF(btrim(COALESCE(v_headers->>'x-real-ip', '')), ''),
+        'anon'
+    );
+
+    v_ip_bucket := 'ip:' || md5(v_portal || '|' || v_ip);
+    v_nis_bucket := 'nis:' || md5(v_portal || '|' || v_ip || '|' || left(v_nis, 64));
+
+    DELETE FROM public.portal_login_rate_limits WHERE window_expires_at < NOW();
+
+    SELECT coalesce(fail_count, 0) INTO v_ip_fails
+    FROM public.portal_login_rate_limits
+    WHERE bucket_key = v_ip_bucket AND window_expires_at >= NOW();
+
+    SELECT coalesce(fail_count, 0) INTO v_nis_fails
+    FROM public.portal_login_rate_limits
+    WHERE bucket_key = v_nis_bucket AND window_expires_at >= NOW();
+
+    IF coalesce(v_nis_fails, 0) >= 5 OR coalesce(v_ip_fails, 0) >= 25 THEN
+        RAISE EXCEPTION 'Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit.'
+            USING ERRCODE = 'P0001';
+    END IF;
+
+    SELECT payload INTO v_payload
+    FROM public.portal_data
+    WHERE portal_id = v_portal
+    LIMIT 1;
+
+    IF v_payload IS NOT NULL AND jsonb_typeof(v_payload->'santriSummary') = 'array' THEN
+        SELECT elem INTO v_match
+        FROM jsonb_array_elements(v_payload->'santriSummary') AS elem
+        WHERE (
+            (v_dob = 'e2ee' AND btrim(coalesce(elem->>'nis', '')) = btrim(coalesce(p_nis, '')))
+            OR (
+                v_dob <> 'e2ee'
+                AND lower(regexp_replace(coalesce(elem->>'nis', ''), '\\s+', '', 'g')) = v_nis
+                AND left(btrim(coalesce(elem->>'tanggalLahir', '')), 10) = v_dob
+            )
+        )
+        AND (
+            coalesce(elem->>'pinAuthHash', '') = ''
+            OR elem->>'pinAuthHash' = v_pin
+        )
+        LIMIT 1;
+    END IF;
+
+    IF v_match IS NULL THEN
+        INSERT INTO public.portal_login_rate_limits (bucket_key, fail_count, window_expires_at)
+        VALUES (v_ip_bucket, 1, NOW() + INTERVAL '5 minutes')
+        ON CONFLICT (bucket_key) DO UPDATE SET
+            fail_count = CASE
+                WHEN public.portal_login_rate_limits.window_expires_at < NOW() THEN 1
+                ELSE public.portal_login_rate_limits.fail_count + 1
+            END,
+            window_expires_at = NOW() + INTERVAL '5 minutes';
+
+        INSERT INTO public.portal_login_rate_limits (bucket_key, fail_count, window_expires_at)
+        VALUES (v_nis_bucket, 1, NOW() + INTERVAL '5 minutes')
+        ON CONFLICT (bucket_key) DO UPDATE SET
+            fail_count = CASE
+                WHEN public.portal_login_rate_limits.window_expires_at < NOW() THEN 1
+                ELSE public.portal_login_rate_limits.fail_count + 1
+            END,
+            window_expires_at = NOW() + INTERVAL '5 minutes';
+
+        RETURN jsonb_build_object('success', false, 'message', 'Data tidak ditemukan atau kredensial tidak sesuai.');
+    END IF;
+
+    DELETE FROM public.portal_login_rate_limits WHERE bucket_key = v_nis_bucket;
+
+    RETURN jsonb_build_object(
+        'success', true,
+        'version', 2,
+        'santri', v_match
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.login_santri_portal(TEXT, TEXT, TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.login_santri_portal(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+
+-- ============================================================================
+-- RPC 3: PENANDA VERSI SKEMA PORTAL (tanpa membocorkan rahasia)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.portal_schema_version()
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT jsonb_build_object(
+        'service', 'esantri-portal-supabase',
+        'schemaVersion', 2
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.portal_schema_version() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.portal_schema_version() TO anon, authenticated;
 `;
 };
 

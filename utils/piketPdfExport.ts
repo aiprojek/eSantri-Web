@@ -1,6 +1,7 @@
 import { PondokSettings, PiketSchedule, Santri, PiketPrintConfig } from '../types';
 import { formatDate, getHijriDate, toArabicNumerals, resolveTempatPesantren } from './formatters';
 import { loadJsPdf, loadJsPdfAutoTable } from './lazyClientLibs';
+import { getKopContactItems, getKopIdentityLines } from '../components/common/PrintHeader';
 
 export interface PiketPdfExportOptions {
     settings: PondokSettings;
@@ -69,12 +70,29 @@ export const exportPiketSchedulePdf = async ({
         : '';
 
     // --- 1. KOP SURAT PESANTREN ---
+    if (settings.namaYayasan) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(isLandscape ? 8.5 : 8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(settings.namaYayasan.toUpperCase(), pageWidth / 2, currentY, { align: 'center' });
+        currentY += 4;
+    }
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(isLandscape ? 14 : 13);
     doc.setTextColor(15, 118, 110); // Teal 700
     const namaPonpes = (settings.namaPonpes || 'PONDOK PESANTREN').toUpperCase();
     doc.text(namaPonpes, pageWidth / 2, currentY, { align: 'center' });
-    currentY += 5;
+    currentY += 4.8;
+
+    const kopIdentityLine = getKopIdentityLines(settings).join(' | ');
+    if (kopIdentityLine) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(isLandscape ? 7.8 : 7.5);
+        doc.setTextColor(51, 65, 85);
+        doc.text(kopIdentityLine, pageWidth / 2, currentY, { align: 'center' });
+        currentY += 3.8;
+    }
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(isLandscape ? 8.5 : 8);
@@ -83,10 +101,11 @@ export const exportPiketSchedulePdf = async ({
     doc.text(alamatPonpes, pageWidth / 2, currentY, { align: 'center' });
     currentY += 4;
 
-    if (settings.telepon) {
+    const kopContactLine = getKopContactItems(settings).join(' | ');
+    if (kopContactLine) {
         doc.setFontSize(7.5);
         doc.setTextColor(100, 116, 139);
-        doc.text(`Kontak / Telp: ${settings.telepon}`, pageWidth / 2, currentY, { align: 'center' });
+        doc.text(kopContactLine, pageWidth / 2, currentY, { align: 'center' });
         currentY += 3.5;
     }
 

@@ -1,6 +1,14 @@
 import { PortalConfig, PsbConfig, SantriBerkasSumber } from '../types';
 import { deleteObject, getBlob, getDownloadURL, getFirebaseStorage, ref as storageRef } from '../firebaseStorage';
 import { isSafeHttpUrl } from '../utils/safePreview';
+import {
+    buildSupabaseHeaders,
+    buildWorkerAdminHeaders,
+    ensureValidPsbSupabaseAdminToken,
+    extractPsbSupabaseBaseUrl,
+    isSupabaseJwtToken,
+    isSupabaseSecretKey,
+} from './psbCloudService';
 
 export const PSB_BERKAS_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 export const PSB_BERKAS_DEFAULT_CONCURRENCY = 3;
@@ -47,6 +55,7 @@ export interface PsbBerkasFetcherConfig {
     psbConfig?: PsbConfig;
     portalConfig?: PortalConfig;
     sumberOverride?: SantriBerkasSumber;
+    supabaseAdminJwt?: string;
     maxAttempts?: number;
     baseBackoffMs?: number;
     fetchImpl?: typeof fetch;
@@ -263,7 +272,7 @@ export function detectBerkasProvider(
     if (lower.includes('/storage/v1/object/')) {
         return 'supabase';
     }
-    if (lower.includes('action=file') && lower.includes('key=')) {
+    if ((lower.includes('action=file') && lower.includes('key=')) || lower.startsWith('berkas/')) {
         const configuredProvider = config?.psbConfig?.backendProvider;
         return configuredProvider === 'cloudflare_r2' ? 'cloudflare_r2' : 'cloudflare_d1';
     }
@@ -282,7 +291,14 @@ export function detectBerkasProvider(
 }
 
 export function isBerkasProviderSupported(provider: SantriBerkasSumber): boolean {
-    return provider === 'gas' || provider === 'firebase' || provider === 'lokal';
+    return (
+        provider === 'gas' ||
+        provider === 'firebase' ||
+        provider === 'lokal' ||
+        provider === 'cloudflare_d1' ||
+        provider === 'cloudflare_r2' ||
+        provider === 'supabase'
+    );
 }
 
 export function resolveGasCredentials(config?: PsbBerkasFetcherConfig): { endpointUrl: string; adminKey: string } {
@@ -301,6 +317,94 @@ export function resolveGasCredentials(config?: PsbBerkasFetcherConfig): { endpoi
     }
 
     return { endpointUrl, adminKey };
+}
+
+export function resolveCloudflareWorkerCredentials(config?: PsbBerkasFetcherConfig): {
+    endpointUrl: string;
+    adminKey: string;
+    legacyApiKey: string;
+    allowedOrigins: Set<string>;
+} {
+    const psb = config?.psbConfig;
+    const allowedOrigins = new Set<string>();
+    const addOrigin = (raw?: string) => {
+        const clean = (raw || '').trim();
+        if (!clean || !isSafeHttpUrl(clean)) return;
+        try {
+            allowedOrigins.add(new URL(clean).origin);
+        } catch {
+            // abaikan URL tidak valid
+        }
+    };
+
+    const primaryIsCf =
+        !psb?.backendProvider ||
+        psb.backendProvider === 'cloudflare_d1' ||
+        psb.backendProvider === 'cloudflare_r2';
+
+    let endpointUrl = primaryIsCf ? (psb?.googleScriptUrl || '').trim() : '';
+    let adminKey = primaryIsCf ? (psb?.cloudAdminKey || '').trim() : '';
+    let legacyApiKey = primaryIsCf ? (psb?.cloudApiKey || '').trim() : '';
+    if (primaryIsCf) {
+        addOrigin(endpointUrl);
+    }
+
+    if (Array.isArray(psb?.templates)) {
+        for (const tpl of psb.templates) {
+            if (!tpl) continue;
+            const tplProv = tpl.backendProvider || psb.backendProvider;
+            if (tplProv !== 'cloudflare_d1' && tplProv !== 'cloudflare_r2') continue;
+            addOrigin(tpl.googleScriptUrl);
+            if (!endpointUrl && tpl.googleScriptUrl) endpointUrl = tpl.googleScriptUrl.trim();
+            if (!adminKey && tpl.cloudAdminKey) adminKey = tpl.cloudAdminKey.trim();
+            if (!legacyApiKey && tpl.cloudApiKey) legacyApiKey = tpl.cloudApiKey.trim();
+        }
+    }
+
+    return { endpointUrl, adminKey, legacyApiKey, allowedOrigins };
+}
+
+export function resolveSupabaseBerkasCredentials(config?: PsbBerkasFetcherConfig): {
+    baseUrl: string;
+    apiKey: string;
+    defaultBucket: string;
+    allowedOrigins: Set<string>;
+} {
+    const psb = config?.psbConfig;
+    const allowedOrigins = new Set<string>();
+    const addOrigin = (raw?: string) => {
+        const cleanBase = extractPsbSupabaseBaseUrl(raw || '');
+        if (!cleanBase || !isSafeHttpUrl(cleanBase)) return;
+        try {
+            allowedOrigins.add(new URL(cleanBase).origin);
+        } catch {
+            // abaikan
+        }
+    };
+
+    const primaryIsSb = !psb?.backendProvider || psb.backendProvider === 'supabase';
+    let baseUrl = primaryIsSb ? extractPsbSupabaseBaseUrl(psb?.googleScriptUrl || '') : '';
+    let apiKey = primaryIsSb ? (psb?.cloudApiKey || '').trim() : '';
+    let defaultBucket = (psb?.supabaseBucket || 'psb-berkas').trim() || 'psb-berkas';
+    if (primaryIsSb) {
+        addOrigin(baseUrl);
+    }
+
+    if (Array.isArray(psb?.templates)) {
+        for (const tpl of psb.templates) {
+            if (!tpl) continue;
+            const tplProv = tpl.backendProvider || psb.backendProvider;
+            if (tplProv !== 'supabase') continue;
+            addOrigin(tpl.googleScriptUrl);
+            if (!baseUrl && tpl.googleScriptUrl) baseUrl = extractPsbSupabaseBaseUrl(tpl.googleScriptUrl);
+            if (!apiKey && tpl.cloudApiKey) apiKey = tpl.cloudApiKey.trim();
+            if (defaultBucket === 'psb-berkas' && tpl.supabaseBucket) {
+                defaultBucket = tpl.supabaseBucket.trim() || 'psb-berkas';
+            }
+        }
+    }
+
+    return { baseUrl, apiKey, defaultBucket, allowedOrigins };
 }
 
 function makeBlobFromBytes(bytes: Uint8Array, mime: string): Blob {
@@ -525,6 +629,228 @@ async function fetchViaLocalDataUrl(dataUrl: string): Promise<FetchedBerkasResul
     };
 }
 
+function resolveCloudflareFileTarget(
+    fileRef: string,
+    creds: ReturnType<typeof resolveCloudflareWorkerCredentials>
+): { origin: string; fileKey: string; fetchUrl: string; deleteUrl: string } {
+    const trimmed = String(fileRef || '').trim();
+    if (isSafeHttpUrl(trimmed)) {
+        const parsed = new URL(trimmed);
+        if (creds.allowedOrigins.size === 0 || !creds.allowedOrigins.has(parsed.origin)) {
+            throw new PermanentBerkasFetchError(
+                'Origin URL berkas tidak cocok dengan endpoint Worker Cloudflare yang dikonfigurasi.',
+                'ORIGIN_MISMATCH'
+            );
+        }
+        const rawKey = String(parsed.searchParams.get('key') || '').trim();
+        if (!rawKey || !rawKey.startsWith('berkas/') || rawKey.includes('..') || rawKey.includes('\0')) {
+            throw new PermanentBerkasFetchError('Kunci berkas Cloudflare R2 pada URL tidak valid.', 'CF_INVALID_KEY');
+        }
+        return {
+            origin: parsed.origin,
+            fileKey: rawKey,
+            fetchUrl: `${parsed.origin}?action=file&key=${encodeURIComponent(rawKey)}`,
+            deleteUrl: `${parsed.origin}?action=deleteFile`,
+        };
+    }
+
+    if (trimmed.startsWith('berkas/')) {
+        if (trimmed.includes('..') || trimmed.includes('\0')) {
+            throw new PermanentBerkasFetchError('Kunci berkas Cloudflare R2 tidak valid.', 'CF_INVALID_KEY');
+        }
+        if (!creds.endpointUrl || !isSafeHttpUrl(creds.endpointUrl)) {
+            throw new PermanentBerkasFetchError(
+                'URL Cloudflare Worker PSB belum dikonfigurasi.',
+                'CF_URL_MISSING'
+            );
+        }
+        const origin = new URL(creds.endpointUrl).origin;
+        return {
+            origin,
+            fileKey: trimmed,
+            fetchUrl: `${origin}?action=file&key=${encodeURIComponent(trimmed)}`,
+            deleteUrl: `${origin}?action=deleteFile`,
+        };
+    }
+
+    throw new PermanentBerkasFetchError('Format referensi berkas Cloudflare R2 tidak dikenali.', 'CF_INVALID_REF');
+}
+
+async function fetchViaCloudflareWorker(
+    fileRef: string,
+    provider: 'cloudflare_d1' | 'cloudflare_r2',
+    config: PsbBerkasFetcherConfig,
+    fetchImpl: typeof fetch
+): Promise<FetchedBerkasResult> {
+    const creds = resolveCloudflareWorkerCredentials(config);
+    const target = resolveCloudflareFileTarget(fileRef, creds);
+    const authKey = creds.adminKey || creds.legacyApiKey;
+    if (!authKey) {
+        throw new PermanentBerkasFetchError(
+            'Kunci Admin Cloudflare Worker (ADMIN_KEY) belum diisi di Pengaturan Koneksi Cloud PSB.',
+            'CF_ADMIN_KEY_MISSING'
+        );
+    }
+
+    const response = await fetchImpl(target.fetchUrl, {
+        method: 'GET',
+        headers: buildWorkerAdminHeaders(authKey),
+    });
+    if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+            throw new PermanentBerkasFetchError(
+                `Akses berkas Cloudflare R2 ditolak (HTTP ${response.status}). Pastikan ADMIN_KEY cocok dengan Secret di Worker.`,
+                'CF_UNAUTHORIZED'
+            );
+        }
+        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+            throw new PermanentBerkasFetchError(
+                `Berkas gagal diambil dari Cloudflare Worker (HTTP ${response.status}).`,
+                'CF_HTTP_4XX'
+            );
+        }
+        throw new Error(`Gagal menghubungi Cloudflare Worker (HTTP ${response.status}).`);
+    }
+
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const rawMime = response.headers?.get ? response.headers.get('content-type') : undefined;
+    const fileNameFromKey = target.fileKey.split('/').pop() || 'lampiran';
+    const { mime } = validateFetchedBerkasBytes(bytes, rawMime, fileNameFromKey);
+    const sha256 = await computeSha256Hex(bytes);
+
+    return {
+        blob: makeBlobFromBytes(bytes, mime),
+        mime,
+        name: inferNameFromRef(target.fileKey, mime, fileNameFromKey),
+        sha256,
+        sumber: provider,
+    };
+}
+
+function resolveSupabaseObjectTarget(
+    fileRef: string,
+    creds: ReturnType<typeof resolveSupabaseBerkasCredentials>
+): { origin: string; bucket: string; objectPath: string } {
+    const trimmed = String(fileRef || '').trim();
+    if (!isSafeHttpUrl(trimmed)) {
+        throw new PermanentBerkasFetchError('Referensi berkas Supabase harus berupa URL HTTPS yang valid.', 'SUPABASE_INVALID_REF');
+    }
+    const parsed = new URL(trimmed);
+    if (creds.allowedOrigins.size === 0 || !creds.allowedOrigins.has(parsed.origin)) {
+        throw new PermanentBerkasFetchError(
+            'Origin URL berkas tidak cocok dengan URL Project Supabase yang dikonfigurasi.',
+            'ORIGIN_MISMATCH'
+        );
+    }
+    const match = parsed.pathname.match(/\/storage\/v1\/object\/(?:authenticated|public|sign)\/([^/]+)\/(.+)$/i);
+    if (!match || !match[1] || !match[2]) {
+        throw new PermanentBerkasFetchError('Path objek Supabase Storage pada URL tidak valid.', 'SUPABASE_INVALID_PATH');
+    }
+    const bucket = decodeURIComponent(match[1]);
+    const objectPath = decodeURIComponent(match[2]).replace(/^\/+/, '');
+    if (!objectPath || objectPath.includes('..') || objectPath.includes('\0')) {
+        throw new PermanentBerkasFetchError('Jalur objek Supabase Storage mengandung karakter tidak aman.', 'SUPABASE_INVALID_PATH');
+    }
+    return {
+        origin: parsed.origin,
+        bucket,
+        objectPath,
+    };
+}
+
+function encodeStorageObjectPath(objectPath: string): string {
+    return objectPath
+        .split('/')
+        .filter(Boolean)
+        .map((seg) => encodeURIComponent(seg))
+        .join('/');
+}
+
+async function resolveValidSupabaseAdminJwt(
+    origin: string,
+    apiKey: string,
+    config: PsbBerkasFetcherConfig
+): Promise<string> {
+    const explicitJwt = (config.supabaseAdminJwt || '').trim();
+    if (explicitJwt) {
+        if (isSupabaseJwtToken(explicitJwt)) return explicitJwt;
+        throw new PermanentBerkasFetchError('Token JWT Admin Supabase tidak valid.', 'SUPABASE_AUTH_REQUIRED');
+    }
+    const sessionJwt = await ensureValidPsbSupabaseAdminToken(origin, apiKey);
+    if (!sessionJwt || !isSupabaseJwtToken(sessionJwt)) {
+        throw new PermanentBerkasFetchError(
+            'Sesi Login Admin Supabase belum aktif. Buka Pengaturan Koneksi Cloud PSB lalu masuk dengan Email & Password Admin Supabase.',
+            'SUPABASE_AUTH_REQUIRED'
+        );
+    }
+    return sessionJwt;
+}
+
+async function fetchViaSupabase(
+    fileRef: string,
+    config: PsbBerkasFetcherConfig,
+    fetchImpl: typeof fetch
+): Promise<FetchedBerkasResult> {
+    const creds = resolveSupabaseBerkasCredentials(config);
+    const target = resolveSupabaseObjectTarget(fileRef, creds);
+
+    if (!creds.apiKey) {
+        throw new PermanentBerkasFetchError(
+            'Supabase Anon / Publishable Key belum diisi di Pengaturan Koneksi Cloud PSB.',
+            'SUPABASE_KEY_MISSING'
+        );
+    }
+    if (isSupabaseSecretKey(creds.apiKey)) {
+        throw new PermanentBerkasFetchError(
+            'Dilarang memakai sb_secret_ key di aplikasi klien. Gunakan Anon / Publishable Key dan Login Admin Supabase.',
+            'SUPABASE_SECRET_KEY_FORBIDDEN'
+        );
+    }
+
+    const adminJwt = await resolveValidSupabaseAdminJwt(target.origin, creds.apiKey, config);
+    const authUrl = `${target.origin}/storage/v1/object/authenticated/${encodeURIComponent(target.bucket)}/${encodeStorageObjectPath(target.objectPath)}`;
+    const response = await fetchImpl(authUrl, {
+        method: 'GET',
+        headers: buildSupabaseHeaders(creds.apiKey, adminJwt),
+    });
+
+    if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+            throw new PermanentBerkasFetchError(
+                `Akses berkas Supabase Storage ditolak (HTTP ${response.status}). Pastikan sesi Login Admin Supabase masih aktif.`,
+                'SUPABASE_UNAUTHORIZED'
+            );
+        }
+        if (response.status === 404) {
+            throw new PermanentBerkasFetchError(
+                'Berkas tidak ditemukan di Supabase Storage (mungkin sudah dihapus).',
+                'SUPABASE_NOT_FOUND'
+            );
+        }
+        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+            throw new PermanentBerkasFetchError(
+                `Supabase Storage menolak pengambilan berkas (HTTP ${response.status}).`,
+                'SUPABASE_HTTP_4XX'
+            );
+        }
+        throw new Error(`Gagal menghubungi Supabase Storage (HTTP ${response.status}).`);
+    }
+
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const rawMime = response.headers?.get ? response.headers.get('content-type') : undefined;
+    const fileNameFromPath = target.objectPath.split('/').pop() || 'lampiran';
+    const { mime } = validateFetchedBerkasBytes(bytes, rawMime, fileNameFromPath);
+    const sha256 = await computeSha256Hex(bytes);
+
+    return {
+        blob: makeBlobFromBytes(bytes, mime),
+        mime,
+        name: inferNameFromRef(target.objectPath, mime, fileNameFromPath),
+        sha256,
+        sumber: 'supabase',
+    };
+}
+
 export async function fetchBerkas(
     fileRef: string,
     config: PsbBerkasFetcherConfig = {}
@@ -535,11 +861,6 @@ export async function fetchBerkas(
     }
 
     const provider = detectBerkasProvider(trimmedRef, config);
-
-    // Provider yang belum memakai ADMIN_KEY / sesi admin harus gagal eksplisit tanpa memalsukan URL publik
-    if (provider === 'cloudflare_d1' || provider === 'cloudflare_r2' || provider === 'supabase') {
-        throw new UnsupportedProviderBerkasError(provider, UNSUPPORTED_PROVIDER_BERKAS_MESSAGE);
-    }
 
     if (provider === 'lokal') {
         return fetchViaLocalDataUrl(trimmedRef);
@@ -557,6 +878,12 @@ export async function fetchBerkas(
             }
             if (provider === 'firebase') {
                 return await fetchViaFirebase(trimmedRef, config, fetchImpl);
+            }
+            if (provider === 'cloudflare_d1' || provider === 'cloudflare_r2') {
+                return await fetchViaCloudflareWorker(trimmedRef, provider, config, fetchImpl);
+            }
+            if (provider === 'supabase') {
+                return await fetchViaSupabase(trimmedRef, config, fetchImpl);
             }
             throw new UnsupportedProviderBerkasError(provider, UNSUPPORTED_PROVIDER_BERKAS_MESSAGE);
         } catch (err) {
@@ -684,6 +1011,120 @@ async function deleteViaFirebase(
     }
 }
 
+async function deleteViaCloudflareWorker(
+    fileRef: string,
+    provider: 'cloudflare_d1' | 'cloudflare_r2',
+    config: PsbBerkasFetcherConfig,
+    fetchImpl: typeof fetch
+): Promise<DeleteCloudBerkasResult> {
+    const creds = resolveCloudflareWorkerCredentials(config);
+    const target = resolveCloudflareFileTarget(fileRef, creds);
+    const authKey = creds.adminKey || creds.legacyApiKey;
+    if (!authKey) {
+        throw new PermanentBerkasFetchError(
+            'Kunci Admin Cloudflare Worker (ADMIN_KEY) belum diisi di Pengaturan Koneksi Cloud PSB.',
+            'CF_ADMIN_KEY_MISSING'
+        );
+    }
+
+    const response = await fetchImpl(target.deleteUrl, {
+        method: 'POST',
+        headers: buildWorkerAdminHeaders(authKey, 'application/json'),
+        body: JSON.stringify({
+            action: 'deleteFile',
+            key: target.fileKey,
+            fileUrl: fileRef,
+        }),
+    });
+
+    if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+            throw new PermanentBerkasFetchError(
+                `Akses hapus berkas Cloudflare R2 ditolak (HTTP ${response.status}). Pastikan ADMIN_KEY valid.`,
+                'CF_UNAUTHORIZED'
+            );
+        }
+        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+            throw new PermanentBerkasFetchError(
+                `Cloudflare Worker menolak penghapusan berkas (HTTP ${response.status}).`,
+                'CF_HTTP_4XX'
+            );
+        }
+        throw new Error(`Gagal menghubungi Cloudflare Worker saat menghapus berkas (HTTP ${response.status}).`);
+    }
+
+    const json: any = await response.json().catch(() => ({}));
+    if (json && (json.result === 'error' || json.success === false)) {
+        throw new PermanentBerkasFetchError(
+            String(json.error || json.message || 'Gagal menghapus berkas dari Cloudflare R2.'),
+            'CF_DELETE_REJECTED'
+        );
+    }
+
+    return {
+        deleted: true,
+        provider,
+        fileId: String(json?.deletedKey || target.fileKey),
+    };
+}
+
+async function deleteViaSupabase(
+    fileRef: string,
+    config: PsbBerkasFetcherConfig,
+    fetchImpl: typeof fetch
+): Promise<DeleteCloudBerkasResult> {
+    const creds = resolveSupabaseBerkasCredentials(config);
+    const target = resolveSupabaseObjectTarget(fileRef, creds);
+
+    if (!creds.apiKey) {
+        throw new PermanentBerkasFetchError(
+            'Supabase Anon / Publishable Key belum diisi di Pengaturan Koneksi Cloud PSB.',
+            'SUPABASE_KEY_MISSING'
+        );
+    }
+    if (isSupabaseSecretKey(creds.apiKey)) {
+        throw new PermanentBerkasFetchError(
+            'Dilarang memakai sb_secret_ key di aplikasi klien. Gunakan Anon / Publishable Key dan Login Admin Supabase.',
+            'SUPABASE_SECRET_KEY_FORBIDDEN'
+        );
+    }
+
+    const adminJwt = await resolveValidSupabaseAdminJwt(target.origin, creds.apiKey, config);
+    const deleteUrl = `${target.origin}/storage/v1/object/${encodeURIComponent(target.bucket)}/${encodeStorageObjectPath(target.objectPath)}`;
+    const response = await fetchImpl(deleteUrl, {
+        method: 'DELETE',
+        headers: buildSupabaseHeaders(creds.apiKey, adminJwt),
+    });
+
+    if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+            throw new PermanentBerkasFetchError(
+                `Akses hapus berkas Supabase Storage ditolak (HTTP ${response.status}). Pastikan sesi Login Admin Supabase aktif.`,
+                'SUPABASE_UNAUTHORIZED'
+            );
+        }
+        if (response.status === 404) {
+            throw new PermanentBerkasFetchError(
+                'Berkas sudah tidak ditemukan atau sudah terhapus di Supabase Storage.',
+                'SUPABASE_NOT_FOUND'
+            );
+        }
+        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+            throw new PermanentBerkasFetchError(
+                `Supabase Storage menolak penghapusan berkas (HTTP ${response.status}).`,
+                'SUPABASE_HTTP_4XX'
+            );
+        }
+        throw new Error(`Gagal menghubungi Supabase Storage saat menghapus berkas (HTTP ${response.status}).`);
+    }
+
+    return {
+        deleted: true,
+        provider: 'supabase',
+        fileId: `${target.bucket}/${target.objectPath}`,
+    };
+}
+
 export async function deleteCloudBerkas(
     fileRef: string,
     config: PsbBerkasFetcherConfig = {}
@@ -694,10 +1135,6 @@ export async function deleteCloudBerkas(
     }
 
     const provider = detectBerkasProvider(trimmedRef, config);
-
-    if (provider === 'cloudflare_d1' || provider === 'cloudflare_r2' || provider === 'supabase') {
-        throw new UnsupportedProviderBerkasError(provider, UNSUPPORTED_PROVIDER_BERKAS_MESSAGE);
-    }
 
     if (provider === 'lokal') {
         throw new PermanentBerkasFetchError(
@@ -718,6 +1155,12 @@ export async function deleteCloudBerkas(
             }
             if (provider === 'firebase') {
                 return await deleteViaFirebase(trimmedRef, config);
+            }
+            if (provider === 'cloudflare_d1' || provider === 'cloudflare_r2') {
+                return await deleteViaCloudflareWorker(trimmedRef, provider, config, fetchImpl);
+            }
+            if (provider === 'supabase') {
+                return await deleteViaSupabase(trimmedRef, config, fetchImpl);
             }
             throw new UnsupportedProviderBerkasError(provider, UNSUPPORTED_PROVIDER_BERKAS_MESSAGE);
         } catch (err) {

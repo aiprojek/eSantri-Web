@@ -138,22 +138,25 @@ export const pengaturanPanduan: PanduanSectionData = {
             )
         },
         {
-            title: '3. Tab User & Keamanan: Multi-User, Kunci Pemulihan Darurat & 7 Role Preset',
+            title: '3. Tab User & Keamanan: Multi-User, Kunci Pemulihan & E2EE Zero-Knowledge',
             color: 'indigo',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
                     <p className="leading-relaxed">
-                        Tab <strong>User &amp; Keamanan</strong> mengatur autentikasi masuk dan pembagian hak akses (<em>Role-Based Access Control</em>) untuk seluruh pengurus pesantren:
+                        Tab <strong>User &amp; Keamanan</strong> mengatur autentikasi masuk, pembagian hak akses (<em>Role-Based Access Control</em>), serta panel <strong>Enkripsi End-to-End (E2EE Zero-Knowledge)</strong>:
                     </p>
                     <ul className="list-disc pl-5 space-y-1.5 text-xs text-gray-700">
                         <li>
-                            <strong>Aktivasi Mode Multi-User &amp; Kunci Pemulihan Darurat:</strong> Saat menyalakan toggle <em>Mode Multi-User</em>, wajib catat dan simpan <strong>Kunci Pemulihan Darurat (<code>ESANTRI-XXXX-XXXX-XXXX</code>)</strong>. Kunci ini adalah penyelamat utama untuk mereset password Super Admin di layar login apabila seluruh admin lupa password.
+                            <strong>Aktivasi Mode Multi-User &amp; Kunci Pemulihan Darurat:</strong> Saat menyalakan toggle <em>Mode Multi-User</em>, sistem membuatkan password awal acak 12 karakter yang aman serta <strong>Kunci Pemulihan Darurat (<code>ESANTRI-XXXX-XXXX-XXXX</code>)</strong> untuk mereset password Super Admin bila terlupa.
                         </li>
                         <li>
                             <strong>Konversi Cepat &quot;Ambil dari Data Guru&quot;:</strong> Buat puluhan akun login ustadz/staf sekaligus langsung dari daftar Tenaga Pendidik di Data Master tanpa perlu mengetik satu per satu.
                         </li>
                         <li>
-                            <strong>7 Preset Peran Siap Pakai &amp; Kustomisasi Granular:</strong> Pilih template wewenang instan (<em>Super Admin, Kesantrian/Pengasuhan, Bendahara/Keuangan, Tata Usaha/Akademik, Sarpras &amp; Aset, Perpustakaan,</em> atau <em>Wali Kelas/Guru</em>) atau atur hak akses per modul secara detail (<strong>Penuh / Hanya Lihat / Diblokir</strong>).
+                            <strong>7 Preset Peran Siap Pakai &amp; Kustomisasi Granular:</strong> Pilih template wewenang instan atau atur hak akses per modul (<strong>Penuh / Hanya Lihat / Diblokir</strong>). Izin modul <code>psb: write</code> atau <code>santri: write</code> (atau peran Super Admin) juga mengatur akses tab <em>Berkas</em> santri di sisi klien.
+                        </li>
+                        <li>
+                            <strong>Panel Enkripsi End-to-End (E2EE Zero-Knowledge):</strong> Kelola Master Password (&ge; 12 karakter, PBKDF2 600k), unduh file <code>kunci-darurat-e2ee-*.txt</code> (<em>self-contained</em>), atur mode <em>Device Vault</em> (<strong>Sesi Ini Saja</strong> default vs <strong>Ingat Perangkat</strong> <em>non-extractable</em>), aktifkan perlindungan per modul (<em>Sync Cloud, Rapor, PSB, Portal Wali</em>), hingga wizard penonaktifan aman 4 langkah (lihat bab khusus <strong>Keamanan Zero-Knowledge E2EE</strong>).
                         </li>
                     </ul>
                 </div>
@@ -233,32 +236,32 @@ export const pengaturanPanduan: PanduanSectionData = {
             )
         },
         {
-            title: '6. Tab Backup, Restore & Diagnosa Kesehatan Database (Skor 0–100%, Auto-Fix & Purge)',
+            title: '6. Tab Backup, Restore (.JSON & .ZIP Berkas) & Diagnosa Kesehatan Sistem',
             color: 'orange',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
                     <p className="leading-relaxed">
-                        Untuk menjaga keamanan dan kecepatan database dalam pemakaian jangka panjang bertahun-tahun, gunakan kombinasi tab <strong>Backup &amp; Restore</strong> dan <strong>Diagnosa</strong>:
+                        Untuk menjaga ketahanan data operasional maupun berkas lampiran offline dalam jangka panjang, gunakan tab <strong>Backup &amp; Restore</strong> dan <strong>Diagnosa</strong>:
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                         <div className="p-3.5 bg-white rounded-xl border border-gray-200 shadow-2xs space-y-1.5">
                             <strong className="font-bold text-slate-900 flex items-center gap-1.5">
-                                <i className="bi bi-hdd-fill text-teal-600 text-base"></i> 1. Backup &amp; Restore Terjadwal
+                                <i className="bi bi-hdd-fill text-teal-600 text-base"></i> 1. Backup .JSON (42 Tabel) &amp; Enkripsi AES-GCM
                             </strong>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-600 leading-relaxed">
-                                <li><strong>Lencana Backup Terakhir:</strong> Pantau kapan terakhir kali database diunduh sebagai cadangan lokal.</li>
-                                <li><strong>Pengingat Backup Otomatis:</strong> Atur frekuensi pengingat (Harian, 2 Hari, Pekanan, atau Bulanan) agar sistem memunculkan pengingat unduh file <code>.json</code> secara berkala.</li>
-                                <li><strong>Safe Restore &amp; Reset Sampel:</strong> Pulihkan seluruh database dari file JSON kapan saja lengkap dengan ringkasan tabel, atau bersihkan data simulasi/demo dengan 1 klik.</li>
+                                <li><strong>Opsional Enkripsi AES-GCM:</strong> Lindungi file <code>.json</code> dengan password (min. 6 karakter) sebelum diunduh, lengkap dengan pengingat jadwal backup (Harian–Bulanan).</li>
+                                <li><strong>Safe Restore &amp; Pemeriksaan Kunci E2EE:</strong> Memulihkan <strong>42 tabel operasional</strong> (termasuk <code>syncHistory</code>), memigrasikan izin akun secara otomatis, serta memberi peringatan dini bila <em>E2EE Key ID</em> berbeda dengan perangkat saat ini.</li>
+                                <li><strong>Perilaku Reset Data:</strong> <em>Bersihkan Seluruh Data Sampel</em> hanya menghapus berkas lokal milik santri sampel tersebut, sedangkan <em>Reset ke Data Awal / Sampel Bawaan</em> juga mengosongkan tabel <code>santriBerkas</code> lokal (cadangkan ZIP terlebih dahulu).</li>
                             </ul>
                         </div>
                         <div className="p-3.5 bg-white rounded-xl border border-gray-200 shadow-2xs space-y-1.5">
                             <strong className="font-bold text-slate-900 flex items-center gap-1.5">
-                                <i className="bi bi-heart-pulse-fill text-rose-600 text-base"></i> 2. Diagnosa &amp; Perbaikan Otomatis
+                                <i className="bi bi-file-earmark-zip-fill text-indigo-600 text-base"></i> 2. Cadangan Berkas Lampiran (.ZIP Terpisah) &amp; Kesehatan Storage
                             </strong>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-600 leading-relaxed">
-                                <li><strong>Skor Kesehatan Database (0–100%):</strong> Memindai keutuhan relasi 10+ modul (Santri, Rombel, Keuangan, Rapor, Absensi, Tahfizh, Kesehatan, BK, Perpustakaan, Asrama, dan Sarpras).</li>
-                                <li><strong>Tombol &quot;Perbaiki Semua Otomatis&quot;:</strong> Menjalankan seluruh tindakan perbaikan untuk membuatkan saldo santri yang hilang, membersihkan data yatim (<em>orphan records</em>), serta memperbaiki indeks sinkronisasi Cloud.</li>
-                                <li><strong>Bersihkan Sampah Permanen (Purge &gt;30 Hari):</strong> Menghapus permanen rekaman berstatus <em>soft-deleted</em> (<code>deleted: true</code>) yang telah berusia lebih dari 30 hari agar ukuran penyimpanan browser tetap ringan dan cepat.</li>
+                                <li><strong>Ekspor &amp; Restore .ZIP Khusus Lampiran:</strong> Karena <code>santriBerkas</code> dikecualikan dari JSON, gunakan panel <em>Cadangan &amp; Pemulihan Berkas Lampiran (.ZIP Terpisah)</em> (mendukung password AES-GCM, verifikasi checksum SHA-256, allowlist PDF/JPG/PNG/WebP &le; 5 MB, serta dekripsi/enkripsi ulang E2EE lokal otomatis).</li>
+                                <li><strong>Dashboard Kesehatan Storage:</strong> Pantau penggunaan kuota browser, aktifkan <strong>Penyimpanan Persisten</strong> (<code>navigator.storage.persist()</code>) agar browser tidak menghapus IndexedDB saat ruang penuh, dan bersihkan <strong>Berkas Yatim</strong> manual dalam 1 klik.</li>
+                                <li><strong>Diagnosa (0–100%) &amp; Purge &gt;30 Hari:</strong> Perbaikan otomatis saldo, orphan records, indeks cloud, dan pembersihan permanen sampah soft-delete.</li>
                             </ul>
                         </div>
                     </div>

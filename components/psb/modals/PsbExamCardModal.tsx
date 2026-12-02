@@ -5,6 +5,7 @@ import { Pendaftar, PondokSettings } from '../../../types';
 import { getPsbRegistrationNumber, openWhatsappChat, generatePsbExamScheduleMessage, healPendaftarRecord, getPendaftarPhone } from '../utils/psbUtils';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { useAppContext } from '../../../AppContext';
+import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
 
 interface PsbExamCardModalProps {
     isOpen: boolean;
@@ -212,43 +213,64 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                     className="psb-exam-card-sheet bg-white border-2 border-dashed border-gray-400 p-6 sm:p-8 rounded-xl shadow-md w-full h-fit mx-auto text-gray-900 print:shadow-none print:border-solid print:border-black print:m-0 print:p-6"
                                 >
                                     {/* Kop Pesantren */}
-                                    <div className="border-b-2 border-double border-gray-800 pb-3 mb-4 flex items-center gap-4">
-                                        {(settings.logoPonpesUrl || settings.logoYayasanUrl) ? (
-                                            <img
-                                                src={settings.logoPonpesUrl || settings.logoYayasanUrl}
-                                                alt="Logo"
-                                                width={64}
-                                                height={64}
-                                                className="psb-kop-logo w-16 h-16 object-contain shrink-0"
-                                                style={{
-                                                    width: '64px',
-                                                    height: '64px',
-                                                    maxWidth: '64px',
-                                                    maxHeight: '64px',
-                                                    objectFit: 'contain'
-                                                }}
-                                            />
-                                        ) : (
-                                            <div
-                                                className="psb-kop-logo w-16 h-16 rounded-full bg-teal-800 text-white flex items-center justify-center text-2xl font-black shrink-0"
-                                                style={{ width: '64px', height: '64px' }}
-                                            >
-                                                <i className="bi bi-building"></i>
+                                    {(() => {
+                                        const kopIdentityItems = getKopIdentityLines(settings);
+                                        const kopContactItems = getKopContactItems(settings);
+                                        return (
+                                            <div className="border-b-2 border-double border-gray-800 pb-3 mb-4 flex items-center gap-3">
+                                                {(settings.logoYayasanUrl || settings.logoPonpesUrl) ? (
+                                                    <img
+                                                        src={settings.logoYayasanUrl || settings.logoPonpesUrl}
+                                                        alt="Logo"
+                                                        width={64}
+                                                        height={64}
+                                                        className="psb-kop-logo w-16 h-16 object-contain shrink-0"
+                                                        referrerPolicy="no-referrer"
+                                                    />
+                                                ) : (
+                                                    <div
+                                                        className="psb-kop-logo w-16 h-16 rounded-full bg-teal-800 text-white flex items-center justify-center text-2xl font-black shrink-0"
+                                                        style={{ width: '64px', height: '64px' }}
+                                                    >
+                                                        <i className="bi bi-building"></i>
+                                                    </div>
+                                                )}
+                                                <div className="flex-grow text-center">
+                                                    {settings.namaYayasan && (
+                                                        <p className="text-[10px] font-bold uppercase tracking-wider text-gray-600 leading-tight">
+                                                            {settings.namaYayasan}
+                                                        </p>
+                                                    )}
+                                                    <h2 className="text-lg font-black tracking-tight text-gray-900 uppercase leading-tight">
+                                                        {settings.namaPonpes || 'PONDOK PESANTREN'}
+                                                    </h2>
+                                                    {kopIdentityItems.length > 0 && (
+                                                        <p className="text-[10px] font-semibold text-gray-600 mt-0.5">
+                                                            {kopIdentityItems.join(' | ')}
+                                                        </p>
+                                                    )}
+                                                    <p className="text-xs text-gray-600 leading-tight mt-0.5">
+                                                        {settings.alamat || 'Alamat Pesantren Belum Diatur'}
+                                                    </p>
+                                                    {kopContactItems.length > 0 && (
+                                                        <p className="text-[11px] text-gray-500 mt-0.5">
+                                                            {kopContactItems.join(' | ')}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                                {settings.logoYayasanUrl && settings.logoPonpesUrl && (
+                                                    <img
+                                                        src={settings.logoPonpesUrl}
+                                                        alt="Logo Ponpes"
+                                                        width={64}
+                                                        height={64}
+                                                        className="psb-kop-logo w-16 h-16 object-contain shrink-0"
+                                                        referrerPolicy="no-referrer"
+                                                    />
+                                                )}
                                             </div>
-                                        )}
-                                        <div className="flex-grow text-center">
-                                            <h2 className="text-lg font-black tracking-tight text-gray-900 uppercase">
-                                                {settings.namaPonpes || 'PONDOK PESANTREN'}
-                                            </h2>
-                                            <p className="text-xs text-gray-600 leading-tight">
-                                                {settings.alamat || 'Alamat Pesantren Belum Diatur'}
-                                            </p>
-                                            <p className="text-[11px] text-gray-500">
-                                                {settings.telepon ? `Telp: ${settings.telepon}` : ''}{' '}
-                                                {settings.email ? `| Email: ${settings.email}` : ''}
-                                            </p>
-                                        </div>
-                                    </div>
+                                        );
+                                    })()}
 
                                     {/* Judul Kartu */}
                                     <div className="text-center mb-4">

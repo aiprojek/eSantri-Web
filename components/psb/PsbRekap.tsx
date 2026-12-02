@@ -9,8 +9,21 @@ import { buildStandardExportFileName } from '../../utils/exportFileName';
 import { generateSyncSafeId } from '../../utils/idGenerator';
 import { generateNis } from '../../utils/nisGenerator';
 import { logActivity } from '../../services/logService';
-import { openExternalLinkSafe } from '../../services/waService';
-import { buildPsbGasScriptV31, clearPsbGasProbeCache, decryptPsbCloudRowsWithReport, fetchPsbFromCloudWithMeta, generatePsbAdminKey, generatePsbPublicKey, getPsbCloudProviderMeta, isPsbCloudEndpointValid } from '../../services/psbCloudService';
+import {
+    buildPsbGasScriptV31,
+    clearPsbGasProbeCache,
+    clearPsbSupabaseProbeCache,
+    clearPsbWorkerProbeCache,
+    decryptPsbCloudRowsWithReport,
+    fetchPsbFromCloudWithMeta,
+    generatePsbAdminKey,
+    generatePsbPublicKey,
+    getPsbCloudProviderMeta,
+    isPsbCloudEndpointValid,
+    PSB_CLOUDFLARE_D1_WORKER_SCRIPT,
+    PSB_CLOUDFLARE_R2_WORKER_SCRIPT,
+    PSB_SUPABASE_SQL_SETUP,
+} from '../../services/psbCloudService';
 import { decryptAnyEnvelope, ensureDeviceVaultHydrated, isDeviceUnlockedForConfig, tryParseE2eeEnvelope } from '../../services/e2eeService';
 import { sanitizePendaftar } from '../../utils/sanitizePendaftar';
 import { LoadingFallback } from '../common/LoadingFallback';
@@ -21,6 +34,7 @@ import { PsbGasConfigModal } from './modals/PsbGasConfigModal';
 import { PsbAnnouncementModal } from './modals/PsbAnnouncementModal';
 import { PsbDashboardReportModal } from './modals/PsbDashboardReportModal';
 import { PsbArchiveHistoryModal } from './modals/PsbArchiveHistoryModal';
+import { PsbPendaftarListPrintModal } from './modals/PsbPendaftarListPrintModal';
 import {
     BERKAS_UNSUPPORTED_BACKEND_LABEL,
     buildPsbArchiveZip,
@@ -28,7 +42,9 @@ import {
     deleteCloudCopiesForPendaftarList,
     DeleteCloudCopySummary,
     isAttachmentBackendOfflineSupported,
+    isAttachmentRefValue,
     linkPendaftarBerkasToSantri,
+    openPsbBerkasPreviewSafe,
     SaveAttachmentsProgress,
     SaveAttachmentsSummary,
     savePendaftarAttachmentsToDevice,
@@ -99,7 +115,13 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const [isAnnouncementModalOpen, setIsAnnouncementModalOpen] = useState(false);
     const [isReportModalOpen, setIsReportModalOpen] = useState(false);
     const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
-    const [legacyGasAlert, setLegacyGasAlert] = useState<{ isLegacy: boolean; scriptVersion: number | null; copied: boolean } | null>(null);
+    const [isListPrintModalOpen, setIsListPrintModalOpen] = useState(false);
+    const [listPrintInitialScope, setListPrintInitialScope] = useState<'filtered' | 'selected' | 'all_year'>('filtered');
+    const [legacyBackendAlert, setLegacyBackendAlert] = useState<{
+        provider: PsbCloudProvider;
+        scriptVersion: number | null;
+        copied: boolean;
+    } | null>(null);
     const [quarantinedPlaintextRows, setQuarantinedPlaintextRows] = useState<{ rows: any[]; source: string } | null>(null);
     const [isReencryptingPlaintext, setIsReencryptingPlaintext] = useState(false);
 
@@ -294,8 +316,48 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         }
     };
 
-    const handleCopyLatestGasScript = async () => {
+    const handleCopyLatestBackendScript = async () => {
         const currentPsb = settings.psbConfig;
+        const targetProvider: PsbCloudProvider =
+            legacyBackendAlert?.provider || currentPsb?.backendProvider || 'gas';
+
+        if (targetProvider === 'cloudflare_d1') {
+            await navigator.clipboard.writeText(PSB_CLOUDFLARE_D1_WORKER_SCRIPT.trim());
+            clearPsbWorkerProbeCache();
+            setLegacyBackendAlert((prev) =>
+                prev ? { ...prev, copied: true } : { provider: targetProvider, scriptVersion: null, copied: true }
+            );
+            showToast(
+                'Kode Worker Cloudflare D1 + R2 (v1 Privat) disalin! Tempel ke Cloudflare Worker, pasang Secret PUBLIC_WRITE_KEY & ADMIN_KEY, deploy ulang, lalu terbitkan ulang formulir.',
+                'success'
+            );
+            return;
+        }
+        if (targetProvider === 'cloudflare_r2') {
+            await navigator.clipboard.writeText(PSB_CLOUDFLARE_R2_WORKER_SCRIPT.trim());
+            clearPsbWorkerProbeCache();
+            setLegacyBackendAlert((prev) =>
+                prev ? { ...prev, copied: true } : { provider: targetProvider, scriptVersion: null, copied: true }
+            );
+            showToast(
+                'Kode Worker Cloudflare R2 Only (v1 Privat) disalin! Tempel ke Cloudflare Worker, pasang Secret PUBLIC_WRITE_KEY & ADMIN_KEY, deploy ulang, lalu terbitkan ulang formulir.',
+                'success'
+            );
+            return;
+        }
+        if (targetProvider === 'supabase') {
+            await navigator.clipboard.writeText(PSB_SUPABASE_SQL_SETUP.trim());
+            clearPsbSupabaseProbeCache();
+            setLegacyBackendAlert((prev) =>
+                prev ? { ...prev, copied: true } : { provider: targetProvider, scriptVersion: null, copied: true }
+            );
+            showToast(
+                'Skrip SQL Supabase Setup v2 disalin! Jalankan di Supabase SQL Editor lalu pastikan Login Admin Supabase aktif.',
+                'success'
+            );
+            return;
+        }
+
         let pubKey = (currentPsb?.cloudPublicKey || settings.portalConfig?.gasPublicKey || settings.portalConfig?.gasApiKey || '').trim();
         let admKey = (currentPsb?.cloudAdminKey || settings.portalConfig?.gasAdminKey || '').trim();
         let needsSave = false;
@@ -322,7 +384,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         const latestScript = buildPsbGasScriptV31(cleanFolder, pubKey, admKey);
         await navigator.clipboard.writeText(latestScript.trim());
         clearPsbGasProbeCache();
-        setLegacyGasAlert(prev => prev ? { ...prev, copied: true } : { isLegacy: true, scriptVersion: null, copied: true });
+        setLegacyBackendAlert(prev => prev ? { ...prev, copied: true } : { provider: 'gas', scriptVersion: null, copied: true });
         showToast('Skrip GAS terbaru disalin! Tempel ke Apps Script, Deploy > Manage deployments > Edit > Version: New version, lalu jalankan makeExistingFilesPrivate() & terbitkan ulang formulir.', 'success');
     };
 
@@ -394,25 +456,32 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
         setIsSyncing(true);
         const usedProviders = new Set<string>();
-        let detectedLegacy: { isLegacy: boolean; scriptVersion: number | null } | null = null;
+        let detectedLegacy: { provider: PsbCloudProvider; scriptVersion: number | null } | null = null;
         try {
             const combinedRawData: any[] = [];
             for (const cfg of Array.from(endpointConfigs.values())) {
                 usedProviders.add(getPsbCloudProviderMeta(cfg.backendProvider).name);
                 const fetched = await fetchPsbFromCloudWithMeta(cfg);
                 if (cfg.backendProvider === 'gas' && fetched.isLegacyGas) {
-                    detectedLegacy = { isLegacy: true, scriptVersion: fetched.scriptVersion };
+                    detectedLegacy = { provider: 'gas', scriptVersion: fetched.scriptVersion };
+                } else if (
+                    (cfg.backendProvider === 'cloudflare_d1' || cfg.backendProvider === 'cloudflare_r2') &&
+                    fetched.isLegacyWorker
+                ) {
+                    detectedLegacy = { provider: cfg.backendProvider, scriptVersion: fetched.scriptVersion };
+                } else if (cfg.backendProvider === 'supabase' && fetched.isLegacySchema) {
+                    detectedLegacy = { provider: 'supabase', scriptVersion: fetched.scriptVersion };
                 }
                 combinedRawData.push(...fetched.rows);
             }
             if (detectedLegacy) {
-                setLegacyGasAlert(prev => ({
-                    isLegacy: true,
+                setLegacyBackendAlert(prev => ({
+                    provider: detectedLegacy!.provider,
                     scriptVersion: detectedLegacy!.scriptVersion,
                     copied: prev?.copied || false,
                 }));
             } else {
-                setLegacyGasAlert(null);
+                setLegacyBackendAlert(null);
             }
 
             const requirePsbE2ee = Boolean(settings.e2eeConfig?.enabled && settings.e2eeConfig?.modules?.psb);
@@ -517,6 +586,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     }
                 }
                 Object.keys(item).forEach(key => {
+                    if (key === '_hp' || key === 'website_hp') return;
                     const normKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
                     const isKnownCol = standardFields.some(sf => sf.toLowerCase().replace(/[^a-z0-9]/g, '') === normKey);
                     // If key is NOT a standard field, treat it as custom data (this handles File Links too)
@@ -1468,7 +1538,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         const selectedPendaftarIds = selectedPendaftarObjects.map((p) => p.id);
         showConfirmation(
             `Hapus Salinan Cloud (${selectedPendaftarIds.length} Pendaftar Terpilih)?`,
-            'Hanya lampiran yang SUDAH tersimpan & terverifikasi SHA-256 secara offline di perangkat yang salinan cloud-nya akan dihapus (Drive Trash / Firebase Storage). Berkas yang belum ditarik offline otomatis dilewati. Pastikan Anda sudah mencadangkan ZIP berkas sebelum melanjutkan.',
+            'Hanya lampiran yang SUDAH tersimpan & terverifikasi SHA-256 secara offline di perangkat yang salinan cloud-nya akan dihapus (Google Drive Trash / Cloudflare R2 / Bucket Privat Supabase / Firebase Storage). Berkas yang belum ditarik offline otomatis dilewati. Pastikan Anda sudah mencadangkan ZIP berkas sebelum melanjutkan.',
             async () => {
                 setIsDeletingBulkCloud(true);
                 setBulkCloudDeleteSummary(null);
@@ -1679,34 +1749,42 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         showToast(`${newItems.length} pendaftar ditambahkan.`, 'success');
     }
 
-    const handleOpenDocument = async (urlOrBase64: string) => {
+    const handleOpenDocument = async (urlOrBase64: string, pendaftarId?: number) => {
         if (!urlOrBase64) return;
-        
-        if (urlOrBase64.startsWith('http')) {
-            openExternalLinkSafe(urlOrBase64);
-            return;
-        }
-
         try {
-            const res = await fetch(urlOrBase64);
-            const blob = await res.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            openExternalLinkSafe(blobUrl);
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-        } catch {
-            showToast('Gagal membuka pratinjau berkas.', 'error');
+            await openPsbBerkasPreviewSafe(urlOrBase64, {
+                settings,
+                currentUser,
+                pendaftarId,
+            });
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal membuka pratinjau berkas.', 'error');
         }
-    }
+    };
 
     return (
         <div className="space-y-6">
             <div className="bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200">
                 <div className="space-y-3 sm:space-y-4 mb-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
                             <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Pendaftar Santri Baru</h2>
                             <p className="text-xs text-gray-500">Kelola seleksi, berkas, pengumuman kelulusan, dan sinkronisasi data antar-posko.</p>
                         </div>
+                        {!canWrite && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setListPrintInitialScope('filtered');
+                                    setIsListPrintModalOpen(true);
+                                }}
+                                className="bg-teal-700 hover:bg-teal-800 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 cursor-pointer"
+                                title="Cetak atau ekspor Excel tabel daftar pendaftar dengan pilihan kolom lengkap & rekap keuangan"
+                            >
+                                <i className="bi bi-printer-fill"></i>
+                                <span>Cetak Daftar Pendaftar</span>
+                            </button>
+                        )}
                     </div>
 
                     {canWrite && (
@@ -1766,6 +1844,21 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                     <span className="xs:hidden truncate">Laporan</span>
                                 </button>
 
+                                {/* Tombol Cetak Daftar Pendaftar (Kolom Lengkap & Keuangan) */}
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setListPrintInitialScope('filtered');
+                                        setIsListPrintModalOpen(true);
+                                    }}
+                                    className="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 px-2 sm:px-3 py-1 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 shadow-2xs whitespace-nowrap h-8 sm:h-9 transition-colors min-w-0 cursor-pointer"
+                                    title="Cetak atau ekspor Excel tabel daftar pendaftar dengan kolom biodata lengkap & rincian keuangan yang perlu didaftarkan"
+                                >
+                                    <i className="bi bi-table text-indigo-700 text-xs sm:text-sm shrink-0"></i>
+                                    <span className="hidden xs:inline truncate">Cetak Daftar</span>
+                                    <span className="xs:hidden truncate">Daftar</span>
+                                </button>
+
                                 {/* Tombol Arsip Dokumen PSB */}
                                 <button
                                     onClick={() => setIsArchiveModalOpen(true)}
@@ -1814,30 +1907,56 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         </div>
                     )}
 
-                    {legacyGasAlert?.isLegacy && (
+                    {legacyBackendAlert && (
                         <div className="rounded-xl border-2 border-red-400 bg-red-50 p-3.5 sm:p-4 text-xs text-red-950 shadow-2xs space-y-2">
                             <div className="flex items-start gap-2.5">
                                 <i className="bi bi-shield-fill-exclamation text-red-600 text-lg shrink-0 mt-0.5"></i>
                                 <div className="flex-1 space-y-1">
                                     <div className="font-bold text-sm text-red-900">
-                                        Peringatan Keamanan: Skrip Backend GAS Perlu Diperbarui
+                                        {legacyBackendAlert.provider === 'gas'
+                                            ? 'Peringatan Keamanan: Skrip Backend GAS Perlu Diperbarui'
+                                            : legacyBackendAlert.provider === 'supabase'
+                                            ? 'Peringatan Keamanan: Skema SQL Supabase Perlu Diperbarui (v2)'
+                                            : `Peringatan Keamanan: Cloudflare Worker (${getPsbCloudProviderMeta(legacyBackendAlert.provider).shortName}) Perlu Diperbarui`}
                                     </div>
-                                    <p className="leading-relaxed">
-                                        Skrip Google Apps Script yang terpasang masih versi lama ({legacyGasAlert.scriptVersion ? `v${legacyGasAlert.scriptVersion}` : 'tanpa penanda versi'}). Pada skrip lama, <strong>data pendaftar dapat dibaca oleh siapa pun yang mengetahui URL Web App melalui permintaan GET publik</strong> dan berkas Drive berpotensi terbuka lewat tautan publik.
-                                    </p>
-                                    <p className="text-[11px] text-red-900/90 leading-relaxed">
-                                        Segera salin skrip terbaru, tempel di Apps Script, deploy lewat <strong>Deploy &gt; Manage deployments &gt; Edit &gt; Version: New version</strong>, jalankan <code>makeExistingFilesPrivate()</code> 1x bila pernah memakai skrip lama, lalu <strong>terbitkan ulang formulir HTML</strong>.
-                                    </p>
+                                    {legacyBackendAlert.provider === 'gas' ? (
+                                        <>
+                                            <p className="leading-relaxed">
+                                                Skrip Google Apps Script yang terpasang masih versi lama ({legacyBackendAlert.scriptVersion ? `v${legacyBackendAlert.scriptVersion}` : 'tanpa penanda versi'}). Pada skrip lama, <strong>data pendaftar dapat dibaca oleh siapa pun yang mengetahui URL Web App melalui permintaan GET publik</strong> dan berkas Drive berpotensi terbuka lewat tautan publik.
+                                            </p>
+                                            <p className="text-[11px] text-red-900/90 leading-relaxed">
+                                                Segera salin skrip terbaru, tempel di Apps Script, deploy lewat <strong>Deploy &gt; Manage deployments &gt; Edit &gt; Version: New version</strong>, jalankan <code>makeExistingFilesPrivate()</code> 1x bila pernah memakai skrip lama, lalu <strong>terbitkan ulang formulir HTML</strong>.
+                                            </p>
+                                        </>
+                                    ) : legacyBackendAlert.provider === 'supabase' ? (
+                                        <>
+                                            <p className="leading-relaxed">
+                                                Skema SQL Supabase yang terpasang masih versi lama ({legacyBackendAlert.scriptVersion ? `v${legacyBackendAlert.scriptVersion}` : 'belum ada fungsi psb_schema_version'}). Pada skema lama, akses baca data/berkas berpotensi terbuka ke kunci publik.
+                                            </p>
+                                            <p className="text-[11px] text-red-900/90 leading-relaxed">
+                                                Segera salin SQL Setup v2 terbaru, jalankan di <strong>Supabase &gt; SQL Editor</strong>, nonaktifkan sign-up publik di Authentication, lalu login Admin Supabase di Pengaturan Koneksi Cloud.
+                                            </p>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <p className="leading-relaxed">
+                                                Worker Cloudflare {getPsbCloudProviderMeta(legacyBackendAlert.provider).name} masih menjalankan skrip lama ({legacyBackendAlert.scriptVersion ? `v${legacyBackendAlert.scriptVersion}` : 'tanpa penanda versi ?action=version'}). Skrip lama belum memisahkan <code>PUBLIC_WRITE_KEY</code> dan <code>ADMIN_KEY</code> maupun validasi berkas R2 terautentikasi.
+                                            </p>
+                                            <p className="text-[11px] text-red-900/90 leading-relaxed">
+                                                Segera salin kode Worker terbaru, tempel ke Cloudflare Dashboard, pasang Secret <code>PUBLIC_WRITE_KEY</code> dan <code>ADMIN_KEY</code> (minimal 32 karakter), deploy ulang Worker, lalu <strong>terbitkan ulang formulir HTML</strong>.
+                                            </p>
+                                        </>
+                                    )}
                                 </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 pl-7">
                                 <button
                                     type="button"
-                                    onClick={handleCopyLatestGasScript}
+                                    onClick={handleCopyLatestBackendScript}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer"
                                 >
-                                    <i className={`bi ${legacyGasAlert.copied ? 'bi-check2-all' : 'bi-clipboard-check'}`}></i>
-                                    <span>{legacyGasAlert.copied ? 'Skrip Terbaru Tersalin' : 'Salin Skrip Terbaru'}</span>
+                                    <i className={`bi ${legacyBackendAlert.copied ? 'bi-check2-all' : 'bi-clipboard-check'}`}></i>
+                                    <span>{legacyBackendAlert.copied ? 'Skrip Terbaru Tersalin' : 'Salin Skrip Terbaru'}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -2032,6 +2151,20 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                 Cetak Kartu Ujian ({selectedIds.length})
                             </button>
 
+                            {/* 2b. Bulk Cetak Daftar Tabel & Rekap Keuangan */}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setListPrintInitialScope('selected');
+                                    setIsListPrintModalOpen(true);
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-indigo-100 text-indigo-950 hover:bg-indigo-200 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                                title="Cetak tabel daftar pendaftar terpilih lengkap dengan pilihan kolom biodata & keuangan"
+                            >
+                                <i className="bi bi-table text-indigo-700"></i>
+                                Cetak Daftar ({selectedIds.length})
+                            </button>
+
                             {/* 3. Bulk Status Pendaftar & Migrasi Kelas Langsung */}
                             {canWrite && (
                                 <div className="flex items-center gap-1.5 bg-teal-800/90 p-1 rounded-lg border border-teal-600">
@@ -2147,7 +2280,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                 const customData = p.customData ? JSON.parse(p.customData) : {};
                                 const files = Object.keys(customData).filter(key => {
                                     const val = customData[key];
-                                    return typeof val === 'string' && (val.startsWith('data:') || val.startsWith('http'));
+                                    return typeof val === 'string' && isAttachmentRefValue(val);
                                 });
 
                                 const regNumber = p.nomorRegistrasi || getPsbRegistrationNumber(p, settings.jenjang.find(j => j.id === p.jenjangId)?.nama);
@@ -2229,7 +2362,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                                         return (
                                                             <button 
                                                                 key={fKey}
-                                                                onClick={() => handleOpenDocument(val)}
+                                                                onClick={() => handleOpenDocument(val, p.id)}
                                                                 className={`px-2 py-0.5 rounded border text-[10px] flex items-center gap-1 ${isLink ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100' : 'bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100'}`}
                                                                 title={`Lihat ${fKey}`}
                                                             >
@@ -2352,7 +2485,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         const customData = p.customData ? JSON.parse(p.customData) : {};
                         const files = Object.keys(customData).filter((key) => {
                             const val = customData[key];
-                            return typeof val === 'string' && (val.startsWith('data:') || val.startsWith('http'));
+                            return typeof val === 'string' && isAttachmentRefValue(val);
                         });
 
                         const regNumber = p.nomorRegistrasi || getPsbRegistrationNumber(p, settings.jenjang.find(j => j.id === p.jenjangId)?.nama);
@@ -2440,7 +2573,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                         return (
                                             <button
                                                 key={fKey}
-                                                onClick={() => handleOpenDocument(val)}
+                                                onClick={() => handleOpenDocument(val, p.id)}
                                                 className={`px-2 py-0.5 rounded border text-[10px] flex items-center gap-1 ${isLink ? 'bg-green-50 text-green-700 border-green-200' : 'bg-blue-50 text-blue-600 border-blue-200'}`}
                                             >
                                                 <i className={`bi ${isLink ? 'bi-link-45deg' : 'bi-file-earmark-pdf'}`}></i>
@@ -2627,6 +2760,22 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 <PsbArchiveHistoryModal
                     isOpen={isArchiveModalOpen}
                     onClose={() => setIsArchiveModalOpen(false)}
+                    settings={settings}
+                    config={settings.psbConfig}
+                    onSaveConfig={onSaveConfig}
+                />
+            )}
+
+            {/* Modal Cetak Daftar Pendaftar & Rekap Keuangan PSB */}
+            {isListPrintModalOpen && (
+                <PsbPendaftarListPrintModal
+                    isOpen={isListPrintModalOpen}
+                    onClose={() => setIsListPrintModalOpen(false)}
+                    allPendaftarList={yearScopedData}
+                    filteredPendaftarList={filteredData}
+                    selectedPendaftarList={selectedPendaftarObjects}
+                    initialScopeMode={listPrintInitialScope}
+                    activeTahunAjaranLabel={filterTahunAjaran === '__all__' ? 'Semua Tahun Ajaran' : (filterTahunAjaran || activePsbTa)}
                     settings={settings}
                     config={settings.psbConfig}
                     onSaveConfig={onSaveConfig}

@@ -8,6 +8,7 @@ import {
     getLocalSantriSummary,
     PortalSantriSummary
 } from '../../services/portalGasService';
+import { buildSupabaseHeaders, extractPsbSupabaseBaseUrl, isSupabaseSecretKey } from '../../services/psbCloudService';
 import { fetchPublicPortalEntry, fetchPublicPortalSettings } from '../../services/firebasePortalRuntime';
 import { db } from '../../db';
 import {
@@ -405,7 +406,7 @@ export const PublicPortal: React.FC = () => {
                                 const cfData = await cfRes.json();
                                 if (cfData?.settings) {
                                     setTenantSettings(cfData.settings);
-                                    setSyncedAt(cfData.updatedAt || localSett.portalConfig?.lastSyncedAt);
+                                    setSyncedAt(cfData.updatedAt || cfData.syncedAt || localSett.portalConfig?.lastSyncedAt);
                                     return;
                                 }
                             }
@@ -414,23 +415,48 @@ export const PublicPortal: React.FC = () => {
                         }
                     }
 
-                    // Provider: Supabase
-                    if (prov === 'supabase' && localSett.portalConfig?.supabaseUrl && localSett.portalConfig?.supabaseAnonKey) {
+                    // Provider: Supabase (v2 RPC aman tanpa unduh daftar santri massal, fallback ke v1 legacy)
+                    if (
+                        prov === 'supabase' &&
+                        localSett.portalConfig?.supabaseUrl &&
+                        localSett.portalConfig?.supabaseAnonKey &&
+                        !isSupabaseSecretKey(localSett.portalConfig.supabaseAnonKey)
+                    ) {
                         try {
-                            const sbUrl = localSett.portalConfig.supabaseUrl.replace(/\/+$/, '');
-                            const tbl = localSett.portalConfig.supabaseTable || 'portal_data';
-                            const sbRes = await fetch(`${sbUrl}/rest/v1/${tbl}?portal_id=eq.${encodeURIComponent(conn.portalId)}&select=payload,updated_at`, {
-                                headers: {
-                                    'apikey': localSett.portalConfig.supabaseAnonKey,
-                                    'Authorization': `Bearer ${localSett.portalConfig.supabaseAnonKey}`,
-                                }
+                            const sbUrl = extractPsbSupabaseBaseUrl(localSett.portalConfig.supabaseUrl);
+                            const sbKey = localSett.portalConfig.supabaseAnonKey.trim();
+                            let tryLegacySelect = false;
+                            const rpcRes = await fetch(`${sbUrl}/rest/v1/rpc/get_portal_public_info`, {
+                                method: 'POST',
+                                headers: buildSupabaseHeaders(sbKey, undefined, { 'Content-Type': 'application/json' }),
+                                body: JSON.stringify({ p_portal_id: conn.portalId }),
                             });
-                            if (sbRes.ok) {
-                                const rows = await sbRes.json();
-                                if (Array.isArray(rows) && rows[0]?.payload?.settings) {
-                                    setTenantSettings(rows[0].payload.settings);
-                                    setSyncedAt(rows[0].updated_at || rows[0].payload.metadata?.updatedAt);
+                            if (rpcRes.ok) {
+                                const rpcData = await rpcRes.json().catch(() => null);
+                                if (rpcData?.success && rpcData?.settings) {
+                                    setTenantSettings(rpcData.settings);
+                                    setSyncedAt(rpcData.updatedAt || rpcData.metadata?.updatedAt || localSett.portalConfig?.lastSyncedAt);
                                     return;
+                                }
+                            } else {
+                                const errBody = await rpcRes.text().catch(() => '');
+                                if (rpcRes.status === 404 || /PGRST202|could not find the function/i.test(errBody)) {
+                                    tryLegacySelect = true;
+                                }
+                            }
+
+                            if (tryLegacySelect) {
+                                const tbl = localSett.portalConfig.supabaseTable || 'portal_data';
+                                const sbRes = await fetch(`${sbUrl}/rest/v1/${tbl}?portal_id=eq.${encodeURIComponent(conn.portalId)}&select=payload,updated_at`, {
+                                    headers: buildSupabaseHeaders(sbKey),
+                                });
+                                if (sbRes.ok) {
+                                    const rows = await sbRes.json();
+                                    if (Array.isArray(rows) && rows[0]?.payload?.settings) {
+                                        setTenantSettings(rows[0].payload.settings);
+                                        setSyncedAt(rows[0].updated_at || rows[0].payload.metadata?.updatedAt);
+                                        return;
+                                    }
                                 }
                             }
                         } catch (sbErr) {
@@ -772,23 +798,74 @@ export const PublicPortal: React.FC = () => {
                 }
             }
 
-            // Cek Supabase jika provider supabase
-            if (!matched && tenantSettings?.portalConfig?.provider === 'supabase' && tenantSettings.portalConfig.supabaseUrl && tenantSettings.portalConfig.supabaseAnonKey) {
+            // Cek Supabase jika provider supabase (prioritaskan RPC v2 login_santri_portal, fallback ke v1 legacy bila RPC belum dipasang)
+            if (
+                !matched &&
+                tenantSettings?.portalConfig?.provider === 'supabase' &&
+                tenantSettings.portalConfig.supabaseUrl &&
+                tenantSettings.portalConfig.supabaseAnonKey &&
+                !isSupabaseSecretKey(tenantSettings.portalConfig.supabaseAnonKey)
+            ) {
                 try {
-                    const sbUrl = tenantSettings.portalConfig.supabaseUrl.replace(/\/+$/, '');
-                    const tbl = tenantSettings.portalConfig.supabaseTable || 'portal_data';
-                    const sbRes = await fetch(`${sbUrl}/rest/v1/${tbl}?portal_id=eq.${encodeURIComponent(resolvedConn.portalId)}&select=payload`, {
-                        headers: {
-                            'apikey': tenantSettings.portalConfig.supabaseAnonKey,
-                            'Authorization': `Bearer ${tenantSettings.portalConfig.supabaseAnonKey}`,
+                    const sbUrl = extractPsbSupabaseBaseUrl(tenantSettings.portalConfig.supabaseUrl);
+                    const sbKey = tenantSettings.portalConfig.supabaseAnonKey.trim();
+                    const sbAttempts: Array<{ qNis: string; qDob: string }> = authHashes.map((h) => ({ qNis: h, qDob: 'e2ee' }));
+                    if (!e2eePortalActive) {
+                        sbAttempts.push({ qNis: cleanNis, qDob: cleanDob });
+                    }
+                    let tryLegacySelect = false;
+                    for (const att of sbAttempts) {
+                        const rpcRes = await fetch(`${sbUrl}/rest/v1/rpc/login_santri_portal`, {
+                            method: 'POST',
+                            headers: buildSupabaseHeaders(sbKey, undefined, { 'Content-Type': 'application/json' }),
+                            body: JSON.stringify({
+                                p_portal_id: resolvedConn.portalId,
+                                p_nis: att.qNis,
+                                p_dob: att.qDob,
+                                p_pin_auth_hash: pinAuthHash || '',
+                            }),
+                        });
+                        if (rpcRes.status === 429) {
+                            throw new Error('Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit.');
                         }
-                    });
-                    if (sbRes.ok) {
-                        const rows = await sbRes.json();
-                        const list: any[] = rows[0]?.payload?.santriSummary || [];
-                        matched = await matchAndDecryptCandidate(list, resolvedConn.portalId, authHashes);
+                        if (!rpcRes.ok) {
+                            const errText = await rpcRes.text().catch(() => '');
+                            if (rpcRes.status === 404 || /PGRST202|could not find the function/i.test(errText)) {
+                                tryLegacySelect = true;
+                                break;
+                            }
+                            if (/Terlalu banyak percobaan login/i.test(errText)) {
+                                throw new Error('Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit.');
+                            }
+                            continue;
+                        }
+                        const rpcJson = await rpcRes.json().catch(() => null);
+                        const candidate = rpcJson?.santri;
+                        if (rpcJson?.success && candidate) {
+                            if (isEncryptedPortalRecord(candidate)) {
+                                matched = await decryptPortalSantriSummary<PortalSantriSummary>(candidate, resolvedConn.portalId, normalizedNis, dobInput.trim(), normPin);
+                            } else if (!candidate.pinAuthHash || candidate.pinAuthHash === pinAuthHash) {
+                                matched = candidate as PortalSantriSummary;
+                            }
+                            if (matched) break;
+                        }
+                    }
+
+                    if (!matched && tryLegacySelect) {
+                        const tbl = tenantSettings.portalConfig.supabaseTable || 'portal_data';
+                        const sbRes = await fetch(`${sbUrl}/rest/v1/${tbl}?portal_id=eq.${encodeURIComponent(resolvedConn.portalId)}&select=payload`, {
+                            headers: buildSupabaseHeaders(sbKey),
+                        });
+                        if (sbRes.ok) {
+                            const rows = await sbRes.json();
+                            const list: any[] = rows[0]?.payload?.santriSummary || [];
+                            matched = await matchAndDecryptCandidate(list, resolvedConn.portalId, authHashes);
+                        }
                     }
                 } catch (sbErr) {
+                    if ((sbErr as Error)?.message?.includes('Terlalu banyak')) {
+                        throw sbErr;
+                    }
                     console.warn('Login via Supabase gagal:', sbErr);
                 }
             }

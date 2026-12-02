@@ -11,6 +11,7 @@ import {
 } from '../utils/psbUtils';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { useAppContext } from '../../../AppContext';
+import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
 
 type PsbPrintScaleMode = 'fit_1_page' | 'auto' | '95' | '90' | '85' | '80' | '75';
 
@@ -146,53 +147,64 @@ const PsbApplicantFormContent: React.FC<{
     return (
         <div className="text-slate-950 text-xs leading-snug">
             {/* 1. Kop Pesantren */}
-            <div className="border-b-2 border-double border-slate-900 pb-3 mb-3.5 flex items-center gap-4">
-                {settings.logoPonpesUrl || settings.logoYayasanUrl ? (
-                    <img
-                        src={settings.logoPonpesUrl || settings.logoYayasanUrl}
-                        alt="Logo"
-                        width={64}
-                        height={64}
-                        className="psb-kop-logo w-16 h-16 object-contain shrink-0"
-                        style={{
-                            width: '64px',
-                            height: '64px',
-                            maxWidth: '64px',
-                            maxHeight: '64px',
-                            objectFit: 'contain'
-                        }}
-                    />
-                ) : (
-                    <div
-                        className="psb-kop-logo w-16 h-16 rounded-full bg-teal-800 text-white flex items-center justify-center text-2xl font-black shrink-0"
-                        style={{ width: '64px', height: '64px' }}
-                    >
-                        <i className="bi bi-building"></i>
+            {(() => {
+                const kopIdentityItems = getKopIdentityLines(settings);
+                const kopContactItems = getKopContactItems(settings);
+                return (
+                    <div className="border-b-2 border-double border-slate-900 pb-3 mb-3.5 flex items-center gap-3">
+                        {settings.logoYayasanUrl || settings.logoPonpesUrl ? (
+                            <img
+                                src={settings.logoYayasanUrl || settings.logoPonpesUrl}
+                                alt="Logo"
+                                width={64}
+                                height={64}
+                                className="psb-kop-logo w-16 h-16 object-contain shrink-0"
+                                referrerPolicy="no-referrer"
+                            />
+                        ) : (
+                            <div
+                                className="psb-kop-logo w-16 h-16 rounded-full bg-teal-800 text-white flex items-center justify-center text-2xl font-black shrink-0"
+                                style={{ width: '64px', height: '64px' }}
+                            >
+                                <i className="bi bi-building"></i>
+                            </div>
+                        )}
+                        <div className="flex-grow text-center">
+                            {settings.namaYayasan && (
+                                <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                                    {settings.namaYayasan}
+                                </h3>
+                            )}
+                            <h1 className="text-lg font-black tracking-tight text-slate-950 uppercase leading-snug">
+                                {settings.namaPonpes || 'PONDOK PESANTREN'}
+                            </h1>
+                            {kopIdentityItems.length > 0 && (
+                                <p className="text-[10px] text-slate-700 font-semibold mt-0.5">
+                                    {kopIdentityItems.join(' | ')}
+                                </p>
+                            )}
+                            <p className="text-[11px] text-slate-700 leading-relaxed">
+                                {settings.alamat || 'Alamat Pesantren'}
+                            </p>
+                            {kopContactItems.length > 0 && (
+                                <p className="text-[10.5px] text-slate-600 leading-snug">
+                                    {kopContactItems.join(' • ')}
+                                </p>
+                            )}
+                        </div>
+                        {settings.logoYayasanUrl && settings.logoPonpesUrl && (
+                            <img
+                                src={settings.logoPonpesUrl}
+                                alt="Logo Ponpes"
+                                width={64}
+                                height={64}
+                                className="psb-kop-logo w-16 h-16 object-contain shrink-0"
+                                referrerPolicy="no-referrer"
+                            />
+                        )}
                     </div>
-                )}
-                <div className="flex-grow text-center">
-                    {settings.namaYayasan && (
-                        <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                            {settings.namaYayasan}
-                        </h3>
-                    )}
-                    <h1 className="text-lg font-black tracking-tight text-slate-950 uppercase leading-snug">
-                        {settings.namaPonpes || 'PONDOK PESANTREN'}
-                    </h1>
-                    <p className="text-[11px] text-slate-700 leading-relaxed">
-                        {settings.alamat || 'Alamat Pesantren'}
-                        {settings.telepon ? ` • Telp/WA: ${settings.telepon}` : ''}
-                        {settings.email ? ` • Email: ${settings.email}` : ''}
-                    </p>
-                    {(settings.nspp || settings.npsn) && (
-                        <p className="text-[10px] text-slate-600 font-mono mt-0.5">
-                            {settings.nspp ? `NSPP: ${settings.nspp}` : ''}
-                            {settings.nspp && settings.npsn ? ' | ' : ''}
-                            {settings.npsn ? `NPSN: ${settings.npsn}` : ''}
-                        </p>
-                    )}
-                </div>
-            </div>
+                );
+            })()}
 
             {/* 2. Judul Formulir & Identitas Registrasi */}
             <div className="text-center mb-3.5">

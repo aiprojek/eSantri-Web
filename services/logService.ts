@@ -1,6 +1,7 @@
 import { db } from '../db';
 import { AuditLog } from '../types';
 import { v4 as uuidv4 } from 'uuid';
+import { redactSecretsForAudit } from '../utils/secretSanitizer';
 
 let isSyncingMuted = false;
 const recentLogKeys = new Map<string, number>();
@@ -43,8 +44,9 @@ const sanitizeSnapshot = (data: any): any => {
     if (Array.isArray(data)) {
         return data.length > 30 ? [...data.slice(0, 30), `...(${data.length - 30} item lainnya)`] : data.map(sanitizeSnapshot);
     }
+    const redacted = redactSecretsForAudit(data);
     const clone: Record<string, any> = {};
-    for (const [key, val] of Object.entries(data)) {
+    for (const [key, val] of Object.entries(redacted)) {
         if (typeof val === 'string' && val.length > 500 && (val.startsWith('data:image') || val.startsWith('data:application'))) {
             clone[key] = '[Data Berkas/Gambar Base64]';
         } else if (typeof val === 'string' && val.length > 2000) {

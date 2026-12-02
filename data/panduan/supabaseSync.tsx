@@ -80,8 +80,8 @@ export const supabasePanduan: PanduanSectionData = {
                                 <li>Di sidebar kiri, klik ikon gerigi <strong>Project Settings</strong>.</li>
                                 <li>Pilih sub-menu <strong>API</strong>.</li>
                                 <li>Salin <strong>Project URL</strong> (format: <code>https://xyzabcdefghijklmn.supabase.co</code>).</li>
-                                <li>Pada bagian <strong>Project API keys</strong>, salin kunci bertuliskan <strong>anon public</strong> (kunci aman untuk klien browser).</li>
-                                <li className="text-amber-800 font-semibold">* Jangan gunakan kunci service_role di browser untuk alasan keamanan!</li>
+                                    <li>Pada bagian <strong>Project API keys</strong>, salin kunci bertuliskan <strong>Publishable key</strong> (<code>sb_publishable_...</code>) atau <strong>anon public</strong> (kunci aman untuk klien browser).</li>
+                                <li className="text-amber-800 font-semibold">* Dilarang keras memakai kunci <code>sb_secret_</code> atau <code>service_role</code> di browser! Khusus untuk modul <strong>PSB Supabase v2</strong> (bucket privat <code>psb-berkas</code>), siapkan pula akun Admin di <em>Authentication &gt; Users</em> dan matikan pendaftaran user publik di <em>Authentication &gt; Settings</em>.</li>
                             </ul>
                         </li>
                     </ol>
@@ -101,12 +101,15 @@ export const supabasePanduan: PanduanSectionData = {
                             Masukkan konfigurasi:
                             <ul className="list-disc pl-4 mt-1 space-y-1 text-gray-600">
                                 <li><strong>Project URL Supabase:</strong> Paste URL project Anda.</li>
-                                <li><strong>Supabase Anon API Key:</strong> Paste token anon public yang sudah disalin.</li>
+                                <li><strong>Supabase Anon / Publishable API Key:</strong> Paste token <code>sb_publishable_...</code> atau <code>anon public</code> yang sudah disalin (jangan pernah menempel <code>sb_secret_</code>).</li>
                                 <li><strong>Table Prefix (Opsional):</strong> Biarkan <code>esantri_</code> sebagai awalan tabel default.</li>
                             </ul>
                         </li>
                         <li>Klik tombol <strong>Simpan Perubahan</strong> di bagian bawah layar.</li>
                     </ol>
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-950">
+                        <strong>Catatan untuk Pendaftaran Santri Baru (PSB):</strong> Konfigurasi <strong>PSB Supabase v2</strong> dikelola terpisah di <strong>PSB &gt; Koneksi Cloud</strong> dengan Skrip SQL v2 (tabel <code>psb_submissions</code>, rate limit pendaftar, bucket privat <code>psb-berkas</code>, serta Login Admin Supabase).
+                    </div>
                 </div>
             )
         },

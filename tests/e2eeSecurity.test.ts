@@ -712,7 +712,8 @@ describe('e2eeService Portal PIN v3/v4 & security hardening (Butir 2.6)', () => 
 
         const workerScript = getPortalCloudflareWorkerScript('ponpes-uji');
         expect(workerScript).toContain('rl_login_');
-        expect(workerScript).toContain('if (request.method === "GET" && dob !== "e2ee")');
+        expect(workerScript).toContain('if (action === "loginSantri")');
+        expect(workerScript).toContain('if (request.method !== "POST")');
         expect(workerScript).toContain('Data tidak ditemukan atau kredensial tidak sesuai.');
     });
 });

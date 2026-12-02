@@ -7,6 +7,23 @@ import { initialSettings, initialSantri } from '../data/mock';
 import { logActivity as logActivityHelper } from '../services/logService';
 import { CURRENT_PERMISSION_VERSION, migrateUserPermissions } from '../services/permissionMigrationService';
 import { encryptBackupPayload } from '../utils/encryptedBackup';
+import { sanitizeSettingsForPlainBackup } from '../utils/secretSanitizer';
+
+export const prepareJsonBackupOutput = async (
+    rawData: Record<string, any> & { settings: any[] },
+    password?: string
+): Promise<any> => {
+    const cleanPassword = typeof password === 'string' && password.length > 0 ? password : undefined;
+    if (cleanPassword) {
+        return encryptBackupPayload(rawData, cleanPassword);
+    }
+    return {
+        ...rawData,
+        settings: Array.isArray(rawData.settings)
+            ? rawData.settings.map((s: any) => sanitizeSettingsForPlainBackup(s))
+            : rawData.settings,
+    };
+};
 
 interface SettingsContextType {
     settings: PondokSettingsWithId;
@@ -217,7 +234,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 ? options.password
                 : undefined;
 
-        const outputObj = backupPassword ? await encryptBackupPayload(data, backupPassword) : data;
+        const outputObj = await prepareJsonBackupOutput(data, backupPassword);
         const dateStamp = new Date().toISOString().slice(0, 10);
         const fileName = backupPassword
             ? `backup_esantri_encrypted_${dateStamp}.json`

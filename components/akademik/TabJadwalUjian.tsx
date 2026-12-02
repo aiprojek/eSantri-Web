@@ -10,6 +10,7 @@ import { groupRombelsForTable, RombelSplitMode, RombelTableGroup } from '../../u
 import { generateSyncSafeId } from '../../utils/idGenerator';
 import { printHtmlViaIframe } from '../../utils/printExportFacade';
 import { logActivity } from '../../services/logService';
+import { getKopContactItems, getKopIdentityLines } from '../common/PrintHeader';
 
 const HARI_NAMES = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
@@ -620,8 +621,10 @@ export const TabJadwalUjian: React.FC = () => {
                 </head>
                 <body>
                     <div class="kop">
-                        <h1>${settings.namaPonpes || 'PONDOK PESANTREN'}</h1>
-                        <p>${settings.alamat || ''} | Telp: ${settings.telepon || '-'} | NPSN: ${settings.npsn || '-'}</p>
+                        ${settings.namaYayasan ? `<p style="font-size:10px; font-weight:bold; text-transform:uppercase; color:#475569; margin:0 0 2px;">${String(settings.namaYayasan).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m))}</p>` : ''}
+                        <h1>${String(settings.namaPonpes || 'PONDOK PESANTREN').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m))}</h1>
+                        ${getKopIdentityLines(settings).length > 0 ? `<p style="font-weight:600; color:#334155;">${getKopIdentityLines(settings).map(s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m))).join(' | ')}</p>` : ''}
+                        <p>${[settings.alamat || '', ...getKopContactItems(settings)].filter(Boolean).map(s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m))).join(' | ')}</p>
                     </div>
 
                     <div class="title-box">

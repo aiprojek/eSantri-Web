@@ -8,6 +8,12 @@ import { computePublicKeyFingerprint, decryptAnyEnvelope, E2EE_CHANGED_EVENT, en
 import { sanitizePendaftar } from '../utils/sanitizePendaftar';
 import { mergeSyncedUserCredentials, sanitizeUserForExternalSync } from './authService';
 import {
+    mergeSettingsPreservingLocalSecrets,
+    sanitizePortalConfigForPublic,
+    sanitizePsbConfigForPortalWali,
+    sanitizeSettingsForExternalSync,
+} from '../utils/secretSanitizer';
+import {
   db as fdb,
   collection,
   doc,
@@ -229,8 +235,7 @@ const flushPendingFbE2eeQueue = async (tenantId: string): Promise<void> => {
             let localDoc: any = null;
             if (item.tableName === 'settings') {
                 const rows = await db.settings.toArray();
-                localDoc = rows[0] ? { ...rows[0] } : null;
-                if (localDoc) delete localDoc.cloudSyncConfig;
+                localDoc = rows[0] ? sanitizeSettingsForExternalSync(rows[0]) : null;
             } else {
                 const isNum = isNumericKeyTable(item.tableName);
                 const lookupKey = isNum && !isNaN(Number(item.docId)) ? Number(item.docId) : item.docId;
@@ -261,6 +266,8 @@ const prepareFirestoreDocForPush = async (tableName: string, payload: any, docId
     const e2eeCfg = await getLocalSyncE2eeConfig();
     const safePayload = tableName === 'users'
         ? sanitizeUserForExternalSync(payload, Boolean(e2eeCfg))
+        : tableName === 'settings'
+        ? sanitizeSettingsForExternalSync(payload)
         : payload;
     if (!e2eeCfg) {
         return sanitizeForFirestore(safePayload);
@@ -429,24 +436,18 @@ const endCloudSync = () => {
     setAuditSyncMute(isSyncingFromCloud);
 };
 
-const buildPublicPortalPayload = (settings: PondokSettings, psbE2eeFingerprint?: string) => {
+export const buildPublicPortalPayload = (settings: PondokSettings, psbE2eeFingerprint?: string) => {
     const rawPortal = settings.portalConfig;
-    const sanitizedPortal = rawPortal
-        ? {
-            ...rawPortal,
-            gasEndpoint: '', // Jangan ekspos URL GAS telanjang di dokumen publik Firestore
-            gasApiKey: '',   // Jangan ekspos Token API di dokumen publik Firestore
-            gasPublicKey: '',
-            gasAdminKey: '', // JANGAN PERNAH kirim ADMIN_KEY ke Firestore publik
-            encryptedKey: rawPortal.gasEndpoint
+    const sanitizedPortal =
+        sanitizePortalConfigForPublic(rawPortal, {
+            encryptedKey: rawPortal?.gasEndpoint
                 ? encodePortalKey(
                       rawPortal.gasEndpoint,
                       rawPortal.portalId || 'default-portal',
                       rawPortal.gasPublicKey || rawPortal.gasApiKey || ''
                   )
                 : '',
-        }
-        : {};
+        }) || {};
     const effectiveFp = psbE2eeFingerprint || settings.e2eeConfig?.publicKeyFingerprint || '';
     const psbE2ee =
         settings.e2eeConfig?.enabled &&
@@ -467,7 +468,7 @@ const buildPublicPortalPayload = (settings: PondokSettings, psbE2eeFingerprint?:
         email: settings.email || '',
         website: settings.website || '',
         portalConfig: sanitizedPortal,
-        psbConfig: {
+        psbConfig: sanitizePsbConfigForPortalWali(settings.psbConfig) || {
             tahunAjaranAktif: settings.psbConfig?.tahunAjaranAktif || '',
         },
         psbE2ee,
@@ -647,20 +648,8 @@ export const startFirebaseSync = (tenantId: string) => {
                                 const local = await db.settings.toArray();
                                 if (local.length > 0) {
                                     const { id, ...rest } = result;
-                                    // Preserve local pairing configuration so spoke devices do not lose hub connection
-                                    const localPairedTenant = local[0].cloudSyncConfig?.firebasePairedTenantId;
-                                    const localProvider = local[0].cloudSyncConfig?.provider;
-                                    if (localPairedTenant) {
-                                        rest.cloudSyncConfig = {
-                                            ...(rest.cloudSyncConfig || {}),
-                                            firebasePairedTenantId: localPairedTenant,
-                                            provider: localProvider || 'firebase'
-                                        };
-                                    }
-                                    if (rest.portalConfig || local[0].portalConfig) {
-                                        rest.portalConfig = mergePortalConfig(rest.portalConfig, local[0].portalConfig);
-                                    }
-                                    await db.settings.update(local[0].id!, rest);
+                                    const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, local[0], mergePortalConfig);
+                                    await db.settings.update(local[0].id!, mergedSettings);
                                 } else {
                                     await db.settings.add(result);
                                 }
@@ -846,19 +835,11 @@ export const downloadAllFromFirebase = async (tenantId: string) => {
                 clearQuarantineKeyIfPresent('settings', docKey);
                 const cleanSetting = unwrapped.data;
                 if (localSettings.length > 0) {
-                    const localPairedTenant = localSettings[0].cloudSyncConfig?.firebasePairedTenantId;
-                    const localProvider = localSettings[0].cloudSyncConfig?.provider;
-                    const incomingSettings = { ...cleanSetting };
-                    if (localPairedTenant) {
-                        incomingSettings.cloudSyncConfig = {
-                            ...(incomingSettings.cloudSyncConfig || {}),
-                            firebasePairedTenantId: localPairedTenant,
-                            provider: localProvider || 'firebase'
-                        };
-                    }
-                    if (incomingSettings.portalConfig || localSettings[0].portalConfig) {
-                        incomingSettings.portalConfig = mergePortalConfig(incomingSettings.portalConfig, localSettings[0].portalConfig);
-                    }
+                    const incomingSettings = mergeSettingsPreservingLocalSecrets(
+                        { ...cleanSetting },
+                        localSettings[0],
+                        mergePortalConfig
+                    );
                     await db.settings.update(localSettings[0].id!, incomingSettings);
                 } else {
                     await db.settings.add(cleanSetting);
@@ -958,10 +939,9 @@ export const syncLocalToFirebase = async (tenantId: string, tableName: string, d
     }
 
     try {
-        const rawData = { ...data };
-        if (tableName === 'settings') {
-            delete rawData.cloudSyncConfig;
-        }
+        const rawData = tableName === 'settings'
+            ? sanitizeSettingsForExternalSync(data)
+            : { ...data };
         const payloadWithTs = {
             ...rawData,
             lastModified: data.lastModified || Date.now(),
@@ -1030,8 +1010,7 @@ export const pushAllToFirebase = async (tenantId: string) => {
 
     const settings = await db.settings.toArray();
     if (settings.length > 0) {
-        const cleanSettings = { ...settings[0] };
-        delete (cleanSettings as any).cloudSyncConfig;
+        const cleanSettings = sanitizeSettingsForExternalSync(settings[0]);
         const preparedSettings = await prepareFirestoreDocForPush('settings', {
             ...cleanSettings,
             lastModified: Date.now(),
@@ -1176,19 +1155,14 @@ export const reencryptQuarantinedFirebaseDocs = async (
             if (tableName === 'settings') {
                 const localSettings = await db.settings.toArray();
                 if (localSettings.length > 0) {
-                    const localPaired = localSettings[0].cloudSyncConfig?.firebasePairedTenantId;
-                    const localProvider = localSettings[0].cloudSyncConfig?.provider;
-                    const merged = { ...rawData, e2eeConfig: localSettings[0].e2eeConfig };
-                    if (localPaired) {
-                        merged.cloudSyncConfig = {
-                            ...(merged.cloudSyncConfig || {}),
-                            firebasePairedTenantId: localPaired,
-                            provider: localProvider || 'firebase',
-                        };
-                    }
+                    const merged = mergeSettingsPreservingLocalSecrets(
+                        { ...rawData, e2eeConfig: localSettings[0].e2eeConfig },
+                        localSettings[0],
+                        mergePortalConfig
+                    );
                     merged.lastModified = Date.now();
                     await db.settings.update(localSettings[0].id!, merged);
-                    const prepared = await prepareFirestoreDocForPush('settings', { ...merged, cloudSyncConfig: undefined }, 'main');
+                    const prepared = await prepareFirestoreDocForPush('settings', sanitizeSettingsForExternalSync(merged), 'main');
                     await setDoc(doc(fdb, `tenants/${tenantId}/settings`, 'main'), prepared, { merge: false });
                 }
             } else {

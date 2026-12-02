@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Kamar, GedungAsrama, Santri, PondokSettings } from '../../types';
 import { printToPdfNative } from '../../utils/pdfGenerator';
+import { getKopContactItems, getKopIdentityLines } from '../common/PrintHeader';
 
 interface LabelPintuKamarModalProps {
     isOpen: boolean;
@@ -114,24 +115,51 @@ export const LabelPintuKamarModal: React.FC<LabelPintuKamarModalProps> = ({
                     className="flex-1 overflow-y-auto p-4 sm:p-8 bg-white text-gray-900 print:p-0 print:m-0 print:overflow-visible font-sans shadow-none"
                 >
                     {/* Kop Pesantren */}
-                    <div className="border-b-2 border-teal-900 pb-4 mb-4 text-center relative">
-                        {settings.logoPonpesUrl && (
-                            <img
-                                src={settings.logoPonpesUrl}
-                                alt="Logo Pesantren"
-                                className="w-16 h-16 object-contain absolute left-0 top-1/2 -translate-y-1/2 hidden sm:block print:block"
-                            />
-                        )}
-                        <h2 className="text-xl sm:text-2xl font-black uppercase tracking-wider text-teal-950">
-                            {settings.namaPonpes || 'PONDOK PESANTREN MODERN'}
-                        </h2>
-                        <p className="text-xs sm:text-sm text-gray-700 font-medium">
-                            {settings.alamat || 'Alamat Lembaga Pendidikan Pesantren'} &bull; Telp: {settings.telepon || '-'}
-                        </p>
-                        <p className="text-[11px] text-teal-800 font-semibold tracking-widest uppercase mt-0.5">
-                            BAGIAN PENGASUHAN SANTRI &amp; KEASRAMAAN
-                        </p>
-                    </div>
+                    {(() => {
+                        const kopIdentityItems = getKopIdentityLines(settings);
+                        const kopContactItems = getKopContactItems(settings);
+                        return (
+                            <div className="border-b-2 border-teal-900 pb-4 mb-4 text-center relative">
+                                {(settings.logoYayasanUrl || settings.logoPonpesUrl) && (
+                                    <img
+                                        src={settings.logoYayasanUrl || settings.logoPonpesUrl}
+                                        alt="Logo"
+                                        className="w-16 h-16 object-contain absolute left-0 top-1/2 -translate-y-1/2 hidden sm:block print:block"
+                                        referrerPolicy="no-referrer"
+                                    />
+                                )}
+                                {settings.logoYayasanUrl && settings.logoPonpesUrl && (
+                                    <img
+                                        src={settings.logoPonpesUrl}
+                                        alt="Logo Pesantren"
+                                        className="w-16 h-16 object-contain absolute right-0 top-1/2 -translate-y-1/2 hidden sm:block print:block"
+                                        referrerPolicy="no-referrer"
+                                    />
+                                )}
+                                <div className="sm:px-20">
+                                    {settings.namaYayasan && (
+                                        <p className="text-xs font-bold uppercase tracking-wider text-gray-600">
+                                            {settings.namaYayasan}
+                                        </p>
+                                    )}
+                                    <h2 className="text-xl sm:text-2xl font-black uppercase tracking-wider text-teal-950">
+                                        {settings.namaPonpes || 'PONDOK PESANTREN MODERN'}
+                                    </h2>
+                                    {kopIdentityItems.length > 0 && (
+                                        <p className="text-[11px] font-semibold text-gray-700 mt-0.5">
+                                            {kopIdentityItems.join(' | ')}
+                                        </p>
+                                    )}
+                                    <p className="text-xs sm:text-sm text-gray-700 font-medium mt-0.5">
+                                        {[settings.alamat || 'Alamat Lembaga Pendidikan Pesantren', ...kopContactItems].filter(Boolean).join(' • ')}
+                                    </p>
+                                    <p className="text-[11px] text-teal-800 font-semibold tracking-widest uppercase mt-0.5">
+                                        BAGIAN PENGASUHAN SANTRI &amp; KEASRAMAAN
+                                    </p>
+                                </div>
+                            </div>
+                        );
+                    })()}
 
                     {/* Badge & Room Identification */}
                     <div className="bg-gradient-to-r from-teal-50 via-emerald-50 to-teal-50 border-2 border-teal-800/40 rounded-xl p-4 mb-5 text-center shadow-none">

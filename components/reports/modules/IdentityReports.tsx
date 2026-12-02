@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Santri, PondokSettings } from '../../../types';
-import { PrintHeader, getKopIdentityLines } from '../../common/PrintHeader';
+import { PrintHeader, getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
 import { formatDate, toHijri, ReportFooter, SmartAvatar, formatAlamat } from './Common';
 import QRCode from 'qrcode';
 
@@ -1548,7 +1548,7 @@ export const BukuIndukSantriTemplate: React.FC<{
                         )}
                         <h3 className="text-sm font-bold text-gray-800 uppercase tracking-wider">LEMBAR BUKU INDUK SANTRI</h3>
                         <p className="text-[9px] text-gray-600">
-                            {settings.alamat} {settings.telepon ? `| Telp: ${settings.telepon}` : ''} {settings.email ? `| Email: ${settings.email}` : ''}
+                            {[settings.alamat, ...getKopContactItems(settings)].filter(Boolean).join(' | ')}
                         </p>
                     </div>
                     <div className="w-20 text-right">

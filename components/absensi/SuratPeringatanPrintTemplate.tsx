@@ -1,5 +1,6 @@
 import React from 'react';
 import { PondokSettings, Santri, Rombel } from '../../types';
+import { getKopContactItems, getKopIdentityLines } from '../common/PrintHeader';
 
 export interface SuratPeringatanData {
     tipe: 'SP1' | 'SP2' | 'SP3' | 'PANGGILAN_WALI';
@@ -83,36 +84,61 @@ export const SuratPeringatanPrintTemplate: React.FC<Props> = ({ settings, data }
             }}
         >
             {/* KOP SURAT (Table Layout for Perfect Word & Print Rendering) */}
-            <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '4px' }}>
-                <tbody>
-                    <tr>
-                        {settings.logoPonpesUrl ? (
-                            <td style={{ width: '85px', verticalAlign: 'middle', textAlign: 'center', paddingRight: '12px' }}>
-                                <img 
-                                    src={settings.logoPonpesUrl} 
-                                    alt="Logo Pesantren" 
-                                    style={{ width: '75px', height: '75px', objectFit: 'contain', display: 'inline-block' }} 
-                                    referrerPolicy="no-referrer"
-                                />
-                            </td>
-                        ) : null}
-                        <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
-                            <div style={{ fontSize: '11pt', fontWeight: 600, letterSpacing: '1px', textTransform: 'uppercase', color: '#374151' }}>
-                                {settings.namaYayasan || 'YAYASAN PONDOK PESANTREN'}
-                            </div>
-                            <div style={{ fontSize: '16pt', fontWeight: 900, letterSpacing: '0.5px', textTransform: 'uppercase', color: '#000', margin: '2px 0' }}>
-                                {settings.namaPonpes || 'PONDOK PESANTREN ISLAM'}
-                            </div>
-                            <div style={{ fontSize: '9pt', color: '#374151', lineHeight: '1.3' }}>
-                                {settings.alamat || 'Alamat Pesantren'}
-                            </div>
-                            <div style={{ fontSize: '8.5pt', color: '#4b5563', marginTop: '2px' }}>
-                                {settings.telepon && `Telp: ${settings.telepon}`} {settings.email && ` • Email: ${settings.email}`} {settings.website && ` • Web: ${settings.website}`}
-                            </div>
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+            {(() => {
+                const kopIdentityItems = getKopIdentityLines(settings);
+                const kopContactItems = getKopContactItems(settings);
+                return (
+                    <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '4px' }}>
+                        <tbody>
+                            <tr>
+                                {(settings.logoYayasanUrl || settings.logoPonpesUrl) ? (
+                                    <td style={{ width: '85px', verticalAlign: 'middle', textAlign: 'center', paddingRight: '12px' }}>
+                                        <img
+                                            src={settings.logoYayasanUrl || settings.logoPonpesUrl}
+                                            alt="Logo"
+                                            style={{ width: '75px', height: '75px', objectFit: 'contain', display: 'inline-block' }}
+                                            referrerPolicy="no-referrer"
+                                        />
+                                    </td>
+                                ) : null}
+                                <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
+                                    {settings.namaYayasan && (
+                                        <div style={{ fontSize: '11pt', fontWeight: 600, letterSpacing: '1px', textTransform: 'uppercase', color: '#374151' }}>
+                                            {settings.namaYayasan}
+                                        </div>
+                                    )}
+                                    <div style={{ fontSize: '16pt', fontWeight: 900, letterSpacing: '0.5px', textTransform: 'uppercase', color: '#000', margin: '2px 0' }}>
+                                        {settings.namaPonpes || 'PONDOK PESANTREN ISLAM'}
+                                    </div>
+                                    {kopIdentityItems.length > 0 && (
+                                        <div style={{ fontSize: '8.5pt', fontWeight: 600, color: '#374151', marginBottom: '2px' }}>
+                                            {kopIdentityItems.join(' | ')}
+                                        </div>
+                                    )}
+                                    <div style={{ fontSize: '9pt', color: '#374151', lineHeight: '1.3' }}>
+                                        {settings.alamat || 'Alamat Pesantren'}
+                                    </div>
+                                    {kopContactItems.length > 0 && (
+                                        <div style={{ fontSize: '8.5pt', color: '#4b5563', marginTop: '2px' }}>
+                                            {kopContactItems.join(' • ')}
+                                        </div>
+                                    )}
+                                </td>
+                                {settings.logoYayasanUrl && settings.logoPonpesUrl ? (
+                                    <td style={{ width: '85px', verticalAlign: 'middle', textAlign: 'center', paddingLeft: '12px' }}>
+                                        <img
+                                            src={settings.logoPonpesUrl}
+                                            alt="Logo Pesantren"
+                                            style={{ width: '75px', height: '75px', objectFit: 'contain', display: 'inline-block' }}
+                                            referrerPolicy="no-referrer"
+                                        />
+                                    </td>
+                                ) : null}
+                            </tr>
+                        </tbody>
+                    </table>
+                );
+            })()}
 
             {/* Double Border Line Kop Surat */}
             <div style={{ borderBottom: '3px double #000', marginBottom: '18px', width: '100%' }}></div>

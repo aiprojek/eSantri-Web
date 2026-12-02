@@ -7,11 +7,15 @@ import { PSB_STANDARD_FIELD_GROUPS, PSB_DEFAULT_FIELD_HINTS, extractDriveFolderI
 import {
     buildPsbGasScriptV31,
     buildPsbStandaloneCloudHelperJs,
+    buildPsbYearScopedSheetName,
     clearPsbGasProbeCache,
+    clearPsbSupabaseProbeCache,
+    clearPsbWorkerProbeCache,
     generatePsbAdminKey,
     generatePsbPublicKey,
     getPsbCloudProviderMeta,
     isPsbCloudEndpointValid,
+    isSupabaseSecretKey,
     PSB_CLOUDFLARE_D1_WORKER_SCRIPT,
     PSB_CLOUDFLARE_R2_WORKER_SCRIPT,
     PSB_SUPABASE_SQL_SETUP,
@@ -31,6 +35,8 @@ interface PsbFormBuilderProps {
 }
 
 const CLOUD_PROVIDERS: PsbCloudProvider[] = ['gas', 'cloudflare_d1', 'cloudflare_r2', 'supabase'];
+const usesDualKeyProvider = (p: PsbCloudProvider): boolean =>
+    p === 'gas' || p === 'cloudflare_d1' || p === 'cloudflare_r2';
 
 export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings, onSave }) => {
     const { showToast, showConfirmation } = useAppContext();
@@ -71,10 +77,11 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
     const [cloudApiKey, setCloudApiKey] = useState(config.cloudApiKey || '');
     const savedInitialPub = (config.cloudPublicKey || '').trim();
     const savedInitialAdm = (config.cloudAdminKey || '').trim();
-    const initialPubKey = savedInitialPub || ((config.backendProvider || 'gas') === 'gas' ? generatePsbPublicKey() : '');
+    const initialProv = config.backendProvider || 'gas';
+    const initialPubKey = savedInitialPub || (usesDualKeyProvider(initialProv) ? generatePsbPublicKey() : '');
     const initialAdmKey = (savedInitialAdm && savedInitialAdm !== initialPubKey)
         ? savedInitialAdm
-        : ((config.backendProvider || 'gas') === 'gas' ? generatePsbAdminKey(initialPubKey) : '');
+        : (usesDualKeyProvider(initialProv) ? generatePsbAdminKey(initialPubKey) : '');
     const [cloudPublicKey, setCloudPublicKey] = useState(initialPubKey);
     const [cloudAdminKey, setCloudAdminKey] = useState(initialAdmKey);
     const [showCloudAdminKey, setShowCloudAdminKey] = useState(false);
@@ -257,15 +264,22 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             );
             return false;
         }
-        if (backendProvider === 'supabase' && !cloudApiKey.trim()) {
-            showToast('Supabase Anon / Public Key wajib diisi untuk mode Supabase.', 'error');
-            return false;
+        if (backendProvider === 'supabase') {
+            if (!cloudApiKey.trim()) {
+                showToast('Supabase Anon / Publishable Key wajib diisi untuk mode Supabase.', 'error');
+                return false;
+            }
+            if (isSupabaseSecretKey(cloudApiKey)) {
+                showToast('Dilarang memakai sb_secret_ key di aplikasi/formulir! Gunakan Anon / Publishable Key.', 'error');
+                return false;
+            }
         }
-        if (backendProvider === 'gas') {
+        if (usesDualKeyProvider(backendProvider)) {
             const cleanPub = cloudPublicKey.trim();
             const cleanAdm = cloudAdminKey.trim();
+            const pubLabel = backendProvider === 'gas' ? 'PUBLIC_KEY' : 'PUBLIC_WRITE_KEY';
             if (!cleanPub) {
-                showToast('Kunci Kirim Publik (PUBLIC_KEY) wajib diisi sebelum menyimpan atau menerbitkan formulir GAS.', 'error');
+                showToast(`Kunci Kirim Publik (${pubLabel}) wajib diisi sebelum menyimpan atau menerbitkan formulir ${providerMeta.name}.`, 'error');
                 return false;
             }
             if (cleanAdm.length < 32) {
@@ -273,7 +287,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 return false;
             }
             if (cleanAdm === cleanPub) {
-                showToast('ADMIN_KEY tidak boleh sama dengan PUBLIC_KEY.', 'error');
+                showToast(`ADMIN_KEY tidak boleh sama dengan ${pubLabel}.`, 'error');
                 return false;
             }
         }
@@ -298,6 +312,8 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 : localConfig.pinnedE2eeFingerprint,
         };
         clearPsbGasProbeCache(googleScriptUrl.trim() || undefined);
+        clearPsbWorkerProbeCache(googleScriptUrl.trim() || undefined);
+        clearPsbSupabaseProbeCache(googleScriptUrl.trim() || undefined);
         onSave(configToSave);
     };
 
@@ -348,6 +364,8 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         };
         setLocalConfig(newConfig);
         clearPsbGasProbeCache(googleScriptUrl.trim() || undefined);
+        clearPsbWorkerProbeCache(googleScriptUrl.trim() || undefined);
+        clearPsbSupabaseProbeCache(googleScriptUrl.trim() || undefined);
         onSave(newConfig); 
         showToast(isNew ? 'Template baru disimpan.' : 'Perubahan template disimpan.', 'success');
     };
@@ -373,13 +391,13 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 const nextPub =
                     (tpl.cloudPublicKey || '').trim() ||
                     (localConfig.cloudPublicKey || '').trim() ||
-                    (nextProv === 'gas' ? generatePsbPublicKey() : '');
+                    (usesDualKeyProvider(nextProv) ? generatePsbPublicKey() : '');
                 const rawAdm =
                     (tpl.cloudAdminKey || '').trim() ||
                     (localConfig.cloudAdminKey || '').trim();
                 const nextAdm = (rawAdm && rawAdm !== nextPub)
                     ? rawAdm
-                    : (nextProv === 'gas' ? generatePsbAdminKey(nextPub) : '');
+                    : (usesDualKeyProvider(nextProv) ? generatePsbAdminKey(nextPub) : '');
                 setSubmissionMethod(normalizeSubmissionMethod(tpl.submissionMethod));
                 setBackendProvider(nextProv);
                 setGoogleScriptUrl(tpl.googleScriptUrl || '');
@@ -462,7 +480,9 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         const style = localConfig.designStyle || 'classic';
         const targetJenjang = settings.jenjang.find((j) => j.id === localConfig.targetJenjangId);
         const jenjangName = targetJenjang ? targetJenjang.nama : 'Umum';
-        const targetSheetName = templateName ? templateName : `Pendaftar ${jenjangName}`;
+        const rawBaseSheetName = templateName ? templateName : `Pendaftar ${jenjangName}`;
+        const activePsbYear = localConfig.tahunAjaranAktif || settings.psbConfig?.tahunAjaranAktif || '';
+        const targetSheetName = buildPsbYearScopedSheetName(rawBaseSheetName, activePsbYear);
         
         // Helper to generate inputs based on theme
         const renderInput = (label: string, name: string, type: string = 'text', placeholder: string = '', required: boolean = false, hint: string = '') => {
@@ -902,6 +922,7 @@ async function proceedWaSubmit(){
         const customData={};
         formData.forEach((value,key)=>{
             if(value instanceof File) return;
+            if(key==='_hp'||key==='website_hp') return;
             if(key.startsWith('custom_')){
                 const labelKey=resolveCustomKey(key);
                 if(customData[labelKey]){
@@ -977,7 +998,7 @@ async function proceedWaSubmit(){
                  endpointObfuscatedExpr: obfuscatedEp,
                  driveFolderObfuscatedExpr: obfuscatedDf,
                  apiKey: backendProvider === 'gas' ? undefined : cloudApiKey,
-                 publicKey: backendProvider === 'gas' ? cloudPublicKey : undefined,
+                 publicKey: usesDualKeyProvider(backendProvider) ? cloudPublicKey : undefined,
                  supabaseBucket,
                  tahunAjaranAktif: localConfig.tahunAjaranAktif || settings.psbConfig?.tahunAjaranAktif || '',
                  jenjangId: localConfig.targetJenjangId,
@@ -1097,7 +1118,7 @@ function closeGsSuccessModal(){
                  endpointObfuscatedExpr: obfuscatedEp,
                  driveFolderObfuscatedExpr: obfuscatedDf,
                  apiKey: backendProvider === 'gas' ? undefined : cloudApiKey,
-                 publicKey: backendProvider === 'gas' ? cloudPublicKey : undefined,
+                 publicKey: usesDualKeyProvider(backendProvider) ? cloudPublicKey : undefined,
                  supabaseBucket,
                  tahunAjaranAktif: localConfig.tahunAjaranAktif || settings.psbConfig?.tahunAjaranAktif || '',
                  jenjangId: localConfig.targetJenjangId,
@@ -1394,7 +1415,7 @@ function finishHybridSubmit(){
     </style>
 </head>
 <body class="${bodyClass}">
-<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Fitur Enkripsi E2EE Tidak Didukung di Konteks Ini</p><p class="mt-0.5 leading-relaxed">Browser memblokir enkripsi Web Crypto karena halaman tidak dibuka melalui koneksi aman (<strong>HTTPS</strong>) atau file lokal penuh. Pendaftaran Cloud/Hybrid akan gagal kecuali dibuka lewat tautan HTTPS resmi.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${jenjangName}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="${buttonIcon} text-xl"></i> ${buttonText}</button><p class="text-xs text-center text-gray-500 mt-2">${buttonSubtext}</p></div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${localConfig.tahunAjaranAktif || new Date().getFullYear()}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
+<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Fitur Enkripsi E2EE Tidak Didukung di Konteks Ini</p><p class="mt-0.5 leading-relaxed">Browser memblokir enkripsi Web Crypto karena halaman tidak dibuka melalui koneksi aman (<strong>HTTPS</strong>) atau file lokal penuh. Pendaftaran Cloud/Hybrid akan gagal kecuali dibuka lewat tautan HTTPS resmi.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${jenjangName}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="${buttonIcon} text-xl"></i> ${buttonText}</button><p class="text-xs text-center text-gray-500 mt-2">${buttonSubtext}</p></div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${localConfig.tahunAjaranAktif || new Date().getFullYear()}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
 function insertMd(elemId, before, after) {
     after = after || '';
     var el = document.getElementById(elemId);
@@ -1574,14 +1595,15 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
     };
 
     const handleDownloadForm = () => {
-        if (submissionMethod !== 'whatsapp' && backendProvider === 'gas') {
+        if (submissionMethod !== 'whatsapp' && usesDualKeyProvider(backendProvider)) {
             const cleanPub = cloudPublicKey.trim();
+            const pubLabel = backendProvider === 'gas' ? 'PUBLIC_KEY' : 'PUBLIC_WRITE_KEY';
             if (!cleanPub) {
-                showToast('Isi Kunci Kirim Publik (PUBLIC_KEY) terlebih dahulu sebelum mengunduh HTML formulir.', 'error');
+                showToast(`Isi Kunci Kirim Publik (${pubLabel}) terlebih dahulu sebelum mengunduh HTML formulir.`, 'error');
                 return;
             }
             if (cleanPub === cloudAdminKey.trim()) {
-                showToast('PUBLIC_KEY tidak boleh sama dengan ADMIN_KEY.', 'error');
+                showToast(`${pubLabel} tidak boleh sama dengan ADMIN_KEY.`, 'error');
                 return;
             }
         }
@@ -1847,10 +1869,10 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                                     type="button"
                                                     onClick={() => {
                                                         setBackendProvider(pid);
-                                                        if (pid === 'gas') {
+                                                        if (usesDualKeyProvider(pid)) {
                                                             const pub = cloudPublicKey.trim() || generatePsbPublicKey();
                                                             if (!cloudPublicKey.trim()) setCloudPublicKey(pub);
-                                                            if (!cloudAdminKey.trim()) setCloudAdminKey(generatePsbAdminKey(pub));
+                                                            if (!cloudAdminKey.trim() || cloudAdminKey.trim() === pub) setCloudAdminKey(generatePsbAdminKey(pub));
                                                         }
                                                         setCloudTestResult(null);
                                                     }}
@@ -1930,16 +1952,34 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                     </div>
                                 )}
 
-                                {backendProvider === 'gas' && (
+                                {(backendProvider === 'cloudflare_d1' || backendProvider === 'cloudflare_r2') && cloudApiKey.trim() !== '' && (
+                                    <div className="p-2.5 rounded-lg border border-amber-200 bg-amber-50/80 flex flex-wrap items-center justify-between gap-2 text-[10px] text-amber-950">
+                                        <span className="flex-1 min-w-[160px] leading-snug">
+                                            <strong>Token Worker Lama (<code>API_KEY</code>) terdeteksi.</strong> Setelah deploy Worker v1 (Dual Key), Anda dapat menghapusnya.
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setCloudApiKey('');
+                                                setCloudTestResult(null);
+                                            }}
+                                            className="px-2 py-0.5 rounded bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 shrink-0 cursor-pointer"
+                                        >
+                                            Hapus Key Lama
+                                        </button>
+                                    </div>
+                                )}
+
+                                {usesDualKeyProvider(backendProvider) && (
                                     <div className="p-2.5 rounded-lg border border-teal-200 bg-teal-50/60 space-y-2.5">
                                         <div className="font-bold text-teal-950 text-[11px] flex items-center gap-1">
                                             <i className="bi bi-shield-lock-fill text-teal-700"></i>
-                                            <span>Kunci Keamanan GAS (Publik &amp; Admin)</span>
+                                            <span>Kunci Keamanan {backendProvider === 'gas' ? 'GAS' : 'Cloudflare Worker'} (Publik &amp; Admin)</span>
                                         </div>
                                         <div>
                                             <div className="flex items-center justify-between mb-1">
                                                 <label className="font-bold text-gray-700 text-[10px] uppercase">
-                                                    Kunci Kirim Publik (PUBLIC_KEY)
+                                                    Kunci Kirim Publik ({backendProvider === 'gas' ? 'PUBLIC_KEY' : 'PUBLIC_WRITE_KEY'})
                                                 </label>
                                                 <button
                                                     type="button"
@@ -1967,7 +2007,9 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                                 className="w-full border border-gray-300 rounded-lg p-2 font-mono text-xs bg-white focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-hidden"
                                             />
                                             <p className="text-[10px] text-gray-600 mt-1 leading-snug">
-                                                Tertanam di HTML formulir (<strong>bukan rahasia</strong> — anti-penyalahgunaan &amp; rotasi). Jika diubah, wajib salin script baru &amp; terbitkan ulang formulir.
+                                                {backendProvider === 'gas'
+                                                    ? <>Tertanam di HTML formulir (<strong>bukan rahasia</strong> — anti-penyalahgunaan &amp; rotasi). Jika diubah, wajib salin script baru &amp; terbitkan ulang formulir.</>
+                                                    : <>Tertanam di HTML formulir (<strong>bukan rahasia</strong> — hanya untuk POST pendaftaran). Wajib dipasang sebagai Secret <code>PUBLIC_WRITE_KEY</code> di Cloudflare Worker.</>}
                                             </p>
                                         </div>
                                         <div>
@@ -2007,7 +2049,7 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                                 </button>
                                             </div>
                                             <p className="text-[10px] text-rose-800 mt-1 leading-snug">
-                                                <strong>RAHASIA lokal Admin saja:</strong> Tidak pernah masuk ke file HTML formulir. Wajib untuk tarik data &amp; baca lampiran.
+                                                <strong>RAHASIA lokal Admin saja:</strong> Tidak pernah masuk ke file HTML formulir. Wajib untuk tarik data &amp; baca/hapus lampiran privat.
                                             </p>
                                         </div>
                                     </div>
@@ -2084,37 +2126,37 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                                     </div>
                                                     <ol className="list-decimal pl-4 space-y-1 text-gray-700">
                                                         <li>Di Google Spreadsheet panitia, buka <strong>Ekstensi &gt; Apps Script</strong>, hapus isi <code>Code.gs</code>, lalu tempel kode v3.1 di bawah.</li>
-                                                        <li><strong>Folder Otomatis Per Tahun:</strong> Setiap pendaftar mengunggah dokumen, GAS otomatis membuat &amp; mengelompokkan ke folder <code>berkas-psb-&lt;tahun-ajaran&gt;</code> (baik di Drive utama maupun di dalam Folder Induk jika link foldernya diisi di atas).</li>
-                                                        <li>Anda juga bebas membuat Spreadsheet &amp; URL GAS baru di tahun ajaran berikutnya bila ingin memisahkan file Sheet-nya.</li>
+                                                        <li><strong>1 Link GAS Bisa Lintas Tahun:</strong> Setiap pendaftar masuk, tab Google Sheets otomatis diberi penanda tahun (mis. <code>Pendaftar MTs (2026-2027)</code>) dan berkasnya dikelompokkan ke folder <code>berkas-psb-&lt;tahun-ajaran&gt;</code>. Anda cukup pakai 1 link <code>/exec</code> yang sama untuk tahun-tahun berikutnya (membuat Spreadsheet baru hanya opsional bila ingin file terpisah).</li>
                                                         <li>Klik <strong>Deploy &gt; Deployment Baru &gt; Aplikasi Web</strong> &gt; Akses: <strong>Siapa Saja (Anyone)</strong>, lalu salin URL <code>/exec</code>.</li>
                                                         <li>Bila memperbarui isi <code>Code.gs</code>, wajib deploy via <strong>Deploy &gt; Manage deployments (Kelola Deployment) &gt; Edit &gt; Version: New version</strong>, lalu terbitkan ulang formulir HTML.</li>
                                                     </ol>
                                                 </div>
                                             ) : backendProvider === 'cloudflare_d1' ? (
                                                 <div className="bg-teal-50/60 p-2.5 rounded-lg border border-teal-200/70 text-[11px] text-teal-950 space-y-1.5">
-                                                    <div className="font-bold text-teal-900 text-xs">Panduan Cloudflare Workers (D1 + R2):</div>
+                                                    <div className="font-bold text-teal-900 text-xs">Panduan Cloudflare Workers D1 + R2 (Terharden v1):</div>
                                                     <ol className="list-decimal pl-4 space-y-1 text-gray-700">
-                                                        <li>Buat <strong>D1 Database</strong> (<code>db_psb</code>) dan jalankan query SQL di baris atas kode Worker.</li>
-                                                        <li>Buat <strong>R2 Bucket</strong> (<code>psb-berkas</code>) untuk menyimpan lampiran foto/PDF pendaftar.</li>
-                                                        <li>Di Worker Settings &gt; Bindings, pasang <code>DB</code> ke D1 dan <code>R2_BUCKET</code> ke R2 Bucket.</li>
-                                                        <li>Deploy Worker lalu tempel URL <code>*.workers.dev</code> ke kolom endpoint di atas.</li>
+                                                        <li>Buat <strong>D1 Database</strong> (<code>db_psb</code>) dan jalankan query SQL <code>CREATE TABLE psb_submissions</code> di bagian atas kode Worker.</li>
+                                                        <li>Buat <strong>R2 Bucket</strong> (biarkan <strong>Privat</strong>, misal <code>psb-berkas</code> — tanpa Public Access).</li>
+                                                        <li>Di Worker Settings &gt; Bindings &amp; Variables: pasang D1 <code>DB</code>, R2 <code>R2_BUCKET</code>, Secret <code>PUBLIC_WRITE_KEY</code> &amp; <code>ADMIN_KEY</code> (dari kolom di atas), serta opsional <code>RATE_LIMITER</code>.</li>
+                                                        <li>Deploy Worker lalu tempel URL <code>*.workers.dev</code> di atas, simpan konfigurasi, &amp; terbitkan ulang formulir HTML.</li>
                                                     </ol>
                                                 </div>
                                             ) : backendProvider === 'cloudflare_r2' ? (
                                                 <div className="bg-teal-50/60 p-2.5 rounded-lg border border-teal-200/70 text-[11px] text-teal-950 space-y-1.5">
-                                                    <div className="font-bold text-teal-900 text-xs">Panduan Cloudflare Workers (R2 Only):</div>
+                                                    <div className="font-bold text-teal-900 text-xs">Panduan Cloudflare Workers R2 Only (Terharden v1):</div>
                                                     <ol className="list-decimal pl-4 space-y-1 text-gray-700">
-                                                        <li>Buat 1 <strong>R2 Bucket</strong> baru di Cloudflare Dashboard (Gratis 10 GB/bulan).</li>
-                                                        <li>Buat Worker, tempel kode di bawah, lalu pasang binding <code>R2_BUCKET</code> ke bucket tersebut.</li>
-                                                        <li>Deploy Worker dan salin URL <code>*.workers.dev</code> ke kolom endpoint di atas.</li>
+                                                        <li>Buat 1 <strong>R2 Bucket</strong> baru di Cloudflare Dashboard (biarkan <strong>Privat</strong>, tanpa r2.dev).</li>
+                                                        <li>Buat Worker, tempel kode di bawah, lalu pasang binding R2 <code>R2_BUCKET</code>, Secret <code>PUBLIC_WRITE_KEY</code> &amp; <code>ADMIN_KEY</code> (berbeda satu sama lain), serta opsional <code>RATE_LIMITER</code>.</li>
+                                                        <li>Deploy Worker, salin URL <code>*.workers.dev</code> ke kolom di atas, simpan konfigurasi, &amp; terbitkan ulang formulir HTML.</li>
                                                     </ol>
                                                 </div>
                                             ) : (
                                                 <div className="bg-teal-50/60 p-2.5 rounded-lg border border-teal-200/70 text-[11px] text-teal-950 space-y-1.5">
-                                                    <div className="font-bold text-teal-900 text-xs">Panduan Supabase PostgreSQL + Storage:</div>
+                                                    <div className="font-bold text-teal-900 text-xs">Panduan Supabase PostgreSQL + Storage Privat (v2):</div>
                                                     <ol className="list-decimal pl-4 space-y-1 text-gray-700">
-                                                        <li>Buka Project Supabase &gt; <strong>SQL Editor</strong> &gt; jalankan script SQL di bawah untuk membuat tabel <code>psb_submissions</code> &amp; bucket <code>psb-berkas</code>.</li>
-                                                        <li>Buka <strong>Project Settings &gt; API</strong>, salin Project URL &amp; <code>anon public</code> key ke kolom di atas.</li>
+                                                        <li>Buka Project Supabase &gt; <strong>SQL Editor</strong> &gt; jalankan script SQL v2 di bawah untuk membuat tabel <code>psb_submissions</code>, rate limit, fungsi <code>psb_schema_version</code>, dan bucket privat <code>psb-berkas</code>.</li>
+                                                        <li>Buka <strong>Authentication &gt; Settings</strong> &gt; matikan <em>Allow new users to sign up</em>, lalu buat akun panitia di <strong>Authentication &gt; Users &gt; Add user</strong> (login dilakukan di modal Koneksi Cloud PSB).</li>
+                                                        <li>Buka <strong>Project Settings &gt; API</strong>, salin Project URL &amp; <code>sb_publishable_...</code> / <code>anon public</code> key ke kolom di atas (jangan pernah pakai <code>sb_secret_</code>).</li>
                                                     </ol>
                                                 </div>
                                             )}

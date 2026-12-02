@@ -8,6 +8,10 @@ import { mergePortalConfig } from './portalGasService';
 import { decryptBytesSym, E2EE_CHANGED_EVENT, encryptBytesSym, ensureDeviceVaultHydrated, isDeviceUnlockedForConfig, tryParseE2eeEnvelope } from './e2eeService';
 import { sanitizePendaftar } from '../utils/sanitizePendaftar';
 import { mergeSyncedUserCredentials, sanitizeUserForExternalSync } from './authService';
+import {
+    mergeSettingsPreservingLocalSecrets,
+    sanitizeSettingsForExternalSync,
+} from '../utils/secretSanitizer';
 
 const MASTER_FILENAME = 'master_data.json';
 const MASTER_CONFIG_FILENAME = 'master_config.json';
@@ -565,6 +569,9 @@ export const uploadStaffChanges = async (config: CloudSyncConfig, username: stri
     if (Array.isArray(data.users)) {
         data.users = data.users.map((u: any) => sanitizeUserForExternalSync(u, e2eeSyncEnabled));
     }
+    if (Array.isArray(data.settings)) {
+        data.settings = data.settings.map((s: any) => sanitizeSettingsForExternalSync(s));
+    }
 
     const compressedBuffer = await compressData(
         payload,
@@ -741,16 +748,8 @@ export const downloadAndMergeMaster = async (
                         const lSettings = localSettings[0];
                         if (getTime(mSettings.lastModified) >= getTime(lSettings.lastModified)) {
                             const { id: _, ...rest } = mSettings;
-                            if (lSettings.cloudSyncConfig) {
-                                rest.cloudSyncConfig = {
-                                    ...(rest.cloudSyncConfig || {}),
-                                    ...lSettings.cloudSyncConfig
-                                };
-                            }
-                            if (rest.portalConfig || lSettings.portalConfig) {
-                                rest.portalConfig = mergePortalConfig(rest.portalConfig, lSettings.portalConfig);
-                            }
-                            await db.settings.update(lSettings.id!, rest);
+                            const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
+                            await db.settings.update(lSettings.id!, mergedSettings);
                         }
                     } else {
                         await db.settings.add(mSettings);
@@ -1055,16 +1054,8 @@ export const processInboxFile = async (
                         const local = localSettings[0];
                         if (getTime(incomingSettings.lastModified) > getTime(local.lastModified)) {
                             const { id: _, ...rest } = incomingSettings;
-                            if (local.cloudSyncConfig) {
-                                rest.cloudSyncConfig = {
-                                    ...(rest.cloudSyncConfig || {}),
-                                    ...local.cloudSyncConfig
-                                };
-                            }
-                            if (rest.portalConfig || local.portalConfig) {
-                                rest.portalConfig = mergePortalConfig(rest.portalConfig, local.portalConfig);
-                            }
-                            stagedSettingsUpdate = { id: local.id!, data: rest, isNew: false };
+                            const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, local, mergePortalConfig);
+                            stagedSettingsUpdate = { id: local.id!, data: mergedSettings, isNew: false };
                         }
                     } else {
                         stagedSettingsUpdate = { data: incomingSettings, isNew: true };
@@ -1132,6 +1123,9 @@ export const getPendingChangesCount = async (config: CloudSyncConfig) => {
 };
 
 export const publishMasterData = async (config: CloudSyncConfig) => {
+    const settingsRows = await db.settings.toArray();
+    const sanitizedSettingsRows = settingsRows.map((s) => sanitizeSettingsForExternalSync(s));
+
     const masterData = {
         timestamp: new Date().toISOString(),
         santri: await db.santri.toArray(),
@@ -1173,17 +1167,16 @@ export const publishMasterData = async (config: CloudSyncConfig) => {
         warehouses: await db.warehouses.toArray(),
         stockTransfers: await db.stockTransfers.toArray(),
         digitalAssets: await db.digitalAssets.toArray(),
-        settings: await db.settings.toArray()
+        settings: sanitizedSettingsRows
     };
 
-    const settingsRows = await db.settings.toArray();
     const e2eeMeta = settingsRows[0]?.e2eeConfig;
     const e2eeSyncEnabled = Boolean(e2eeMeta?.enabled && e2eeMeta?.modules?.sync);
 
     const masterConfig = {
         timestamp: new Date().toISOString(),
         users: (await db.users.toArray()).map((u) => sanitizeUserForExternalSync(u, e2eeSyncEnabled)),
-        settings: settingsRows
+        settings: sanitizedSettingsRows
     };
 
     // UPDATE: Compress Data (and encrypt if E2EE sync enabled) before Upload
@@ -1353,20 +1346,16 @@ export const updateAccountFromCloud = async (
             const cloudSettings = data.settings[0];
             
             if (localSettings.length > 0) {
-                // Ensure we preserve the pairing info on the local spoke device
-                const localPaired = localSettings[0]?.cloudSyncConfig?.firebasePairedTenantId || config.firebasePairedTenantId;
                 const { id, ...rest } = cloudSettings;
-                if (localPaired) {
-                    rest.cloudSyncConfig = {
-                        ...(rest.cloudSyncConfig || {}),
-                        firebasePairedTenantId: localPaired,
-                        provider: 'firebase'
+                const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, localSettings[0], mergePortalConfig);
+                if (!mergedSettings.cloudSyncConfig?.firebasePairedTenantId && config.firebasePairedTenantId) {
+                    mergedSettings.cloudSyncConfig = {
+                        ...(mergedSettings.cloudSyncConfig || {}),
+                        firebasePairedTenantId: config.firebasePairedTenantId,
+                        provider: mergedSettings.cloudSyncConfig?.provider || config.provider || 'firebase',
                     };
                 }
-                if (rest.portalConfig || localSettings[0].portalConfig) {
-                    rest.portalConfig = mergePortalConfig(rest.portalConfig, localSettings[0].portalConfig);
-                }
-                await db.settings.update(localSettings[0].id!, rest);
+                await db.settings.update(localSettings[0].id!, mergedSettings);
             } else {
                 await db.settings.add(cloudSettings);
             }

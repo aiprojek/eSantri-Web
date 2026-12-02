@@ -736,7 +736,7 @@ export const raporPanduan: PanduanSectionData = {
             content: (
                 <div className="space-y-4 text-sm">
                     <p className="text-gray-700 leading-relaxed">
-                        Ekosistem formulir eksternal Rapor terintegrasi penuh dari hulu ke hilir menggunakan <strong>1 Endpoint Cloud Universal</strong> (bebas memilih <strong>Google Apps Script v3.1</strong>, <strong>Cloudflare D1</strong>, <strong>Supabase PostgreSQL</strong>, atau <strong>Cloudflare R2</strong>) untuk seluruh rombel &amp; template, <strong>Portal Audit Tanpa Login (.html)</strong>, hingga penarikan kembali nilai ke aplikasi cukup <strong>1 klik</strong>.
+                        Ekosistem formulir eksternal Rapor terintegrasi penuh dari hulu ke hilir menggunakan <strong>1 Endpoint Cloud Universal</strong> (bebas memilih <strong>Google Apps Script v4</strong>, <strong>Cloudflare D1</strong>, <strong>Supabase PostgreSQL</strong>, atau <strong>Cloudflare R2</strong>) untuk seluruh rombel &amp; template, <strong>Portal Audit Tanpa Login (.html)</strong>, hingga penarikan kembali nilai ke aplikasi cukup <strong>1 klik</strong> (serta mendukung <strong>E2EE Modul Rapor</strong> penuh).
                     </p>
 
                     {/* 1. Setup 1x Cloud Terpadu & Universal Architecture */}
@@ -755,8 +755,8 @@ export const raporPanduan: PanduanSectionData = {
                             <li><strong>Panduan Setup Ringkas 4 Pilihan Backend (Skrip Sudah Tersedia di Tombol &quot;Lihat Kode Setup&quot;):</strong>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1.5">
                                     <div className="p-2 bg-white rounded-lg border border-teal-200 space-y-0.5">
-                                        <strong className="text-teal-900 block">A. Google Apps Script (GAS v3.1)</strong>
-                                        <p className="text-gray-600">Tempel skrip v3.1 di <em>Extensions &gt; Apps Script</em> pada 1 Google Spreadsheet, lalu Deploy sebagai <em>Web App</em> (Execute as: <strong>Me</strong>, Access: <strong>Anyone</strong>). Otomatis memecah tab per rombel &amp; template serta mendukung baca koreksi manual di Sheet dan aksi <em>Purge</em>. <em>Tips:</em> Jika suatu saat memperbarui skrip GAS, jangan buat deployment baru &mdash; cukup buka <strong>Deploy &gt; Manage Deployments &gt; Edit &gt; Version: New version &gt; Deploy</strong> agar URL <code>/exec</code> tetap sama selamanya.</p>
+                                        <strong className="text-teal-900 block">A. Google Apps Script (GAS v4)</strong>
+                                        <p className="text-gray-600">Tempel skrip v4 di <em>Extensions &gt; Apps Script</em> pada 1 Google Spreadsheet, lalu Deploy sebagai <em>Web App</em> (Execute as: <strong>Me</strong>, Access: <strong>Anyone</strong>). Otomatis memecah tab per rombel &amp; template, mendukung <code>ADMIN_KEY</code>/<code>PUBLIC_KEY</code>, baca koreksi manual di Sheet, dan aksi <em>Purge</em>. Saat memperbarui skrip GAS, pilih <strong>Deploy &gt; Manage Deployments &gt; Edit &gt; Version: New version &gt; Deploy</strong> agar URL <code>/exec</code> tetap sama selamanya.</p>
                                     </div>
                                     <div className="p-2 bg-white rounded-lg border border-cyan-200 space-y-0.5">
                                         <strong className="text-cyan-900 block">B. Cloudflare Workers + D1 (SQLite Edge)</strong>
@@ -834,10 +834,10 @@ export const raporPanduan: PanduanSectionData = {
                             </div>
                             <div className="pt-1 border-t border-blue-100">
                                 <i className="bi bi-arrow-left-right text-teal-600 mr-1"></i>
-                                <strong>Sinkronisasi Dua Arah &amp; Hapus Bersih (Aplikasi &harr; Cloud Backend &harr; HTML):</strong>
+                                <strong>Sinkronisasi Dua Arah, E2EE Nilai &amp; Karantina Plaintext (Aplikasi &harr; Cloud Backend &harr; HTML):</strong>
                                 <ul className="list-disc pl-4 mt-0.5 space-y-0.5 text-gray-600">
-                                    <li><strong>Revisi dari Tab Input Nilai:</strong> Saat Wali Kelas/Admin mengubah atau mengosongkan nilai lalu klik <strong>Simpan Nilai</strong>, perubahan tersebut <strong>otomatis dikirim balik (Auto-Push) ke Cloud Backend aktif</strong> (GAS / D1 / Supabase / R2) sehingga Portal Audit ikut mutakhir (tersedia juga tombol manual <strong>Kirim</strong> bila sebelumnya menginput saat <em>offline</em>).</li>
-                                    <li><strong>Revisi dari File HTML Ledger:</strong> Buka file HTML &rarr; klik <strong>Muat Cloud</strong> &rarr; perbaiki atau kosongkan nilai &rarr; klik <strong>Kirim Nilai</strong>, lalu klik <strong>Tarik Nilai dari Cloud</strong> di aplikasi (selama rapor rombel belum berstatus <em>Disahkan &amp; Terkunci</em>).</li>
+                                    <li><strong>Revisi &amp; Auto-Push E2EE dari Tab Input Nilai:</strong> Saat Wali Kelas/Admin mengubah atau mengosongkan nilai lalu klik <strong>Simpan Nilai</strong>, perubahan tersebut <strong>otomatis dikirim balik (Auto-Push) ke Cloud Backend aktif</strong> (otomatis terenkripsi E2EE bila modul Rapor diaktifkan) sehingga Portal Audit ikut mutakhir.</li>
+                                    <li><strong>Form HTML Ledger &amp; Karantina Plaintext:</strong> Bila <strong>E2EE Modul Rapor</strong> aktif, Form HTML mengenkripsi nilai secara hibrida (<code>RSA-OAEP + AES-GCM</code> + verifikasi <em>fingerprint</em>) sebelum mengirim ke cloud/WA. Kiriman <em>plaintext</em> dari form lama ditolak otomatis dan masuk daftar <strong>Karantina Plaintext</strong> saat <em>Tarik Nilai / Import WA</em> untuk ditinjau terlebih dahulu.</li>
                                     <li><strong>Hapus Arsip Rapor:</strong> Menghapus data rapor santri di tab <em>Review Data</em> otomatis ikut membersihkan baris santri tersebut pada Cloud Backend yang terhubung.</li>
                                 </ul>
                             </div>

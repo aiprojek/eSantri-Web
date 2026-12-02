@@ -4,6 +4,7 @@ import {
     deleteCloudBerkas,
     detectBerkasProvider,
     fetchBerkas,
+    isBerkasProviderSupported,
     PermanentBerkasFetchError,
     runWithConcurrency,
     UNSUPPORTED_PROVIDER_BERKAS_MESSAGE,
@@ -163,27 +164,190 @@ describe('psbBerkasFetcher (Butir 3.2)', () => {
         expect(res.sumber).toBe('firebase');
     });
 
-    it('throws UnsupportedProviderBerkasError for cloudflare_d1, cloudflare_r2, and supabase without fetching public URL', async () => {
-        const mockFetch = vi.fn() as unknown as typeof fetch;
+    it('fetches and deletes private Cloudflare R2 files via Worker ADMIN_KEY with strict origin pinning and no 401 retry', async () => {
+        expect(isBerkasProviderSupported('cloudflare_d1')).toBe(true);
+        expect(isBerkasProviderSupported('cloudflare_r2')).toBe(true);
+        expect(isBerkasProviderSupported('supabase')).toBe(true);
+        expect(detectBerkasProvider('https://worker.example.com/?action=file&key=berkas/kk.pdf')).toBe('cloudflare_d1');
+        expect(detectBerkasProvider('berkas/2026/kk.pdf', { psbConfig: basePsbConfig({ backendProvider: 'cloudflare_r2' }) })).toBe('cloudflare_r2');
 
-        for (const provider of ['cloudflare_d1', 'cloudflare_r2', 'supabase'] as const) {
-            await expect(
-                fetchBerkas('https://worker.example.com/?action=file&key=berkas/kk.pdf', {
-                    psbConfig: basePsbConfig({ backendProvider: provider }),
-                    sumberOverride: provider,
-                    fetchImpl: mockFetch,
-                })
-            ).rejects.toSatisfy(
-                (err: unknown) =>
-                    err instanceof UnsupportedProviderBerkasError &&
-                    err.message === UNSUPPORTED_PROVIDER_BERKAS_MESSAGE
-            );
-        }
+        const cfConfig = basePsbConfig({
+            backendProvider: 'cloudflare_r2',
+            googleScriptUrl: 'https://worker.example.com',
+            cloudPublicKey: 'pub_test_key_public_only',
+            cloudAdminKey: 'adm_test_secret_admin_key_for_cf_worker_32ch',
+        });
 
-        expect(mockFetch).not.toHaveBeenCalled();
+        const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+            const headers = (init?.headers || {}) as Record<string, string>;
+            expect(headers['X-Admin-Key']).toBe('adm_test_secret_admin_key_for_cf_worker_32ch');
+            if (url.includes('action=file')) {
+                expect(init?.method).toBe('GET');
+                expect(url).toBe('https://worker.example.com?action=file&key=berkas%2F2026%2Fkk.pdf');
+                return new Response(PDF_BYTES, {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/pdf' },
+                });
+            }
+            if (url.includes('action=deleteFile')) {
+                expect(init?.method).toBe('POST');
+                const parsed = JSON.parse(String(init?.body || '{}'));
+                expect(parsed.action).toBe('deleteFile');
+                expect(parsed.key).toBe('berkas/2026/kk.pdf');
+                return new Response(JSON.stringify({ result: 'success', deletedKey: 'berkas/2026/kk.pdf' }), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            }
+            throw new Error(`Unexpected URL: ${url}`);
+        }) as unknown as typeof fetch;
+
+        const fetched = await fetchBerkas('https://worker.example.com/?action=file&key=berkas/2026/kk.pdf', {
+            psbConfig: cfConfig,
+            fetchImpl: fetchSpy,
+            baseBackoffMs: 0,
+        });
+        expect(fetched.mime).toBe('application/pdf');
+        expect(fetched.sumber).toBe('cloudflare_r2');
+        expect(fetched.sha256).toBe(await computeSha256Hex(PDF_BYTES));
+
+        const deleted = await deleteCloudBerkas('berkas/2026/kk.pdf', {
+            psbConfig: cfConfig,
+            fetchImpl: fetchSpy,
+            baseBackoffMs: 0,
+        });
+        expect(deleted).toEqual({
+            deleted: true,
+            provider: 'cloudflare_r2',
+            fileId: 'berkas/2026/kk.pdf',
+        });
+
+        // Origin mismatch MUST fail before calling fetch
+        const mismatchFetch = vi.fn() as unknown as typeof fetch;
+        await expect(
+            fetchBerkas('https://evil.example.com/?action=file&key=berkas/2026/kk.pdf', {
+                psbConfig: cfConfig,
+                fetchImpl: mismatchFetch,
+                baseBackoffMs: 0,
+            })
+        ).rejects.toSatisfy(
+            (err: unknown) => err instanceof PermanentBerkasFetchError && err.code === 'ORIGIN_MISMATCH'
+        );
+        await expect(
+            deleteCloudBerkas('https://evil.example.com/?action=file&key=berkas/2026/kk.pdf', {
+                psbConfig: cfConfig,
+                fetchImpl: mismatchFetch,
+                baseBackoffMs: 0,
+            })
+        ).rejects.toSatisfy(
+            (err: unknown) => err instanceof PermanentBerkasFetchError && err.code === 'ORIGIN_MISMATCH'
+        );
+        expect(mismatchFetch).not.toHaveBeenCalled();
+
+        // HTTP 401 must throw PermanentBerkasFetchError immediately without retrying 3 times
+        const unauthFetch = vi.fn(async () => new Response('Unauthorized', { status: 401 })) as unknown as typeof fetch;
+        await expect(
+            fetchBerkas('berkas/2026/kk.pdf', {
+                psbConfig: cfConfig,
+                fetchImpl: unauthFetch,
+                baseBackoffMs: 0,
+            })
+        ).rejects.toSatisfy(
+            (err: unknown) => err instanceof PermanentBerkasFetchError && err.code === 'CF_UNAUTHORIZED'
+        );
+        expect(unauthFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('fetches and deletes private Supabase Storage files using Admin JWT, rewrites /public/ -> /authenticated/, and blocks sb_secret_', async () => {
         expect(
-            detectBerkasProvider('https://xyz.supabase.co/storage/v1/object/public/psb-berkas/kk.pdf')
+            detectBerkasProvider('https://xyz.supabase.co/storage/v1/object/public/psb-berkas/2026/kk.pdf')
         ).toBe('supabase');
+
+        const sbConfig = basePsbConfig({
+            backendProvider: 'supabase',
+            googleScriptUrl: 'https://xyz.supabase.co/rest/v1/psb_submissions',
+            cloudApiKey: 'sb_publishable_test_key_only',
+            cloudAdminKey: undefined,
+            supabaseBucket: 'psb-berkas',
+        });
+        const adminJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYXV0aGVudGljYXRlZCJ9.sig';
+
+        const sbFetch = vi.fn(async (url: string, init?: RequestInit) => {
+            const headers = (init?.headers || {}) as Record<string, string>;
+            expect(headers['apikey']).toBe('sb_publishable_test_key_only');
+            expect(headers['Authorization']).toBe(`Bearer ${adminJwt}`);
+            if (init?.method === 'GET') {
+                expect(url).toBe('https://xyz.supabase.co/storage/v1/object/authenticated/psb-berkas/2026/kk.pdf');
+                return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } });
+            }
+            if (init?.method === 'DELETE') {
+                expect(url).toBe('https://xyz.supabase.co/storage/v1/object/psb-berkas/2026/kk.pdf');
+                return new Response(JSON.stringify([{ name: '2026/kk.pdf' }]), { status: 200 });
+            }
+            throw new Error(`Unexpected Supabase call: ${init?.method} ${url}`);
+        }) as unknown as typeof fetch;
+
+        const fetched = await fetchBerkas(
+            'https://xyz.supabase.co/storage/v1/object/public/psb-berkas/2026/kk.pdf',
+            {
+                psbConfig: sbConfig,
+                supabaseAdminJwt: adminJwt,
+                fetchImpl: sbFetch,
+                baseBackoffMs: 0,
+            }
+        );
+        expect(fetched.mime).toBe('image/png');
+        expect(fetched.sumber).toBe('supabase');
+
+        const deleted = await deleteCloudBerkas(
+            'https://xyz.supabase.co/storage/v1/object/authenticated/psb-berkas/2026/kk.pdf',
+            {
+                psbConfig: sbConfig,
+                supabaseAdminJwt: adminJwt,
+                fetchImpl: sbFetch,
+                baseBackoffMs: 0,
+            }
+        );
+        expect(deleted).toEqual({
+            deleted: true,
+            provider: 'supabase',
+            fileId: 'psb-berkas/2026/kk.pdf',
+        });
+
+        // Block sb_secret_, missing JWT, and origin mismatch before any network call
+        const neverCalledFetch = vi.fn() as unknown as typeof fetch;
+        await expect(
+            fetchBerkas('https://xyz.supabase.co/storage/v1/object/authenticated/psb-berkas/2026/kk.pdf', {
+                psbConfig: { ...sbConfig, cloudApiKey: 'sb_secret_forbidden_key' },
+                supabaseAdminJwt: adminJwt,
+                fetchImpl: neverCalledFetch,
+                baseBackoffMs: 0,
+            })
+        ).rejects.toSatisfy(
+            (err: unknown) => err instanceof PermanentBerkasFetchError && err.code === 'SUPABASE_SECRET_KEY_FORBIDDEN'
+        );
+
+        await expect(
+            fetchBerkas('https://xyz.supabase.co/storage/v1/object/authenticated/psb-berkas/2026/kk.pdf', {
+                psbConfig: sbConfig,
+                fetchImpl: neverCalledFetch,
+                baseBackoffMs: 0,
+            })
+        ).rejects.toSatisfy(
+            (err: unknown) => err instanceof PermanentBerkasFetchError && err.code === 'SUPABASE_AUTH_REQUIRED'
+        );
+
+        await expect(
+            fetchBerkas('https://attacker.supabase.co/storage/v1/object/authenticated/psb-berkas/2026/kk.pdf', {
+                psbConfig: sbConfig,
+                supabaseAdminJwt: adminJwt,
+                fetchImpl: neverCalledFetch,
+                baseBackoffMs: 0,
+            })
+        ).rejects.toSatisfy(
+            (err: unknown) => err instanceof PermanentBerkasFetchError && err.code === 'ORIGIN_MISMATCH'
+        );
+        expect(neverCalledFetch).not.toHaveBeenCalled();
     });
 
     it('limits parallel downloads via runWithConcurrency', async () => {
@@ -256,7 +420,7 @@ describe('psbBerkasFetcher (Butir 3.2)', () => {
         expect(deniedFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('deletes Firebase Storage file with retry and rejects unsupported providers in deleteCloudBerkas', async () => {
+    it('deletes Firebase Storage file with retry and rejects unknown providers in deleteCloudBerkas', async () => {
         let attempts = 0;
         const deletedRefs: string[] = [];
         const res = await deleteCloudBerkas(
@@ -279,13 +443,15 @@ describe('psbBerkasFetcher (Butir 3.2)', () => {
         expect(res).toEqual({ deleted: true, provider: 'firebase' });
         expect(deletedRefs).toHaveLength(1);
 
-        for (const provider of ['cloudflare_d1', 'cloudflare_r2', 'supabase'] as const) {
-            await expect(
-                deleteCloudBerkas('https://worker.example.com/?action=file&key=berkas/kk.pdf', {
-                    psbConfig: basePsbConfig({ backendProvider: provider }),
-                    sumberOverride: provider,
-                })
-            ).rejects.toBeInstanceOf(UnsupportedProviderBerkasError);
-        }
+        await expect(
+            deleteCloudBerkas('https://unknown.example.com/file.pdf', {
+                psbConfig: basePsbConfig(),
+                sumberOverride: 'unknown_provider' as any,
+            })
+        ).rejects.toSatisfy(
+            (err: unknown) =>
+                err instanceof UnsupportedProviderBerkasError &&
+                err.message === UNSUPPORTED_PROVIDER_BERKAS_MESSAGE
+        );
     });
 });

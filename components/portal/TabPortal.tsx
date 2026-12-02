@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
 import { PondokSettings, PortalConfig, PortalContact, PortalAnnouncementPost, PortalProvider } from '../../types';
 import { useAppContext } from '../../AppContext';
 import { SectionCard } from '../common/SectionCard';
 import {
+    clearPortalSupabaseProbeCache,
     encodePortalKey,
     getPortalGasScriptV2,
     getPortalCloudflareWorkerScript,
@@ -16,7 +17,14 @@ import {
 import { downloadStandalonePortalHtml } from '../../utils/portalStandaloneGenerator';
 import { auth, isFirebaseClientConfigReady } from '../../firebase';
 import { extractDriveFolderId } from '../psb/utils/psbUtils';
-import { generatePsbAdminKey, generatePsbPublicKey } from '../../services/psbCloudService';
+import {
+    generatePsbAdminKey,
+    generatePsbPublicKey,
+    getPsbSupabaseAdminSession,
+    isSupabaseSecretKey,
+    signInPsbSupabaseAdmin,
+    signOutPsbSupabaseAdmin,
+} from '../../services/psbCloudService';
 import { generatePortalPin, normalizePortalPin } from '../../services/e2eeService';
 
 interface TabPortalProps {
@@ -72,10 +80,22 @@ export const TabPortal: React.FC<TabPortalProps> = ({
     const [isSaving, setIsSaving] = useState(false);
     const [showApiKey, setShowApiKey] = useState(false);
     const [showAdminKey, setShowAdminKey] = useState(false);
+    const [showCfAdminKey, setShowCfAdminKey] = useState(false);
+    const [sbEmail, setSbEmail] = useState('');
+    const [sbPassword, setSbPassword] = useState('');
+    const [isSbAuthBusy, setIsSbAuthBusy] = useState(false);
+    const [sbAuthError, setSbAuthError] = useState<string | null>(null);
+    const [, setSbSessionTick] = useState(0);
     const [pinSearch, setPinSearch] = useState('');
     const [revealedPinIds, setRevealedPinIds] = useState<Record<number, boolean>>({});
     const [showPinTable, setShowPinTable] = useState(false);
     const [isPublishingWithPin, setIsPublishingWithPin] = useState(false);
+
+    useEffect(() => {
+        const handler = () => setSbSessionTick((t) => t + 1);
+        window.addEventListener('esantri:psb-supabase-session-changed', handler);
+        return () => window.removeEventListener('esantri:psb-supabase-session-changed', handler);
+    }, []);
 
     const activeSantriList =
         useLiveQuery(
@@ -351,9 +371,15 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                 showToast('Isi URL Cloudflare Worker di form pengaturan terlebih dahulu.', 'error');
                 return;
             }
-            if (provider === 'supabase' && (!portalConfig.supabaseUrl?.trim() || !portalConfig.supabaseAnonKey?.trim())) {
-                showToast('Isi URL Supabase dan Public Anon Key di form pengaturan terlebih dahulu.', 'error');
-                return;
+            if (provider === 'supabase') {
+                if (!portalConfig.supabaseUrl?.trim() || !portalConfig.supabaseAnonKey?.trim()) {
+                    showToast('Isi URL Supabase dan Publishable / Anon Public Key di form pengaturan terlebih dahulu.', 'error');
+                    return;
+                }
+                if (isSupabaseSecretKey(portalConfig.supabaseAnonKey)) {
+                    showToast('Dilarang memasukkan sb_secret_ key! Gunakan Publishable / Anon Public Key.', 'error');
+                    return;
+                }
             }
             if (provider === 'firebase' && !isFirebaseClientConfigReady) {
                 showToast('Konfigurasi Firebase belum aktif. Atur project Firebase di Pengaturan > Sinkronisasi Cloud terlebih dahulu.', 'error');
@@ -381,9 +407,19 @@ export const TabPortal: React.FC<TabPortalProps> = ({
             showToast('Isi URL Cloudflare Worker terlebih dahulu.', 'error');
             return;
         }
-        if (provider === 'supabase' && (!portalConfig.supabaseUrl?.trim() || !portalConfig.supabaseAnonKey?.trim())) {
-            showToast('Isi URL Supabase dan Public Anon Key terlebih dahulu.', 'error');
+        if (provider === 'cloudflare' && !portalConfig.cloudflareApiKey?.trim()) {
+            showToast('Isi Kunci Admin Cloudflare Worker (ADMIN_KEY) terlebih dahulu sebelum sinkronisasi.', 'error');
             return;
+        }
+        if (provider === 'supabase') {
+            if (!portalConfig.supabaseUrl?.trim() || !portalConfig.supabaseAnonKey?.trim()) {
+                showToast('Isi URL Supabase dan Publishable / Anon Public Key terlebih dahulu.', 'error');
+                return;
+            }
+            if (isSupabaseSecretKey(portalConfig.supabaseAnonKey)) {
+                showToast('Dilarang memasukkan sb_secret_ key! Gunakan Publishable / Anon Public Key dan Login Admin Supabase.', 'error');
+                return;
+            }
         }
         if (provider === 'firebase' && (!isFirebaseClientConfigReady || (!localSettings.cloudSyncConfig?.firebasePairedTenantId?.trim() && !auth?.currentUser?.uid))) {
             showToast('Firebase belum terhubung / admin belum login Firebase Sync di Pengaturan > Sinkronisasi Cloud.', 'error');
@@ -785,8 +821,10 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                             <span className="font-bold">Catatan Keamanan E2EE Portal:</span>{' '}
                             {(portalConfig.provider || 'gas') === 'firebase' ? (
                                 <>Mode <strong>Firebase Firestore</strong> kini mengisolasi setiap santri pada dokumen individual terenkripsi (<code>entries/{'{hash}'}</code>) sehingga wali hanya mengunduh data anaknya sendiri.</>
-                            ) : ['supabase', 'standalone'].includes(portalConfig.provider || 'gas') ? (
-                                <>Penyedia <strong>{portalConfig.provider === 'supabase' ? 'Supabase REST' : 'HTML Mandiri Statis'}</strong> mengunduh daftar terenkripsi ke browser pengakses sebelum dicocokkan dengan kredensial santri. Meski dilindungi enkripsi AES-GCM &amp; PBKDF2 600.000 iterasi (v3), untuk isolasi server-side penuh gunakan <strong>GAS v2.0</strong>, <strong>Cloudflare Worker</strong>, atau <strong>Firebase</strong>.</>
+                            ) : (portalConfig.provider || 'gas') === 'supabase' ? (
+                                <>Mode <strong>Supabase SQL v2</strong> memverifikasi login via fungsi server (<code>login_santri_portal</code>) sehingga browser wali hanya menerima data anaknya sendiri. Pastikan skrip SQL v2 terbaru sudah dijalankan di SQL Editor Supabase.</>
+                            ) : (portalConfig.provider || 'gas') === 'standalone' ? (
+                                <>Mode <strong>HTML Mandiri Statis (Zero-Cloud)</strong> menyematkan daftar terenkripsi ke dalam file HTML statis sebelum dicocokkan di browser pengakses. Meski dilindungi enkripsi AES-GCM &amp; PBKDF2 600.000 iterasi (v3), untuk isolasi server-side penuh gunakan <strong>GAS v4</strong>, <strong>Cloudflare Worker v3</strong>, <strong>Supabase v2</strong>, atau <strong>Firebase</strong>.</>
                             ) : (
                                 <>Enkripsi <strong>PBKDF2 600.000 iterasi (v3) + AES-GCM</strong> aktif. Pastikan Anda menekan tombol <strong>Sinkronkan Sekarang</strong> (dan generate ulang HTML jika memakai mode mandiri) setelah mengaktifkan/memperbarui E2EE Portal.</>
                             )}
@@ -992,7 +1030,7 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                                     <i className="bi bi-lightning-charge-fill text-amber-600"></i>
-                                    Konfigurasi Cloudflare Pages &amp; Worker
+                                    Konfigurasi Cloudflare Pages &amp; Worker (Terharden v3)
                                 </span>
                                 {canWrite && (
                                     <button
@@ -1001,7 +1039,7 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                                         className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 transition-colors"
                                     >
                                         <i className="bi bi-file-code"></i>
-                                        Lihat Kode Worker Script (JS)
+                                        Lihat Kode Worker Script v3 (JS)
                                     </button>
                                 )}
                             </div>
@@ -1019,18 +1057,45 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        API Key Worker (Opsional)
-                                    </label>
-                                    <input
-                                        type="password"
-                                        value={portalConfig.cloudflareApiKey || ''}
-                                        onChange={(e) => handlePortalConfigChange('cloudflareApiKey', e.target.value)}
-                                        placeholder="Kunci rahasia X-API-Key"
-                                        className="app-input block w-full p-2.5 text-sm font-mono"
-                                    />
+                                    <div className="flex items-center justify-between mb-1">
+                                        <label className="block text-xs font-bold text-slate-700">
+                                            Kunci Admin Worker (<code>ADMIN_KEY</code> — Wajib)
+                                        </label>
+                                        {canWrite && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handlePortalConfigChange('cloudflareApiKey', generatePsbAdminKey())}
+                                                className="text-[11px] font-bold text-amber-700 hover:text-amber-900 bg-white border border-amber-300 px-2 py-0.5 rounded-md cursor-pointer"
+                                            >
+                                                <i className="bi bi-key-fill mr-1"></i>Acak Ulang
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="relative">
+                                        <input
+                                            type={canWrite && showCfAdminKey ? 'text' : 'password'}
+                                            value={portalConfig.cloudflareApiKey || ''}
+                                            readOnly={!canWrite}
+                                            onChange={(e) => handlePortalConfigChange('cloudflareApiKey', e.target.value)}
+                                            placeholder="adm_... (min. 32 karakter)"
+                                            className="app-input block w-full p-2.5 pr-9 text-sm font-mono"
+                                        />
+                                        {canWrite && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowCfAdminKey((prev) => !prev)}
+                                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                            >
+                                                <i className={`bi ${showCfAdminKey ? 'bi-eye-slash' : 'bi-eye'}`}></i>
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
+                            <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed">
+                                <i className="bi bi-shield-lock-fill text-amber-700 mr-1.5"></i>
+                                Pastikan Anda memasang binding KV <code>PORTAL_KV</code> dan secret <code>ADMIN_KEY</code> di Cloudflare Worker (<strong>Settings &gt; Variables and Secrets</strong>) dengan nilai yang sama persis. Kunci ini hanya dipakai Admin untuk sinkronisasi (tidak pernah dikirim ke HTML/tautan publik).
+                            </p>
                         </div>
                     )}
 
@@ -1081,64 +1146,195 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                     )}
 
                     {/* Conditional: Supabase */}
-                    {portalConfig.provider === 'supabase' && (
-                        <div className="space-y-3 pt-2 border-t border-slate-200">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                                    <i className="bi bi-database-fill-check text-emerald-700"></i>
-                                    Konfigurasi Supabase PostgreSQL REST
-                                </span>
-                                {canWrite && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowSupabaseModal(true)}
-                                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition-colors"
-                                    >
-                                        <i className="bi bi-file-earmark-spreadsheet"></i>
-                                        Lihat Skema SQL &amp; RLS Supabase
-                                    </button>
-                                )}
+                    {portalConfig.provider === 'supabase' && (() => {
+                        const activeSbSession = portalConfig.supabaseUrl?.trim()
+                            ? getPsbSupabaseAdminSession(portalConfig.supabaseUrl.trim())
+                            : null;
+                        const hasSecretInput = isSupabaseSecretKey(portalConfig.supabaseAnonKey);
+                        return (
+                            <div className="space-y-3 pt-2 border-t border-slate-200">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                                        <i className="bi bi-database-fill-check text-emerald-700"></i>
+                                        Konfigurasi Supabase PostgreSQL REST (Skema v2 Aman)
+                                    </span>
+                                    {canWrite && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowSupabaseModal(true)}
+                                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition-colors"
+                                        >
+                                            <i className="bi bi-file-earmark-spreadsheet"></i>
+                                            Lihat Skema SQL &amp; RLS v2 Supabase
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                                            Supabase Project URL
+                                        </label>
+                                        <input
+                                            type="url"
+                                            value={portalConfig.supabaseUrl || ''}
+                                            onChange={(e) => {
+                                                clearPortalSupabaseProbeCache();
+                                                handlePortalConfigChange('supabaseUrl', e.target.value);
+                                            }}
+                                            placeholder="https://xyzproject.supabase.co"
+                                            className="app-input block w-full p-2.5 text-sm font-mono"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                                            Publishable / Anon Public Key
+                                        </label>
+                                        <input
+                                            type="password"
+                                            value={portalConfig.supabaseAnonKey || ''}
+                                            onChange={(e) => handlePortalConfigChange('supabaseAnonKey', e.target.value)}
+                                            placeholder="sb_publishable_... / eyJhbGci..."
+                                            className="app-input block w-full p-2.5 text-sm font-mono"
+                                        />
+                                        {hasSecretInput && (
+                                            <p className="text-[11px] text-rose-700 font-semibold mt-1">
+                                                Kunci <code>sb_secret_</code> dilarang di browser! Ganti dengan Publishable / Anon Public Key.
+                                            </p>
+                                        )}
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                                            Nama Tabel Database
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={portalConfig.supabaseTable || 'portal_data'}
+                                            onChange={(e) => handlePortalConfigChange('supabaseTable', e.target.value)}
+                                            placeholder="portal_data"
+                                            className="app-input block w-full p-2.5 text-sm font-mono"
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* Panel Sesi Admin Supabase (Email & Password) */}
+                                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                                            <i className="bi bi-person-badge-fill text-emerald-700"></i>
+                                            Sesi Admin Supabase (Wajib untuk Sinkronisasi Skema v2)
+                                        </span>
+                                        {activeSbSession && (
+                                            <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">
+                                                Aktif
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    {activeSbSession ? (
+                                        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-emerald-200 rounded-xl p-2.5">
+                                            <div className="min-w-0">
+                                                <div className="text-[11px] font-bold text-emerald-900 truncate">
+                                                    Login sebagai: {activeSbSession.email}
+                                                </div>
+                                                <div className="text-[10px] text-slate-500">
+                                                    Token sesi hanya tersimpan sementara di browser ini (tidak ikut sinkronisasi/cadangan).
+                                                </div>
+                                            </div>
+                                            {canWrite && (
+                                                <button
+                                                    type="button"
+                                                    disabled={isSbAuthBusy}
+                                                    onClick={async () => {
+                                                        setIsSbAuthBusy(true);
+                                                        setSbAuthError(null);
+                                                        try {
+                                                            await signOutPsbSupabaseAdmin(portalConfig.supabaseUrl || '', portalConfig.supabaseAnonKey || '');
+                                                            showToast('Sesi Admin Supabase ditutup.', 'info');
+                                                        } finally {
+                                                            setIsSbAuthBusy(false);
+                                                        }
+                                                    }}
+                                                    className="px-2.5 py-1.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                                                >
+                                                    {isSbAuthBusy ? 'Keluar...' : 'Keluar Sesi'}
+                                                </button>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                <input
+                                                    type="email"
+                                                    value={sbEmail}
+                                                    disabled={!canWrite}
+                                                    onChange={(e) => {
+                                                        setSbEmail(e.target.value);
+                                                        setSbAuthError(null);
+                                                    }}
+                                                    placeholder="Email admin (di Authentication > Users)"
+                                                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-hidden"
+                                                />
+                                                <input
+                                                    type="password"
+                                                    value={sbPassword}
+                                                    disabled={!canWrite}
+                                                    onChange={(e) => {
+                                                        setSbPassword(e.target.value);
+                                                        setSbAuthError(null);
+                                                    }}
+                                                    placeholder="Kata sandi admin Supabase"
+                                                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-hidden"
+                                                />
+                                            </div>
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <p className="text-[11px] text-slate-600 leading-snug flex-1 min-w-[200px]">
+                                                    Buat akun admin di <strong>Supabase &gt; Authentication &gt; Users</strong> dan matikan <em>Allow new users to sign up</em>. Token sesi tidak pernah masuk ke file ekspor/cadangan.
+                                                </p>
+                                                {canWrite && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={
+                                                            isSbAuthBusy ||
+                                                            !portalConfig.supabaseUrl?.trim() ||
+                                                            !portalConfig.supabaseAnonKey?.trim() ||
+                                                            hasSecretInput
+                                                        }
+                                                        onClick={async () => {
+                                                            setIsSbAuthBusy(true);
+                                                            setSbAuthError(null);
+                                                            try {
+                                                                const sess = await signInPsbSupabaseAdmin({
+                                                                    endpointUrl: portalConfig.supabaseUrl || '',
+                                                                    apiKey: portalConfig.supabaseAnonKey || '',
+                                                                    email: sbEmail,
+                                                                    password: sbPassword,
+                                                                });
+                                                                clearPortalSupabaseProbeCache(portalConfig.supabaseUrl || '');
+                                                                setSbPassword('');
+                                                                showToast(`Berhasil login Admin Supabase (${sess.email})!`, 'success');
+                                                            } catch (err: any) {
+                                                                setSbAuthError(err?.message || 'Login Admin Supabase gagal.');
+                                                            } finally {
+                                                                setIsSbAuthBusy(false);
+                                                            }
+                                                        }}
+                                                        className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                                                    >
+                                                        {isSbAuthBusy ? 'Memverifikasi...' : 'Login Admin Supabase'}
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {sbAuthError && (
+                                                <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-900">
+                                                    {sbAuthError}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        Supabase Project URL
-                                    </label>
-                                    <input
-                                        type="url"
-                                        value={portalConfig.supabaseUrl || ''}
-                                        onChange={(e) => handlePortalConfigChange('supabaseUrl', e.target.value)}
-                                        placeholder="https://xyzproject.supabase.co"
-                                        className="app-input block w-full p-2.5 text-sm font-mono"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        Anon Public Key (API Key)
-                                    </label>
-                                    <input
-                                        type="password"
-                                        value={portalConfig.supabaseAnonKey || ''}
-                                        onChange={(e) => handlePortalConfigChange('supabaseAnonKey', e.target.value)}
-                                        placeholder="eyJhbGciOiJIUzI1NiIsIn..."
-                                        className="app-input block w-full p-2.5 text-sm font-mono"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        Nama Tabel Database
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={portalConfig.supabaseTable || 'portal_data'}
-                                        onChange={(e) => handlePortalConfigChange('supabaseTable', e.target.value)}
-                                        placeholder="portal_data"
-                                        className="app-input block w-full p-2.5 text-sm font-mono"
-                                    />
-                                </div>
-                            </div>
-                        </div>
-                    )}
+                        );
+                    })()}
 
                     {/* Conditional: Standalone */}
                     {portalConfig.provider === 'standalone' && (
@@ -1854,10 +2050,10 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                             <div>
                                 <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
                                     <i className="bi bi-lightning-charge-fill text-amber-600"></i>
-                                    Kode Cloudflare Worker Script (Edge Serverless)
+                                    Kode Cloudflare Worker Script v3 (Fail-Closed &amp; Anti-Brute-Force)
                                 </h3>
                                 <p className="text-xs text-slate-500 mt-0.5">
-                                    Tempelkan kode ini ke dashboard <strong>Cloudflare &gt; Workers &amp; Pages &gt; Create Worker</strong>. Worker ini otomatis bertindak sebagai penyimpan data dan autentikator login aman bagi wali santri.
+                                    Tempelkan kode ini ke <strong>Cloudflare &gt; Workers &amp; Pages</strong>, pasang KV binding <code>PORTAL_KV</code>, dan tambahkan Secret <code>ADMIN_KEY</code> (minimal 32 karakter acak).
                                 </p>
                             </div>
                             <button
@@ -1869,6 +2065,13 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                             </button>
                         </div>
                         <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+                                <div className="font-bold">Perlindungan Worker v3:</div>
+                                <ul className="list-disc pl-5 space-y-0.5">
+                                    <li><strong>Fail-closed ADMIN_KEY:</strong> Sinkronisasi (<code>POST</code>) dan diagnostik otomatis ditolak jika <code>ADMIN_KEY</code> belum diset di Worker Secrets.</li>
+                                    <li><strong>Login POST-only &amp; Rate Limiting:</strong> Kredensial tidak pernah lewat URL GET dan dibatasi maksimal 5 gagal/NIS serta 25 gagal/IP per 5 menit.</li>
+                                </ul>
+                            </div>
                             <pre className="max-h-96 overflow-auto rounded-xl bg-slate-900 p-4 text-xs text-amber-300 font-mono leading-relaxed">
                                 {getPortalCloudflareWorkerScript(portalConfig.portalId || 'ponpes-alikhlas')}
                             </pre>
@@ -1876,11 +2079,11 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                         <div className="flex items-center justify-end gap-3 border-t bg-slate-50 px-6 py-3.5">
                             <button
                                 type="button"
-                                onClick={() => handleCopyText(getPortalCloudflareWorkerScript(portalConfig.portalId || 'ponpes-alikhlas'), 'Script Cloudflare Worker')}
+                                onClick={() => handleCopyText(getPortalCloudflareWorkerScript(portalConfig.portalId || 'ponpes-alikhlas'), 'Script Cloudflare Worker v3')}
                                 className="rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 text-xs font-bold"
                             >
                                 <i className="bi bi-clipboard-check mr-1.5"></i>
-                                Salin Script Worker
+                                Salin Script Worker v3
                             </button>
                             <button
                                 type="button"
@@ -1902,10 +2105,10 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                             <div>
                                 <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
                                     <i className="bi bi-database-fill-check text-emerald-700"></i>
-                                    Skema Tabel &amp; RLS Supabase PostgreSQL
+                                    Skema Tabel &amp; RLS Supabase PostgreSQL v2 (Terharden)
                                 </h3>
                                 <p className="text-xs text-slate-500 mt-0.5">
-                                    Jalankan skrip SQL ini di <strong>Supabase &gt; SQL Editor</strong> pada project Supabase Anda untuk membuat tabel <code>portal_data</code> dengan keamanan akses publik.
+                                    Jalankan skrip SQL ini di <strong>Supabase &gt; SQL Editor</strong> untuk mengamankan tabel <code>portal_data</code> (khusus Admin terautentikasi) serta membuat RPC <code>get_portal_public_info</code> &amp; <code>login_santri_portal</code>.
                                 </p>
                             </div>
                             <button
@@ -1917,6 +2120,14 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                             </button>
                         </div>
                         <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950 space-y-1">
+                                <div className="font-bold">Langkah Wajib Keamanan Supabase Auth:</div>
+                                <ol className="list-decimal pl-5 space-y-0.5">
+                                    <li>Buat akun Admin di <strong>Supabase &gt; Authentication &gt; Users &gt; Add User</strong>.</li>
+                                    <li>Buka <strong>Authentication &gt; Settings</strong> lalu matikan (uncheck) <em>Allow new users to sign up</em> agar pihak luar tidak dapat membuat akun admin.</li>
+                                    <li>Kembali ke tab Portal Wali ini dan login di panel <strong>Sesi Admin Supabase</strong> sebelum menekan <strong>Simpan &amp; Sinkronkan</strong>.</li>
+                                </ol>
+                            </div>
                             <pre className="max-h-96 overflow-auto rounded-xl bg-slate-900 p-4 text-xs text-emerald-300 font-mono leading-relaxed">
                                 {getPortalSupabaseSchemaSql()}
                             </pre>
@@ -1924,11 +2135,11 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                         <div className="flex items-center justify-end gap-3 border-t bg-slate-50 px-6 py-3.5">
                             <button
                                 type="button"
-                                onClick={() => handleCopyText(getPortalSupabaseSchemaSql(), 'Skema SQL Supabase')}
+                                onClick={() => handleCopyText(getPortalSupabaseSchemaSql(), 'Skema SQL v2 Supabase')}
                                 className="app-button-primary px-4 py-2 text-xs font-bold"
                             >
                                 <i className="bi bi-clipboard-check mr-1.5"></i>
-                                Salin Perintah SQL
+                                Salin Perintah SQL v2
                             </button>
                             <button
                                 type="button"

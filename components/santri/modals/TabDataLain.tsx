@@ -7,7 +7,7 @@ import { MarkdownEditor } from '../../common/MarkdownEditor';
 import { MarkdownViewer } from '../../common/MarkdownViewer';
 import { useAppContext } from '../../../AppContext';
 import { resolveCustomFieldLabel } from '../../psb/utils/psbUtils';
-import { openExternalLinkSafe } from '../../../services/waService';
+import { isAttachmentRefValue, openPsbBerkasPreviewSafe } from '../../../services/santriBerkasService';
 
 interface TabDataLainProps {
   formMethods: UseFormReturn<Santri>;
@@ -16,7 +16,7 @@ interface TabDataLainProps {
 }
 
 export const TabDataLain: React.FC<TabDataLainProps> = ({ formMethods, openPrestasiModal, openPelanggaranModal }) => {
-    const { settings } = useAppContext();
+    const { settings, currentUser, showToast } = useAppContext();
     const { register, watch, setValue, getValues } = formMethods;
 
     const [newHobby, setNewHobby] = useState('');
@@ -26,6 +26,7 @@ export const TabDataLain: React.FC<TabDataLainProps> = ({ formMethods, openPrest
     const watchCatatan = watch('catatan') || '';
     const watchCustomData = watch('customData') || '';
     const watchJenjangId = watch('jenjangId');
+    const watchSantriId = watch('id');
 
     let parsedCustomData: Record<string, any> = {};
     if (watchCustomData) {
@@ -106,25 +107,21 @@ export const TabDataLain: React.FC<TabDataLainProps> = ({ formMethods, openPrest
                         const fieldLabel = resolveCustomFieldLabel(key, settings, watchJenjangId, val);
                         const isUrlOrDataUri =
                             typeof val === 'string' &&
-                            (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:'));
+                            (val.startsWith('http://') ||
+                                val.startsWith('https://') ||
+                                val.startsWith('data:') ||
+                                isAttachmentRefValue(val));
 
-                        const handleOpenAttachment = (rawUrl: string) => {
-                            if (rawUrl.startsWith('data:')) {
-                                try {
-                                    const [meta, base64] = rawUrl.split(',');
-                                    const mime = meta.match(/:(.*?);/)?.[1] || 'application/octet-stream';
-                                    const byteStr = atob(base64 || '');
-                                    const bytes = new Uint8Array(byteStr.length);
-                                    for (let i = 0; i < byteStr.length; i++) bytes[i] = byteStr.charCodeAt(i);
-                                    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
-                                    openExternalLinkSafe(blobUrl);
-                                    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-                                    return;
-                                } catch {
-                                    // fallback below
-                                }
+                        const handleOpenAttachment = async (rawUrl: string) => {
+                            try {
+                                await openPsbBerkasPreviewSafe(rawUrl, {
+                                    settings,
+                                    currentUser,
+                                    santriId: typeof watchSantriId === 'number' ? watchSantriId : undefined,
+                                });
+                            } catch (err: any) {
+                                showToast(err?.message || 'Gagal membuka pratinjau berkas.', 'error');
                             }
-                            openExternalLinkSafe(rawUrl);
                         };
 
                         const strVal = Array.isArray(val)

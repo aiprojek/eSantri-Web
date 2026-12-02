@@ -44,7 +44,7 @@ const PANDUAN_CATEGORIES: PanduanCategoryGroup[] = [
         id: 'cat_sistem',
         title: 'VI. Cloud Sync, Audit & Sistem',
         icon: 'bi-hdd-network',
-        sectionIds: ['cloud', 'r2', 'firebase', 'supabase', 'd1', 'pusat_sync', 'auditlog', 'pengaturan', 'offline', 'maintenance', 'fitur'],
+        sectionIds: ['e2ee', 'cloud', 'r2', 'firebase', 'supabase', 'd1', 'pusat_sync', 'auditlog', 'pengaturan', 'offline', 'maintenance', 'fitur'],
     },
 ];
 

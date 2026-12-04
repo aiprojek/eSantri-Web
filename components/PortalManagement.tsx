@@ -144,7 +144,11 @@ const PortalManagement: React.FC = () => {
                 currentUser?.fullName || currentUser?.username || 'Admin'
             );
 
-            showToast(`Berhasil menyinkronkan ${res.santriCount} data santri ke ${res.providerName}!`, 'success');
+            if (res.warningMessage) {
+                showToast(res.warningMessage, 'info');
+            } else {
+                showToast(`Berhasil menyinkronkan ${res.santriCount} data santri ke ${res.providerName}!`, 'success');
+            }
         } catch (error) {
             showToast(`Gagal sinkronisasi data ke portal: ${(error as Error).message}`, 'error');
         } finally {

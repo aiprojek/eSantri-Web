@@ -736,12 +736,25 @@
       "properties": {
         "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["admin", "staff", "viewer"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" },
         "usedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "usedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["tenantId", "ownerUid", "createdAt", "expiresAt"]
+    },
+    "MemberLink": {
+      "title": "MemberLink",
+      "description": "Tautan keanggotaan perangkat/akun anggota tenant pada metadata/memberLinks/{userId}",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["admin", "staff", "viewer"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "inviteId", "joinedAt"]
     },
     "PublicPortal": {
       "title": "PublicPortal",

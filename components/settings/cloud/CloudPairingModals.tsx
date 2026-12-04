@@ -3,6 +3,7 @@ import React from 'react';
 interface CloudPairingModalsProps {
     generatedCode: string;
     generatedCodeMode: 'session' | 'invite';
+    generatedInviteRole?: string;
     pairingStep: string;
     onClosePairingModal: () => void;
     onCopyCode: () => void;
@@ -12,6 +13,7 @@ interface CloudPairingModalsProps {
 export const CloudPairingModals: React.FC<CloudPairingModalsProps> = ({
     generatedCode,
     generatedCodeMode,
+    generatedInviteRole,
     pairingStep,
     onClosePairingModal,
     onCopyCode,
@@ -26,7 +28,7 @@ export const CloudPairingModals: React.FC<CloudPairingModalsProps> = ({
                     </h3>
                     <p className="text-sm text-gray-600 mb-4">
                         {generatedCodeMode === 'invite'
-                            ? 'Berikan kode ini kepada Staff. Kode ini adalah undangan sementara agar staff bisa bergabung ke tenant Firebase Anda dengan akun Google mereka sendiri.'
+                            ? `Berikan kode ini kepada Staff. Kode ini adalah undangan sementara sekali pakai (role: ${generatedInviteRole || 'admin'}) agar staff bisa bergabung ke tenant Firebase Anda dengan akun Google mereka sendiri.`
                             : 'Berikan kode ini kepada Staff. Staff tidak perlu login manual, sistem akan menggunakan sesi (Refresh Token) yang sama dengan komputer ini.'}
                     </p>
 

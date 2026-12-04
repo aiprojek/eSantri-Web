@@ -1616,7 +1616,7 @@ export const panduanData: PanduanSectionData[] = [
                                             <strong>Aktifkan Firestore:</strong> Di menu navigasi kiri pilih <strong>Build &gt; Firestore Database</strong>. Jika belum aktif, klik <strong>Create Database</strong> &gt; pilih lokasi (misal: <code>asia-southeast2</code> Jakarta) &gt; pilih mode produksi &gt; klik <strong>Enable</strong>.
                                         </li>
                                         <li>
-                                            <strong>Aturan Keamanan (Rules):</strong> Di tab <strong>Rules</strong>, pastikan dokumen koleksi <code>publicPortals</code> diizinkan dibaca oleh publik namun hanya dapat ditulis oleh Admin yang login. (Aturan ini sudah terpasang otomatis dalam file keamanan <code>firestore.rules</code> eSantri).
+                                            <strong>Aturan Keamanan (Rules):</strong> Di tab <strong>Rules</strong>, deploy file keamanan lengkap <code>firestore.rules</code> dari repositori/rilis eSantri agar <code>publicPortals/{'{tenantId}'}</code> hanya bisa diakses via <code>get</code> publik (tanpa <code>list</code>) dan hanya diubah pemilik tenant, sementara subkoleksi <code>entries</code> hanya ditulis oleh anggota tenant terotorisasi.
                                         </li>
                                         <li>
                                             <strong>Sinkronkan:</strong> Buka eSantri &gt; pilih opsi <strong>Firebase Firestore</strong> &gt; klik tombol <strong>&quot;Sinkronkan Sekarang&quot;</strong>. Dokumen publik langsung dibuat di Firestore dan siap diakses wali santri.

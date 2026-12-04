@@ -14,6 +14,7 @@ import {
     sanitizeSettingsForExternalSync,
 } from '../utils/secretSanitizer';
 import {
+  auth,
   db as fdb,
   collection,
   doc,
@@ -476,7 +477,19 @@ export const buildPublicPortalPayload = (settings: PondokSettings, psbE2eeFinger
     };
 };
 
+const isFirestorePermissionDenied = (error: unknown): boolean => {
+    const code = String((error as { code?: string })?.code || '');
+    const msg = String((error as { message?: string })?.message || error || '');
+    return code === 'permission-denied' || /permission[-_ ]denied|missing or insufficient permissions|insufficient permissions/i.test(msg);
+};
+
 const syncPublicPortalConfig = async (tenantId: string, settings: PondokSettings) => {
+    const currentUid = auth?.currentUser?.uid;
+    if (currentUid && currentUid !== tenantId) {
+        console.info(`Lewati pembaruan root publicPortals/${tenantId}: hanya pemilik tenant yang diizinkan memperbarui profil utama Portal Wali.`);
+        return;
+    }
+
     try {
         let fp = settings.e2eeConfig?.publicKeyFingerprint || '';
         if (!fp && settings.e2eeConfig?.enabled && settings.e2eeConfig?.modules?.psb && settings.e2eeConfig?.publicKeySpki) {
@@ -484,6 +497,10 @@ const syncPublicPortalConfig = async (tenantId: string, settings: PondokSettings
         }
         await setDoc(doc(fdb, 'publicPortals', tenantId), buildPublicPortalPayload(settings, fp), { merge: true });
     } catch (error) {
+        if (isFirestorePermissionDenied(error)) {
+            console.warn(`Pembaruan root publicPortals/${tenantId} ditolak aturan Firestore (khusus pemilik tenant); sinkronisasi data internal tetap berjalan.`);
+            return;
+        }
         handleFirestoreError(error, OperationType.WRITE, `publicPortals/${tenantId}`);
     }
 };

@@ -1359,7 +1359,22 @@ export const syncPortalToCloudflare = async (settings: PondokSettings): Promise<
     };
 };
 
-export const syncPortalToFirebase = async (settings: PondokSettings): Promise<{ syncedCount: number; santriCount: number; syncedAt: string; payloadSize: number }> => {
+export interface FirebasePortalSyncResult {
+    syncedCount: number;
+    santriCount: number;
+    syncedAt: string;
+    payloadSize: number;
+    rootProfileSkippedForMember?: boolean;
+    warningMessage?: string;
+}
+
+const isFirestorePermissionDenied = (err: unknown): boolean => {
+    const code = String((err as { code?: string })?.code || '');
+    const msg = String((err as { message?: string })?.message || err || '');
+    return code === 'permission-denied' || /permission[-_ ]denied|missing or insufficient permissions|insufficient permissions/i.test(msg);
+};
+
+export const syncPortalToFirebase = async (settings: PondokSettings): Promise<FirebasePortalSyncResult> => {
     if (!isFirebaseClientConfigReady) {
         throw new Error('Konfigurasi Firebase belum lengkap. Pastikan project Firebase sudah diatur di Pengaturan > Sinkronisasi Cloud.');
     }
@@ -1419,7 +1434,20 @@ export const syncPortalToFirebase = async (settings: PondokSettings): Promise<{ 
         updatedAt: Date.now(),
     };
 
-    await setDoc(doc(fdb, 'publicPortals', targetTenantId), rootDoc, { merge: true });
+    const currentUid = auth?.currentUser?.uid;
+    let rootProfileSkippedForMember = Boolean(currentUid && currentUid !== targetTenantId);
+
+    if (!rootProfileSkippedForMember) {
+        try {
+            await setDoc(doc(fdb, 'publicPortals', targetTenantId), rootDoc, { merge: true });
+        } catch (rootErr) {
+            if (isFirestorePermissionDenied(rootErr)) {
+                rootProfileSkippedForMember = true;
+            } else {
+                throw rootErr;
+            }
+        }
+    }
 
     const pinBySantriId = new Map<number, string>();
     activeSantri.forEach((s) => {
@@ -1442,32 +1470,39 @@ export const syncPortalToFirebase = async (settings: PondokSettings): Promise<{ 
         });
     }
 
-    const entriesColRef = collection(fdb, 'publicPortals', targetTenantId, 'entries');
-    const existingSnap = await getDocs(entriesColRef);
+    try {
+        const entriesColRef = collection(fdb, 'publicPortals', targetTenantId, 'entries');
+        const existingSnap = await getDocs(entriesColRef);
 
-    const ops: Array<{ type: 'set' | 'delete'; id: string; data?: any }> = [];
-    existingSnap.forEach((existingDoc) => {
-        if (!targetEntries.has(existingDoc.id)) {
-            ops.push({ type: 'delete', id: existingDoc.id });
-        }
-    });
-    targetEntries.forEach((entryData, entryId) => {
-        ops.push({ type: 'set', id: entryId, data: entryData });
-    });
-
-    const BATCH_LIMIT = 450;
-    for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
-        const chunk = ops.slice(i, i + BATCH_LIMIT);
-        const batch = writeBatch(fdb);
-        for (const op of chunk) {
-            const ref = doc(fdb, 'publicPortals', targetTenantId, 'entries', op.id);
-            if (op.type === 'delete') {
-                batch.delete(ref);
-            } else {
-                batch.set(ref, op.data);
+        const ops: Array<{ type: 'set' | 'delete'; id: string; data?: any }> = [];
+        existingSnap.forEach((existingDoc) => {
+            if (!targetEntries.has(existingDoc.id)) {
+                ops.push({ type: 'delete', id: existingDoc.id });
             }
+        });
+        targetEntries.forEach((entryData, entryId) => {
+            ops.push({ type: 'set', id: entryId, data: entryData });
+        });
+
+        const BATCH_LIMIT = 450;
+        for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
+            const chunk = ops.slice(i, i + BATCH_LIMIT);
+            const batch = writeBatch(fdb);
+            for (const op of chunk) {
+                const ref = doc(fdb, 'publicPortals', targetTenantId, 'entries', op.id);
+                if (op.type === 'delete') {
+                    batch.delete(ref);
+                } else {
+                    batch.set(ref, op.data);
+                }
+            }
+            await batch.commit();
         }
-        await batch.commit();
+    } catch (entriesErr) {
+        if (isFirestorePermissionDenied(entriesErr)) {
+            throw new Error('Akses Firestore ke data Portal Wali ditolak (permission-denied). Pastikan akun Google Anda masih menjadi anggota aktif tenant ini dan firestore.rules terbaru sudah di-deploy.');
+        }
+        throw entriesErr;
     }
 
     const payloadStr = JSON.stringify(payload);
@@ -1476,6 +1511,12 @@ export const syncPortalToFirebase = async (settings: PondokSettings): Promise<{ 
         santriCount: activeSantri.length,
         syncedAt,
         payloadSize: payloadStr.length,
+        ...(rootProfileSkippedForMember
+            ? {
+                rootProfileSkippedForMember: true,
+                warningMessage: 'Data santri (entries) berhasil disinkronkan, namun profil utama portal (publicPortals root) hanya dapat diperbarui oleh pemilik tenant.',
+            }
+            : {}),
     };
 };
 
@@ -1543,7 +1584,7 @@ export const syncPortalToSupabase = async (settings: PondokSettings): Promise<{ 
 
 export const syncPortalData = async (
     settings: PondokSettings
-): Promise<{ syncedCount: number; santriCount: number; syncedAt: string; payloadSize: number; providerName: string }> => {
+): Promise<{ syncedCount: number; santriCount: number; syncedAt: string; payloadSize: number; providerName: string; warningMessage?: string }> => {
     const provider = settings.portalConfig?.provider || 'gas';
 
     if (provider === 'gas') {
@@ -2118,20 +2159,32 @@ GRANT EXECUTE ON FUNCTION public.portal_schema_version() TO anon, authenticated;
 };
 
 export const getPortalFirebaseGuide = (): string => {
-    return `// Aturan Keamanan (firestore.rules) untuk Public Portal di Firebase:
+    return `// PENTING: Jangan hanya menyalin potongan parsial ini tanpa fungsi helper lengkap.
+// Selalu deploy berkas \`firestore.rules\` lengkap dari repositori atau rilis resmi eSantri
+// (contoh: \`firebase deploy --only firestore:rules\`).
+//
+// Potongan inti aturan Public Portal di \`firestore.rules\`:
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Dokumen profil publik Portal Wali (tanpa daftar santri)
-    match /publicPortals/{tenantId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+    match /{document=**} {
+      allow read, write: if false;
+    }
 
-      // Subkoleksi entri per santri (Anti-Enumeration & Tanpa Batas 1 MiB)
+    // Helper \`isValidId\`, \`tenantOwner\`, \`isTenantMember\`, dan \`isValidPublicPortalEntry\`
+    // didefinisikan lengkap di berkas \`firestore.rules\` pada repositori resmi.
+    match /publicPortals/{tenantId} {
+      allow get: if isValidId(tenantId);
+      allow list: if false;
+      allow create, update, delete: if isValidId(tenantId) && tenantOwner(tenantId);
+
+      // Subkoleksi entri per santri (Anti-Enumeration, validasi skema hasOnly, & anggota tenant)
       match /entries/{entryId} {
-        allow get: if true;
-        allow list: if request.auth != null;
-        allow write: if request.auth != null;
+        allow get: if isValidId(tenantId) && isValidId(entryId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId) && isValidPublicPortalEntry(request.resource.data);
+        allow update: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId) && isValidPublicPortalEntry(request.resource.data);
+        allow delete: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId);
       }
     }
   }

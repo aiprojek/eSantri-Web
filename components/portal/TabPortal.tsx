@@ -245,7 +245,9 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                     },
                 };
                 setLocalSettings(syncedSettings);
-                syncedMsg = ` dan menyinkronkan ${res.santriCount} santri ke ${res.providerName}`;
+                syncedMsg = res.warningMessage
+                    ? ` (${res.warningMessage})`
+                    : ` dan menyinkronkan ${res.santriCount} santri ke ${res.providerName}`;
             }
 
             if (onSaveSettings) {
@@ -452,7 +454,11 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                 }
                 await onSaveSettings(dataToSave);
             }
-            showToast(`Berhasil sinkronisasi ${res.santriCount} data santri ke ${res.providerName}!`, 'success');
+            if (res.warningMessage) {
+                showToast(res.warningMessage, 'info');
+            } else {
+                showToast(`Berhasil sinkronisasi ${res.santriCount} data santri ke ${res.providerName}!`, 'success');
+            }
         } catch (err) {
             showToast((err as Error)?.message || 'Gagal sinkronisasi ke provider portal.', 'error');
         } finally {
@@ -2179,9 +2185,9 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                             <p>
                                 Saat Anda memilih Firebase Firestore, eSantri langsung menyinkronkan dokumen portal ke koleksi <code>publicPortals/{'{portalId}'}</code>.
                             </p>
-                            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-[11px]">
+                            <pre className="rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-[11px] whitespace-pre-wrap overflow-x-auto">
                                 {getPortalFirebaseGuide()}
-                            </div>
+                            </pre>
                         </div>
                         <div className="flex items-center justify-end gap-3 border-t bg-slate-50 px-6 py-3.5">
                             <button

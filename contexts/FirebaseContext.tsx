@@ -4,6 +4,8 @@ import { useSettingsContext } from './SettingsContext';
 import { loadFirebasePairingRuntime, loadFirebaseRealtimeRuntime } from '../utils/lazyFirebaseRuntimes';
 import { isFirebaseClientConfigReady } from '../firebaseApp';
 
+import type { CleanupTenantInvitesResult, TenantMemberInfo, TenantMemberRole } from '../services/firebasePairingRuntime';
+
 const FIREBASE_AUTH_HINT_KEY = 'esantri_firebase_auth_hint';
 
 interface FirebaseContextType {
@@ -12,8 +14,11 @@ interface FirebaseContextType {
     initializeAuthState: () => Promise<void>;
     login: () => Promise<any>;
     logout: () => Promise<void>;
-    createTenantInvite: () => Promise<string>;
+    createTenantInvite: (role?: TenantMemberRole) => Promise<string>;
     joinTenant: (inviteId: string) => Promise<string>;
+    cleanupTenantInvites: (pairedTenantId?: string | null) => Promise<CleanupTenantInvitesResult>;
+    listTenantMembers: (pairedTenantId?: string | null) => Promise<TenantMemberInfo[]>;
+    revokeTenantMemberAccess: (targetUid: string, pairedTenantId?: string | null) => Promise<void>;
 }
 
 const FirebaseContext = createContext<FirebaseContextType | null>(null);
@@ -134,10 +139,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         stopFirebaseSync();
     };
 
-    const createTenantInvite = async () => {
+    const createTenantInvite = async (role: TenantMemberRole = 'admin') => {
         if (!fbUser) throw new Error("User must be logged in to join a tenant");
         const pairingRuntime = await loadFirebasePairingRuntime();
-        return pairingRuntime.createTenantInvite();
+        return pairingRuntime.createTenantInvite(role);
     };
 
     const joinTenant = async (inviteId: string) => {
@@ -146,8 +151,37 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return pairingRuntime.joinTenant(inviteId);
     };
 
+    const cleanupTenantInvites = async (pairedTenantId?: string | null) => {
+        if (!fbUser) return { deletedCount: 0, skippedActiveCount: 0 };
+        const pairingRuntime = await loadFirebasePairingRuntime();
+        return pairingRuntime.cleanupTenantInvites({ pairedTenantId });
+    };
+
+    const listTenantMembers = async (pairedTenantId?: string | null) => {
+        if (!fbUser) return [];
+        const pairingRuntime = await loadFirebasePairingRuntime();
+        return pairingRuntime.listTenantMembers(pairedTenantId);
+    };
+
+    const revokeTenantMemberAccess = async (targetUid: string, pairedTenantId?: string | null) => {
+        if (!fbUser) throw new Error("User must be logged in");
+        const pairingRuntime = await loadFirebasePairingRuntime();
+        return pairingRuntime.revokeTenantMemberAccess(targetUid, pairedTenantId);
+    };
+
     return (
-        <FirebaseContext.Provider value={{ fbUser, isFbLoading, initializeAuthState, login, logout, createTenantInvite, joinTenant }}>
+        <FirebaseContext.Provider value={{
+            fbUser,
+            isFbLoading,
+            initializeAuthState,
+            login,
+            logout,
+            createTenantInvite,
+            joinTenant,
+            cleanupTenantInvites,
+            listTenantMembers,
+            revokeTenantMemberAccess,
+        }}>
             {children}
         </FirebaseContext.Provider>
     );

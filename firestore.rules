@@ -41,6 +41,31 @@ service cloud.firestore {
       );
     }
 
+    function isValidTenantRole(role) {
+      return role is string && role in ['admin', 'staff', 'viewer'];
+    }
+
+    // Tahap 3b (Kerangka Role — belum membatasi koleksi data operasional):
+    // Fallback kompatibilitas wajib: memberLinks tanpa field `role` dan legacy metadata/members dianggap 'admin'.
+    function memberRole(tenantId) {
+      return !isAuthenticated() || !isValidId(tenantId)
+        ? 'none'
+        : (
+          tenantOwner(tenantId)
+            ? 'owner'
+            : (
+              hasMemberLink(tenantId)
+                ? (
+                  'role' in get(/databases/$(database)/documents/tenants/$(tenantId)/metadata/memberLinks/$(request.auth.uid)).data &&
+                  isValidTenantRole(get(/databases/$(database)/documents/tenants/$(tenantId)/metadata/memberLinks/$(request.auth.uid)).data.role)
+                    ? get(/databases/$(database)/documents/tenants/$(tenantId)/metadata/memberLinks/$(request.auth.uid)).data.role
+                    : 'admin'
+                )
+                : (hasLegacyMemberAccess(tenantId) ? 'admin' : 'none')
+            )
+        );
+    }
+
     function validInviteForTenant(inviteId, tenantId) {
       return isValidId(inviteId) &&
         isValidId(tenantId) &&
@@ -56,7 +81,8 @@ service cloud.firestore {
     function isValidTenantInvite(data) {
       return data is map &&
         data.keys().hasAll(['tenantId', 'ownerUid', 'createdAt', 'expiresAt']) &&
-        data.keys().hasOnly(['tenantId', 'ownerUid', 'createdAt', 'expiresAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'createdAt', 'expiresAt', 'role']) &&
+        (!('role' in data) || isValidTenantRole(data.role)) &&
         isValidId(data.tenantId) &&
         isValidId(data.ownerUid) &&
         data.ownerUid == request.auth.uid &&
@@ -319,7 +345,7 @@ service cloud.firestore {
     match /publicPortals/{tenantId} {
       allow get: if isValidId(tenantId);
       allow list: if false;
-      allow create, update, delete: if isValidId(tenantId) && isTenantMember(tenantId);
+      allow create, update, delete: if isValidId(tenantId) && tenantOwner(tenantId);
 
       match /entries/{entryId} {
         allow get: if isValidId(tenantId) && isValidId(entryId);
@@ -337,11 +363,15 @@ service cloud.firestore {
       allow update: if isAuthenticated() &&
         isValidId(inviteId) &&
         !('usedBy' in resource.data) &&
-        !('usedAt' in resource.data) && (
+        !('usedAt' in resource.data) &&
+        (
+          (!('role' in resource.data) && !('role' in request.resource.data)) ||
+          ('role' in resource.data && 'role' in request.resource.data && request.resource.data.role == resource.data.role)
+        ) && (
           (
             resource.data.ownerUid == request.auth.uid &&
             request.resource.data.keys().hasAll(['tenantId', 'ownerUid', 'createdAt', 'expiresAt']) &&
-            request.resource.data.keys().hasOnly(['tenantId', 'ownerUid', 'createdAt', 'expiresAt']) &&
+            request.resource.data.keys().hasOnly(['tenantId', 'ownerUid', 'createdAt', 'expiresAt', 'role']) &&
             request.resource.data.ownerUid == resource.data.ownerUid &&
             request.resource.data.tenantId == resource.data.tenantId &&
             request.resource.data.createdAt == resource.data.createdAt &&
@@ -352,7 +382,7 @@ service cloud.firestore {
           (
             resource.data.expiresAt > request.time &&
             request.resource.data.keys().hasAll(['tenantId', 'ownerUid', 'createdAt', 'expiresAt', 'usedBy', 'usedAt']) &&
-            request.resource.data.keys().hasOnly(['tenantId', 'ownerUid', 'createdAt', 'expiresAt', 'usedBy', 'usedAt']) &&
+            request.resource.data.keys().hasOnly(['tenantId', 'ownerUid', 'createdAt', 'expiresAt', 'role', 'usedBy', 'usedAt']) &&
             request.resource.data.ownerUid == resource.data.ownerUid &&
             request.resource.data.tenantId == resource.data.tenantId &&
             request.resource.data.createdAt == resource.data.createdAt &&
@@ -369,12 +399,13 @@ service cloud.firestore {
     }
 
     // Tenant Data
-    // Catatan keamanan (Batasan yang diketahui): Tanpa penegakan role di level Firestore,
-    // setiap anggota tenant (`isTenantMember(tenantId)`) memiliki hak baca/tulis penuh pada koleksi tenant ini.
+    // Tahap 3a: dokumen induk tenant, metadata/members, publicPortals root, dan tenantInvites khusus pemilik tenant.
+    // Tahap 3b: helper `memberRole(tenantId)` dan skema `role` (`admin`/`staff`/`viewer`) sudah siap,
+    // namun koleksi data operasional di bawah masih memakai `isTenantMember(tenantId)` sampai fase migrasi selesai.
     match /tenants/{tenantId} {
       allow get: if isValidId(tenantId) && isTenantMember(tenantId);
       allow list: if false;
-      allow create, update, delete: if isValidId(tenantId) && isTenantMember(tenantId);
+      allow create, update, delete: if isValidId(tenantId) && tenantOwner(tenantId);
 
       // PSB Registrations - Validated public create, restricted tenant read/write
       match /pendaftar/{pendaftarId} {
@@ -395,20 +426,34 @@ service cloud.firestore {
           request.auth.uid == userId &&
           request.resource.data is map &&
           request.resource.data.keys().hasAll(['uid', 'inviteId', 'joinedAt']) &&
-          request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt']) &&
+          request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt', 'role']) &&
           validInviteForTenant(request.resource.data.inviteId, tenantId) &&
           request.resource.data.uid == request.auth.uid &&
-          request.resource.data.joinedAt == request.time;
+          request.resource.data.joinedAt == request.time &&
+          (
+            ('role' in get(/databases/$(database)/documents/tenantInvites/$(request.resource.data.inviteId)).data &&
+             isValidTenantRole(request.resource.data.role) &&
+             request.resource.data.role == get(/databases/$(database)/documents/tenantInvites/$(request.resource.data.inviteId)).data.role) ||
+            (!('role' in get(/databases/$(database)/documents/tenantInvites/$(request.resource.data.inviteId)).data) &&
+             (!('role' in request.resource.data) || request.resource.data.role == 'admin'))
+          );
         allow update: if isAuthenticated() &&
           isValidId(tenantId) &&
           isValidId(userId) &&
           (tenantOwner(tenantId) || request.auth.uid == userId) &&
           request.resource.data is map &&
           request.resource.data.keys().hasAll(['uid', 'inviteId', 'joinedAt']) &&
-          request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt']) &&
+          request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt', 'role']) &&
           request.resource.data.uid == resource.data.uid &&
           request.resource.data.inviteId == resource.data.inviteId &&
-          request.resource.data.joinedAt == resource.data.joinedAt;
+          request.resource.data.joinedAt == resource.data.joinedAt &&
+          (
+            (tenantOwner(tenantId) && (!('role' in request.resource.data) || isValidTenantRole(request.resource.data.role))) ||
+            (
+              (!('role' in resource.data) && !('role' in request.resource.data)) ||
+              ('role' in resource.data && 'role' in request.resource.data && request.resource.data.role == resource.data.role)
+            )
+          );
         allow delete: if isAuthenticated() &&
           isValidId(tenantId) &&
           isValidId(userId) &&

@@ -3,6 +3,7 @@ import { PondokSettings, SyncProvider, SyncModelType, StorageStats } from '../..
 import { useAppContext } from '../../../AppContext';
 import { db } from '../../../db';
 import { useFirebase } from '../../../contexts/FirebaseContext';
+import type { TenantMemberInfo, TenantMemberRole } from '../../../services/firebasePairingRuntime';
 import { formatBytes } from '../../../utils/formatters';
 import { loadSyncService } from '../../../utils/lazyCloudServices';
 import { loadFirebaseRealtimeRuntime } from '../../../utils/lazyFirebaseRuntimes';
@@ -93,7 +94,18 @@ interface TabCloudProps {
 
 export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSettings, onSaveSettings }) => {
     const { settings, showToast, showConfirmation, currentUser } = useAppContext();
-    const { fbUser, login, logout, isFbLoading, initializeAuthState, joinTenant, createTenantInvite } = useFirebase();
+    const {
+        fbUser,
+        login,
+        logout,
+        isFbLoading,
+        initializeAuthState,
+        joinTenant,
+        createTenantInvite,
+        cleanupTenantInvites,
+        listTenantMembers,
+        revokeTenantMemberAccess,
+    } = useFirebase();
     const [isConnectingDropbox, setIsConnectingDropbox] = useState(false);
     const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
     const [isLoadingStats, setIsLoadingStats] = useState(false);
@@ -106,6 +118,12 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
     // Pairing States
     const [generatedCode, setGeneratedCode] = useState('');
     const [generatedCodeMode, setGeneratedCodeMode] = useState<'session' | 'invite'>('session');
+    const [selectedInviteRole, setSelectedInviteRole] = useState<TenantMemberRole>('admin');
+    const [isCleaningInvites, setIsCleaningInvites] = useState(false);
+    const [lastCleanupDeletedCount, setLastCleanupDeletedCount] = useState<number | null>(null);
+    const [tenantMembers, setTenantMembers] = useState<TenantMemberInfo[]>([]);
+    const [isLoadingMembers, setIsLoadingMembers] = useState(false);
+    const [revokingMemberUid, setRevokingMemberUid] = useState<string | null>(null);
     const [inputPairingCode, setInputPairingCode] = useState('');
     const [isProcessingPairing, setIsProcessingPairing] = useState(false);
     const [pairingStep, setPairingStep] = useState(''); 
@@ -168,6 +186,31 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
             void initializeAuthState();
         }
     }, [initializeAuthState, localSettings.cloudSyncConfig?.provider]);
+
+    const handleRefreshFirebaseMembers = React.useCallback(async () => {
+        const pairedTenantId = localSettings.cloudSyncConfig?.firebasePairedTenantId?.trim();
+        if (!fbUser || (pairedTenantId && pairedTenantId !== fbUser.uid)) {
+            setTenantMembers([]);
+            return;
+        }
+        setIsLoadingMembers(true);
+        try {
+            const members = await listTenantMembers(pairedTenantId);
+            setTenantMembers(members);
+        } catch (err) {
+            console.warn('Gagal memuat daftar anggota tenant Firebase:', err);
+        } finally {
+            setIsLoadingMembers(false);
+        }
+    }, [fbUser, listTenantMembers, localSettings.cloudSyncConfig?.firebasePairedTenantId]);
+
+    useEffect(() => {
+        if (localSettings.cloudSyncConfig?.provider === 'firebase' && fbUser) {
+            void handleRefreshFirebaseMembers();
+        } else {
+            setTenantMembers([]);
+        }
+    }, [fbUser, handleRefreshFirebaseMembers, localSettings.cloudSyncConfig?.provider]);
 
     // Current state resolution
     const currentProvider = localSettings.cloudSyncConfig?.provider || 'none';
@@ -372,7 +415,21 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                 d: config.d1DatabaseName
             });
         } else if (config.provider === 'firebase' && fbUser) {
-            const inviteId = await createTenantInvite();
+            const pairedTenantId = config.firebasePairedTenantId?.trim();
+            if (pairedTenantId && pairedTenantId !== fbUser.uid) {
+                showToast('Hanya pemilik tenant Firebase yang dapat membuat kode undangan baru.', 'error');
+                return;
+            }
+            // Best-effort cleanup undangan terpakai/kedaluwarsa sebelum membuat undangan baru
+            try {
+                const cleanupRes = await cleanupTenantInvites(pairedTenantId);
+                if (cleanupRes.deletedCount > 0) {
+                    setLastCleanupDeletedCount(cleanupRes.deletedCount);
+                }
+            } catch (cleanupErr) {
+                console.warn('Auto-cleanup undangan Firebase dilewati:', cleanupErr);
+            }
+            const inviteId = await createTenantInvite(selectedInviteRole);
             payloadString = JSON.stringify({
                 p: 'firebase',
                 i: inviteId
@@ -388,6 +445,52 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         
         const encoded = btoa(payloadString); 
         setGeneratedCode(`ESANTRI-CLOUD-${encoded}`);
+    };
+
+    const handleCleanupFirebaseInvites = async () => {
+        if (!fbUser) {
+            showToast('Silakan login dengan Google terlebih dahulu.', 'error');
+            return;
+        }
+        const pairedTenantId = localSettings.cloudSyncConfig.firebasePairedTenantId?.trim();
+        if (pairedTenantId && pairedTenantId !== fbUser.uid) {
+            showToast('Hanya pemilik tenant yang dapat membersihkan undangan.', 'error');
+            return;
+        }
+        setIsCleaningInvites(true);
+        try {
+            const res = await cleanupTenantInvites(pairedTenantId);
+            setLastCleanupDeletedCount(res.deletedCount);
+            if (res.deletedCount > 0) {
+                showToast(`Berhasil menghapus ${res.deletedCount} undangan terpakai/kedaluwarsa.`, 'success');
+            } else {
+                showToast('Tidak ada undangan terpakai atau kedaluwarsa yang perlu dibersihkan.', 'info');
+            }
+        } catch (err) {
+            showToast(`Gagal membersihkan undangan lama: ${(err as Error).message}`, 'error');
+        } finally {
+            setIsCleaningInvites(false);
+        }
+    };
+
+    const handleRevokeFirebaseMember = (targetUid: string) => {
+        const pairedTenantId = localSettings.cloudSyncConfig.firebasePairedTenantId?.trim();
+        showConfirmation(
+            'Cabut Akses Anggota Firebase',
+            `Yakin ingin mencabut akses tenant untuk akun "${targetUid}"? Setelah dicabut, akun ini tidak lagi dapat menyinkronkan data tenant.`,
+            async () => {
+                setRevokingMemberUid(targetUid);
+                try {
+                    await revokeTenantMemberAccess(targetUid, pairedTenantId);
+                    setTenantMembers((prev) => prev.filter((item) => item.uid !== targetUid));
+                    showToast('Akses anggota berhasil dicabut.', 'success');
+                } catch (err) {
+                    showToast(`Gagal mencabut akses anggota: ${(err as Error).message}`, 'error');
+                } finally {
+                    setRevokingMemberUid(null);
+                }
+            }
+        );
     };
 
     const handleConnectViaPairing = async () => {
@@ -892,9 +995,19 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                             isFbLoading={isFbLoading}
                             localSettings={localSettings}
                             showCustomFirebase={showCustomFirebase}
+                            selectedInviteRole={selectedInviteRole}
+                            isCleaningInvites={isCleaningInvites}
+                            lastCleanupDeletedCount={lastCleanupDeletedCount}
+                            tenantMembers={tenantMembers}
+                            isLoadingMembers={isLoadingMembers}
+                            revokingMemberUid={revokingMemberUid}
+                            onSelectedInviteRoleChange={setSelectedInviteRole}
                             onFirebaseLogin={handleFirebaseLogin}
                             onFirebaseLogout={handleFirebaseLogout}
                             onGeneratePairingCode={handleGeneratePairingCode}
+                            onCleanupInvites={handleCleanupFirebaseInvites}
+                            onRefreshMembers={handleRefreshFirebaseMembers}
+                            onRevokeMember={handleRevokeFirebaseMember}
                             onLinkEmail={handleLinkFirebaseEmail}
                             onUploadAllData={handleUploadAllFirebaseData}
                             onDownloadAllData={handleDownloadAllFirebaseData}
@@ -972,6 +1085,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                     <CloudPairingModals
                         generatedCode={generatedCode}
                         generatedCodeMode={generatedCodeMode}
+                        generatedInviteRole={selectedInviteRole}
                         pairingStep={pairingStep}
                         onClosePairingModal={() => setGeneratedCode('')}
                         onCopyCode={() => { navigator.clipboard.writeText(generatedCode); showToast('Kode disalin!', 'success'); }}

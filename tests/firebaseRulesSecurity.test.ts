@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPortalFirebaseGuide } from '../services/portalGasService';
 
 const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
 const storageRulesPath = path.resolve(process.cwd(), 'storage.rules');
@@ -70,7 +71,7 @@ describe('Bagian B — Analisis Statis Keamanan firestore.rules & storage.rules'
         expect(invitesBlock).toContain('request.resource.data.usedAt == request.time');
     });
 
-    it('B2: memberLinks update membatasi field dengan hasOnly dan mengunci uid, inviteId, joinedAt agar immutable', () => {
+    it('B2 + 3b: memberLinks update membatasi field dengan hasOnly (termasuk role opsional), mengunci uid/inviteId/joinedAt, dan mencegah anggota mengubah role sendiri', () => {
         const memberLinksBlock = extractMatchBlock(firestoreRulesText, 'match /metadata/memberLinks/{userId}');
         const updateStart = memberLinksBlock.indexOf('allow update:');
         const deleteStart = memberLinksBlock.indexOf('allow delete:');
@@ -79,10 +80,12 @@ describe('Bagian B — Analisis Statis Keamanan firestore.rules & storage.rules'
 
         const updateRule = memberLinksBlock.slice(updateStart, deleteStart);
         expect(updateRule).toContain("request.resource.data.keys().hasAll(['uid', 'inviteId', 'joinedAt'])");
-        expect(updateRule).toContain("request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt'])");
+        expect(updateRule).toContain("request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt', 'role'])");
         expect(updateRule).toContain('request.resource.data.uid == resource.data.uid');
         expect(updateRule).toContain('request.resource.data.inviteId == resource.data.inviteId');
         expect(updateRule).toContain('request.resource.data.joinedAt == resource.data.joinedAt');
+        expect(updateRule).toContain('tenantOwner(tenantId)');
+        expect(updateRule).toContain('request.resource.data.role == resource.data.role');
     });
 
     it('B3: isValidPublicPortalEntry memakai data.keys().hasOnly(...) dan batas ukuran field', () => {
@@ -160,5 +163,85 @@ describe('Bagian B1 — Runtime Pairing (CSPRNG inviteId, TTL < 24j, batch atomi
         expect(pairingSource).toContain('await batch.commit()');
         expect(pairingSource).not.toContain('deleteDoc(inviteRef)');
         expect(pairingSource).not.toContain('Math.random');
+    });
+});
+
+describe('Bagian 1, 2, & 3 — Panduan Rules, Cleanup Undangan, dan Penegakan Role Firestore (Analisis Statis)', () => {
+    it('1.3: getPortalFirebaseGuide tidak mengandung aturan longgar (if true / write: if request.auth != null) dan merujuk firestore.rules lengkap', () => {
+        const guide = getPortalFirebaseGuide();
+
+        expect(guide).not.toMatch(/allow\s+write\s*:\s*if\s+true/i);
+        expect(guide).not.toMatch(/allow\s+read\s*:\s*if\s+true/i);
+        expect(guide).not.toMatch(/allow\s+[^;]*write[^;]*:\s*if\s+request\.auth\s*!=\s*null\s*;/i);
+        expect(guide).not.toMatch(/allow\s+create,\s*update,\s*delete\s*:\s*if\s+request\.auth\s*!=\s*null\s*;/i);
+
+        expect(guide).toContain('firestore.rules');
+        expect(guide).toContain('match /publicPortals/{tenantId}');
+        expect(guide).toContain('tenantOwner(tenantId)');
+        expect(guide).toContain('isTenantMember(tenantId)');
+        expect(guide).toContain('isValidPublicPortalEntry(request.resource.data)');
+    });
+
+    it('2.3: firestore.rules mengizinkan owner melakukan list by ownerUid dan delete pada tenantInvites', () => {
+        const invitesBlock = extractMatchBlock(firestoreRulesText, 'match /tenantInvites/{inviteId}');
+        expect(invitesBlock).toContain('allow list: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;');
+        expect(invitesBlock).toContain('allow delete: if isAuthenticated() &&');
+        expect(invitesBlock).toContain('resource.data.ownerUid == request.auth.uid');
+        expect(invitesBlock).toContain('tenantOwner(resource.data.tenantId)');
+        expect(invitesBlock).not.toContain('allow list: if isAuthenticated();');
+    });
+
+    it('3a: dokumen root tenants, publicPortals root, dan metadata/members dikunci hanya untuk tenantOwner(tenantId)', () => {
+        const publicPortalBlock = extractMatchBlock(firestoreRulesText, 'match /publicPortals/{tenantId}');
+        const entriesIndex = publicPortalBlock.indexOf('match /entries/{entryId}');
+        expect(entriesIndex).toBeGreaterThan(-1);
+        const publicPortalRootRules = publicPortalBlock.slice(0, entriesIndex);
+        expect(publicPortalRootRules).toContain('allow get: if isValidId(tenantId);');
+        expect(publicPortalRootRules).toContain('allow list: if false;');
+        expect(publicPortalRootRules).toContain('allow create, update, delete: if isValidId(tenantId) && tenantOwner(tenantId);');
+
+        const entriesBlock = extractMatchBlock(publicPortalBlock, 'match /entries/{entryId}');
+        expect(entriesBlock).toContain('isTenantMember(tenantId)');
+
+        const tenantBlock = extractMatchBlock(firestoreRulesText, 'match /tenants/{tenantId}');
+        const pendaftarIndex = tenantBlock.indexOf('match /pendaftar/{pendaftarId}');
+        expect(pendaftarIndex).toBeGreaterThan(-1);
+        const tenantRootRules = tenantBlock.slice(0, pendaftarIndex);
+        expect(tenantRootRules).toContain('allow get: if isValidId(tenantId) && isTenantMember(tenantId);');
+        expect(tenantRootRules).toContain('allow list: if false;');
+        expect(tenantRootRules).toContain('allow create, update, delete: if isValidId(tenantId) && tenantOwner(tenantId);');
+
+        const legacyMembersBlock = extractMatchBlock(firestoreRulesText, 'match /metadata/members');
+        expect(legacyMembersBlock).toContain('allow read: if isValidId(tenantId) && isTenantMember(tenantId);');
+        expect(legacyMembersBlock).toContain('allow write: if isValidId(tenantId) && tenantOwner(tenantId);');
+        expect(legacyMembersBlock).not.toContain('allow write: if isValidId(tenantId) && isTenantMember(tenantId)');
+    });
+
+    it('3b: firestore.rules mendefinisikan isValidTenantRole & memberRole dengan fallback admin, tanpa mengunci koleksi operasional dulu', () => {
+        const validRoleFn = extractFunctionBlock(firestoreRulesText, 'function isValidTenantRole(role)');
+        expect(validRoleFn).toContain("role in ['admin', 'staff', 'viewer']");
+
+        const memberRoleFn = extractFunctionBlock(firestoreRulesText, 'function memberRole(tenantId)');
+        expect(memberRoleFn).toContain("tenantOwner(tenantId)");
+        expect(memberRoleFn).toContain("'owner'");
+        expect(memberRoleFn).toContain("hasMemberLink(tenantId)");
+        expect(memberRoleFn).toContain("hasLegacyMemberAccess(tenantId)");
+        expect(memberRoleFn).toContain("'admin'");
+        expect(memberRoleFn).toContain("'none'");
+
+        // Koleksi data operasional masih memakai isTenantMember(tenantId) sebelum fase migrasi
+        const collectionWildcardBlock = extractMatchBlock(firestoreRulesText, 'match /{collectionName}/{docId}');
+        expect(collectionWildcardBlock).toContain('isTenantMember(tenantId)');
+        expect(collectionWildcardBlock).not.toContain('memberRole(tenantId)');
+
+        // Invite dan memberLink mendukung role opsional & pewarisan role + fallback admin
+        const isValidInviteFn = extractFunctionBlock(firestoreRulesText, 'function isValidTenantInvite(data)');
+        expect(isValidInviteFn).toContain("'role'");
+        expect(isValidInviteFn).toContain('isValidTenantRole(data.role)');
+
+        const memberLinksBlock = extractMatchBlock(firestoreRulesText, 'match /metadata/memberLinks/{userId}');
+        expect(memberLinksBlock).toContain("request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt', 'role'])");
+        expect(memberLinksBlock).toContain("request.resource.data.role == get(/databases/$(database)/documents/tenantInvites/$(request.resource.data.inviteId)).data.role");
+        expect(memberLinksBlock).toContain("request.resource.data.role == 'admin'");
     });
 });

@@ -46,7 +46,11 @@ service cloud.firestore {
         isValidId(tenantId) &&
         exists(/databases/$(database)/documents/tenantInvites/$(inviteId)) &&
         get(/databases/$(database)/documents/tenantInvites/$(inviteId)).data.tenantId == tenantId &&
-        get(/databases/$(database)/documents/tenantInvites/$(inviteId)).data.expiresAt > request.time;
+        get(/databases/$(database)/documents/tenantInvites/$(inviteId)).data.expiresAt > request.time &&
+        !('usedBy' in get(/databases/$(database)/documents/tenantInvites/$(inviteId)).data) &&
+        !('usedAt' in get(/databases/$(database)/documents/tenantInvites/$(inviteId)).data) &&
+        getAfter(/databases/$(database)/documents/tenantInvites/$(inviteId)).data.usedBy == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/tenantInvites/$(inviteId)).data.usedAt == request.time;
     }
 
     function isValidTenantInvite(data) {
@@ -59,7 +63,8 @@ service cloud.firestore {
         data.tenantId == request.auth.uid &&
         data.createdAt == request.time &&
         data.expiresAt is timestamp &&
-        data.expiresAt > request.time;
+        data.expiresAt > request.time &&
+        data.expiresAt <= request.time + duration.value(24, 'h');
     }
 
     function isOptStr(data, field, maxLen) {
@@ -68,6 +73,22 @@ service cloud.firestore {
 
     function isOptNum(data, field) {
       return !(field in data) || (data[field] is int || data[field] is number);
+    }
+
+    function isOptStrOrNull(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNumOrNull(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is int || data[field] is number);
+    }
+
+    function isOptMapOrNull(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is map && data[field].size() <= 30);
+    }
+
+    function isOptListOrNull(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is list && data[field].size() <= maxLen);
     }
 
     function isValidAlamatMap(addr) {
@@ -234,12 +255,65 @@ service cloud.firestore {
     function isValidPublicPortalEntry(data) {
       return data is map &&
         data.keys().hasAll(['id', 'nis', 'namaLengkap']) &&
+        data.keys().hasOnly([
+          'id', 'nis', 'nisn', 'namaLengkap', 'jenisKelamin', 'tanggalLahir',
+          'jenjangId', 'kelasId', 'rombelId',
+          'jenjangNama', 'kelasNama', 'rombelNama', 'waliKelasNama', 'asramaNama', 'kamarNama', 'musyrifNama', 'statusSantri',
+          'namaWali', 'teleponWali', 'attendanceToday', 'rekapBulanIni',
+          'saldoTabungan', 'mutasiTabungan', 'tunggakanBulanIni', 'totalTunggakan', 'daftarTunggakan', 'pembayaranTerakhir',
+          'targetJuz', 'totalJuzHafalan', 'raporTerakhir', 'catatanPembinaan',
+          'tahfizhTerakhir', 'riwayatTahfizh', 'kesehatanTerakhir', 'riwayatKesehatan',
+          'pinjamanBukuAktif', 'daftarPinjamanBuku', 'pinAuthHash',
+          '__e2eePortal', 'v', 'pinRequired', 'iter', 'iv', 'ct', 'updatedAt'
+        ]) &&
         (data.id is int || data.id is number) &&
         data.nis is string &&
         data.nis.size() >= 1 &&
         data.nis.size() <= 200 &&
         data.namaLengkap is string &&
-        data.namaLengkap.size() <= 200;
+        data.namaLengkap.size() <= 200 &&
+        isOptStrOrNull(data, 'nisn', 50) &&
+        isOptStrOrNull(data, 'jenisKelamin', 50) &&
+        isOptStrOrNull(data, 'tanggalLahir', 64) &&
+        isOptNumOrNull(data, 'jenjangId') &&
+        isOptNumOrNull(data, 'kelasId') &&
+        isOptNumOrNull(data, 'rombelId') &&
+        isOptStrOrNull(data, 'jenjangNama', 200) &&
+        isOptStrOrNull(data, 'kelasNama', 200) &&
+        isOptStrOrNull(data, 'rombelNama', 200) &&
+        isOptStrOrNull(data, 'waliKelasNama', 200) &&
+        isOptStrOrNull(data, 'asramaNama', 200) &&
+        isOptStrOrNull(data, 'kamarNama', 200) &&
+        isOptStrOrNull(data, 'musyrifNama', 200) &&
+        isOptStrOrNull(data, 'statusSantri', 100) &&
+        isOptStrOrNull(data, 'namaWali', 200) &&
+        isOptStrOrNull(data, 'teleponWali', 50) &&
+        isOptStrOrNull(data, 'attendanceToday', 100) &&
+        isOptMapOrNull(data, 'rekapBulanIni') &&
+        isOptNumOrNull(data, 'saldoTabungan') &&
+        isOptListOrNull(data, 'mutasiTabungan', 20) &&
+        isOptNumOrNull(data, 'tunggakanBulanIni') &&
+        isOptNumOrNull(data, 'totalTunggakan') &&
+        isOptListOrNull(data, 'daftarTunggakan', 50) &&
+        isOptListOrNull(data, 'pembayaranTerakhir', 20) &&
+        isOptNumOrNull(data, 'targetJuz') &&
+        isOptNumOrNull(data, 'totalJuzHafalan') &&
+        isOptMapOrNull(data, 'raporTerakhir') &&
+        isOptListOrNull(data, 'catatanPembinaan', 20) &&
+        isOptMapOrNull(data, 'tahfizhTerakhir') &&
+        isOptListOrNull(data, 'riwayatTahfizh', 20) &&
+        isOptMapOrNull(data, 'kesehatanTerakhir') &&
+        isOptListOrNull(data, 'riwayatKesehatan', 20) &&
+        isOptNumOrNull(data, 'pinjamanBukuAktif') &&
+        isOptListOrNull(data, 'daftarPinjamanBuku', 50) &&
+        isOptStrOrNull(data, 'pinAuthHash', 128) &&
+        (!('__e2eePortal' in data) || data.__e2eePortal == 1) &&
+        isOptNumOrNull(data, 'v') &&
+        (!('pinRequired' in data) || data.pinRequired == 1) &&
+        (!('iter' in data) || ((data.iter is int || data.iter is number) && data.iter >= 10000 && data.iter <= 5000000)) &&
+        isOptStrOrNull(data, 'iv', 128) &&
+        isOptStrOrNull(data, 'ct', 500000) &&
+        isOptNumOrNull(data, 'updatedAt');
     }
 
     match /publicPortals/{tenantId} {
@@ -262,16 +336,41 @@ service cloud.firestore {
       allow create: if isAuthenticated() && isValidId(inviteId) && isValidTenantInvite(request.resource.data);
       allow update: if isAuthenticated() &&
         isValidId(inviteId) &&
-        resource.data.ownerUid == request.auth.uid &&
-        request.resource.data.ownerUid == resource.data.ownerUid &&
-        request.resource.data.tenantId == resource.data.tenantId &&
-        request.resource.data.expiresAt is timestamp;
+        !('usedBy' in resource.data) &&
+        !('usedAt' in resource.data) && (
+          (
+            resource.data.ownerUid == request.auth.uid &&
+            request.resource.data.keys().hasAll(['tenantId', 'ownerUid', 'createdAt', 'expiresAt']) &&
+            request.resource.data.keys().hasOnly(['tenantId', 'ownerUid', 'createdAt', 'expiresAt']) &&
+            request.resource.data.ownerUid == resource.data.ownerUid &&
+            request.resource.data.tenantId == resource.data.tenantId &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.expiresAt is timestamp &&
+            request.resource.data.expiresAt > request.time &&
+            request.resource.data.expiresAt <= request.time + duration.value(24, 'h')
+          ) ||
+          (
+            resource.data.expiresAt > request.time &&
+            request.resource.data.keys().hasAll(['tenantId', 'ownerUid', 'createdAt', 'expiresAt', 'usedBy', 'usedAt']) &&
+            request.resource.data.keys().hasOnly(['tenantId', 'ownerUid', 'createdAt', 'expiresAt', 'usedBy', 'usedAt']) &&
+            request.resource.data.ownerUid == resource.data.ownerUid &&
+            request.resource.data.tenantId == resource.data.tenantId &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.expiresAt == resource.data.expiresAt &&
+            request.resource.data.usedBy == request.auth.uid &&
+            request.resource.data.usedAt == request.time &&
+            existsAfter(/databases/$(database)/documents/tenants/$(resource.data.tenantId)/metadata/memberLinks/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/tenants/$(resource.data.tenantId)/metadata/memberLinks/$(request.auth.uid)).data.inviteId == inviteId
+          )
+        );
       allow delete: if isAuthenticated() &&
         isValidId(inviteId) &&
-        (resource.data.ownerUid == request.auth.uid || isTenantMember(resource.data.tenantId));
+        (resource.data.ownerUid == request.auth.uid || tenantOwner(resource.data.tenantId));
     }
 
     // Tenant Data
+    // Catatan keamanan (Batasan yang diketahui): Tanpa penegakan role di level Firestore,
+    // setiap anggota tenant (`isTenantMember(tenantId)`) memiliki hak baca/tulis penuh pada koleksi tenant ini.
     match /tenants/{tenantId} {
       allow get: if isValidId(tenantId) && isTenantMember(tenantId);
       allow list: if false;
@@ -304,7 +403,12 @@ service cloud.firestore {
           isValidId(tenantId) &&
           isValidId(userId) &&
           (tenantOwner(tenantId) || request.auth.uid == userId) &&
-          request.resource.data.uid == resource.data.uid;
+          request.resource.data is map &&
+          request.resource.data.keys().hasAll(['uid', 'inviteId', 'joinedAt']) &&
+          request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt']) &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.inviteId == resource.data.inviteId &&
+          request.resource.data.joinedAt == resource.data.joinedAt;
         allow delete: if isAuthenticated() &&
           isValidId(tenantId) &&
           isValidId(userId) &&

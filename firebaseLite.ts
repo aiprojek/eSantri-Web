@@ -1,4 +1,4 @@
-import { getFirestore, Firestore, doc, setDoc, getDoc, deleteDoc, serverTimestamp } from 'firebase/firestore/lite';
+import { getFirestore, Firestore, doc, setDoc, getDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp } from 'firebase/firestore/lite';
 import { activeFirebaseConfig, isFirebaseClientConfigReady, getFirebaseApp } from './firebaseApp';
 import { handleFirestoreError, OperationType } from './firebaseErrors';
 
@@ -23,4 +23,4 @@ export const liteDb: Firestore = new Proxy({} as Firestore, {
   }
 });
 
-export { doc, setDoc, getDoc, deleteDoc, serverTimestamp, handleFirestoreError, OperationType, isFirebaseClientConfigReady };
+export { doc, setDoc, getDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, handleFirestoreError, OperationType, isFirebaseClientConfigReady };

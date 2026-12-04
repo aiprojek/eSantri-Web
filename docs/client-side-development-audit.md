@@ -65,6 +65,12 @@ Implikasi desain:
 - Saat app start, session perlu direkonsiliasi dengan tabel `users` di Dexie.
 - Jika user tidak ditemukan atau fingerprint sesi tidak valid, paksa logout.
 
+#### Catatan Migrasi KDF Auth & Cadangan (PBKDF2 310.000 → 600.000)
+
+- Standar KDF PBKDF2-SHA256 untuk hash autentikasi lokal (`services/authService.ts`) dan file cadangan terenkripsi (`utils/encryptedBackup.ts`) menggunakan `600.000` iterasi dengan batas iterasi tervalidasi (`<= 5.000.000`) untuk mencegah pembekuan UI (DoS).
+- **Login pertama setelah pembaruan sedikit lebih lambat** bagi akun lama (memerlukan ±2× kerja iterasi PBKDF2: verifikasi hash `310.000` lalu *lazy rehash* ke `600.000` pada jalur login password, pertanyaan keamanan, maupun recovery key). Login berikutnya berjalan normal dengan hash `600.000`.
+- File cadangan terenkripsi lama (`iterations: 310000`) tetap dapat didekripsi karena jumlah iterasi dibaca langsung dari amplop.
+
 ### 2. Boundary Antar-Tenant Cloud
 
 Untuk mode Firebase, tenant boundary adalah boundary antar-organisasi. Karena itu:
@@ -75,9 +81,11 @@ Untuk mode Firebase, tenant boundary adalah boundary antar-organisasi. Karena it
 
 Implikasi desain:
 
-- pairing code harus dianggap sebagai secret sementara, bukan sekadar ID target,
+- pairing code harus dianggap sebagai secret sementara sekali pakai (`>= 128-bit` CSPRNG, kedaluwarsa maks 24 jam, ditandai `usedBy`/`usedAt` secara atomik via `writeBatch` + `getAfter()`/`existsAfter()` di Firestore Rules), bukan sekadar ID target,
 - rules Firestore harus memisahkan dokumen publik dan dokumen privat,
 - flow portal publik jangan bergantung pada path tenant internal yang sama dengan data operasional.
+
+> **Batasan yang diketahui (Role Tenant Firestore):** Pembagian izin per modul (`admin`, `bendahara`, `akademik`, `psb`, dll. di `services/authService.ts`) saat ini berlaku di lapisan klien (UI & Dexie lokal). Tanpa penegakan *role* khusus di level `firestore.rules`, **anggota tenant mana pun yang sudah paired dan memiliki akses tulis ke Firestore dapat membaca/menimpa seluruh koleksi data tenant tersebut** (kecuali `metadata/members` dan integritas `metadata/memberLinks`).
 
 ### 3. Boundary Rilisan Desktop/Offline
 

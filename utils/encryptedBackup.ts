@@ -1,6 +1,8 @@
 export const ENCRYPTED_BACKUP_FORMAT = 'esantri-encrypted-backup' as const;
 export const ENCRYPTED_BACKUP_VERSION = 1 as const;
-export const ENCRYPTED_BACKUP_ITERATIONS = 310000;
+export const ENCRYPTED_BACKUP_ITERATIONS = 600000;
+export const MIN_BACKUP_KDF_ITERATIONS = 210000;
+export const MAX_BACKUP_KDF_ITERATIONS = 5_000_000;
 const BACKUP_AAD = 'esantri-backup-v1';
 
 export interface EncryptedBackupEnvelope {
@@ -125,8 +127,12 @@ export const decryptBackupPayload = async (
     if (!password) {
         throw new Error('Password cadangan wajib diisi.');
     }
-    if (!Number.isFinite(envelope.iterations) || envelope.iterations < 100000) {
-        throw new Error('Parameter KDF file cadangan tidak valid.');
+    if (
+        !Number.isSafeInteger(envelope.iterations) ||
+        envelope.iterations < MIN_BACKUP_KDF_ITERATIONS ||
+        envelope.iterations > MAX_BACKUP_KDF_ITERATIONS
+    ) {
+        throw new Error('Parameter KDF file cadangan tidak valid atau di luar batas aman.');
     }
 
     const salt = base64ToBytes(envelope.salt);

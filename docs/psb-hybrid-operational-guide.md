@@ -138,13 +138,21 @@ Catatan metode WhatsApp:
 Jika pondok menggunakan mode **Firebase** (`tenants/{tenantId}/psb/{fileName}`):
 
 1. **Template Rules di Repo (`storage.rules` & `firebase.json`)**:
-   - `storage.rules` menerapkan pola *default-deny* untuk seluruh bucket, lalu mengizinkan `create` lampiran PSB per tenant (`tenants/{tenantId}/psb/{fileName}`) dengan batas ukuran **maksimal 5 MB**, tipe MIME terbatas pada `application/pdf`, `image/jpeg`, `image/png`, dan `image/webp`, serta menolak penimpaan file (`allow update: if false`).
+   - `storage.rules` menerapkan pola *default-deny* untuk seluruh bucket, lalu mengizinkan `create` lampiran PSB per tenant (`tenants/{tenantId}/psb/{fileName}`) dengan batas ukuran **maksimal 5 MB**, tipe MIME terbatas pada `application/pdf`, `image/jpeg`, `image/png`, dan `image/webp`, serta menolak penimpaan file (`allow update: if false`, karena `create` di Cloud Storage Rules hanya cocok saat objek belum ada / `resource == null`).
+   - **Peringatan Risiko Publik (Tanpa Rate Limit Bawaan):** Path `create` pada `/tenants/{tenantId}/psb/{fileName}` (dan `/tenants/{tenantId}/pendaftar` di Firestore) merupakan **endpoint publik tanpa autentikasi** dan Firebase Rules tidak menyediakan pembatasan laju (*rate limiting*) bawaan. Untuk mencegah spam unggahan/pengisian massal, sangat disarankan mengaktifkan **Firebase App Check** di Firebase Console atau menggunakan backend **GAS / Cloudflare R2 / Supabase Storage** untuk formulir PSB publik.
    - Akses `get`, `list`, dan `delete` di Storage dibatasi hanya untuk anggota tenant yang terautentikasi (`isTenantMember(tenantId)`).
 2. **Perilaku & Risiko Token `getDownloadURL`**:
    - Fungsi `getDownloadURL()` menghasilkan tautan HTTPS berisi parameter `?alt=media&token=...` agar admin dapat langsung mempratinjau dokumen/foto.
    - Siapa pun yang memperoleh URL lengkap beserta token tersebut dapat mengunduh berkas selama token belum dicabut di Firebase Console Storage (meskipun akses `list`/direktori tetap diblokir).
    - **Praktik aman:** Jangan pernah membagikan tautan `getDownloadURL` lampiran PSB ke publik/pihak luar. Setelah berkas selesai diverifikasi atau diarsipkan secara offline, hapus/cabut token file lama bila sudah tidak diperlukan.
-3. **Deploy Manual via Firebase CLI** *(perubahan di repo belum diterapkan otomatis ke proyek cloud Anda)*:
+3. **Firebase App Check (Konfigurasi Manual Console — Tidak Dipaksakan di Kode/Rules)**:
+   - Untuk melindungi endpoint publik Firestore & Storage dari bot/skrip otomatis tanpa mengubah alur form saat ini, Anda dapat mengaktifkan **App Check** secara manual di Firebase Console:
+     1. Buka **Firebase Console > Build > App Check > Apps**, pilih Web App proyek eSantri Anda.
+     2. Daftarkan penyedia **reCAPTCHA v3** atau **reCAPTCHA Enterprise** (salin Site Key & Secret Key dari Google Cloud / reCAPTCHA Admin Console) dan atur **TTL token** (misal 1 jam).
+     3. Pastikan inisialisasi SDK klien Web menyertakan `initializeAppCheck` dengan Site Key tersebut sebelum mengaktifkan mode paksa.
+     4. Di menu **App Check > APIs**, pantau metrik permintaan terverifikasi terlebih dahulu (*Unenforced* / monitoring), lalu tekan **Enforce** pada **Cloud Firestore** dan **Cloud Storage** setelah memastikan seluruh klien & formulir publik aktif mengirim token valid.
+   - *(Catatan: Repo ini sengaja **tidak** memaksakan token App Check di kode maupun rules agar deployment pondok yang belum mengatur reCAPTCHA di Console tidak langsung terputus).*
+4. **Deploy Manual via Firebase CLI** *(perubahan di repo belum diterapkan otomatis ke proyek cloud Anda)*:
    ```bash
    firebase login
    firebase use <ID_PROJECT_FIREBASE_ANDA>

@@ -731,13 +731,15 @@
     },
     "TenantInvite": {
       "title": "TenantInvite",
-      "description": "Token undangan pairing sementara antar perangkat dalam satu tenant pesantren",
+      "description": "Token undangan pairing sementara sekali pakai antar perangkat dalam satu tenant pesantren",
       "type": "object",
       "properties": {
         "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
-        "expiresAt": { "type": "string", "format": "date-time" }
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "usedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "usedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["tenantId", "ownerUid", "createdAt", "expiresAt"]
     },

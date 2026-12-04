@@ -3,7 +3,9 @@
 // WARNING: This is "Application Level Security", not "Database Level Security".
 
 export const PBKDF2_PREFIX = 'pbkdf2_sha256';
-export const PBKDF2_ITERATIONS = 310000;
+export const PBKDF2_ITERATIONS = 600000;
+export const MIN_PBKDF2_ITERATIONS = 100000;
+export const MAX_PBKDF2_ITERATIONS = 5_000_000;
 const PBKDF2_SALT_BYTES = 16;
 const PBKDF2_KEY_BITS = 256;
 
@@ -94,12 +96,19 @@ export const verifySecret = async (
             return { valid: false, needsRehash: false };
         }
         const iterations = Number(parts[1]);
-        if (!Number.isFinite(iterations) || iterations <= 0) {
+        if (
+            !Number.isSafeInteger(iterations) ||
+            iterations < MIN_PBKDF2_ITERATIONS ||
+            iterations > MAX_PBKDF2_ITERATIONS
+        ) {
             return { valid: false, needsRehash: false };
         }
         try {
             const salt = base64ToBytes(parts[2]);
             const expectedBytes = base64ToBytes(parts[3]);
+            if (salt.length === 0 || expectedBytes.length === 0) {
+                return { valid: false, needsRehash: false };
+            }
             const saltBuf = new Uint8Array(salt.byteLength);
             saltBuf.set(salt);
             const keyMaterial = await crypto.subtle.importKey(

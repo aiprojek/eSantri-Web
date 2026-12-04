@@ -123,14 +123,14 @@ describe('PSB Fase E Client Integration (CF Dual-Key, Pagination, Multipart & Sa
         clearPsbSupabaseAdminSession();
     });
 
-    it('probes Cloudflare Worker version with caching and detects legacy vs v1 Worker', async () => {
+    it('probes Cloudflare Worker version with caching and detects legacy (< v2) vs v2 Worker', async () => {
         const endpoint = 'https://worker-probe.ponpes.workers.dev';
         const mockFetch = vi.fn(async (url: string) => {
             expect(url).toBe(`${endpoint}/?action=version`);
             return new Response(
                 JSON.stringify({
                     result: 'success',
-                    scriptVersion: 1,
+                    scriptVersion: 2,
                     service: 'esantri-psb-r2',
                 }),
                 { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -140,7 +140,7 @@ describe('PSB Fase E Client Integration (CF Dual-Key, Pagination, Multipart & Sa
 
         const first = await probePsbWorkerVersion(endpoint);
         expect(first.isLegacyWorker).toBe(false);
-        expect(first.scriptVersion).toBe(1);
+        expect(first.scriptVersion).toBe(2);
         expect(first.service).toBe('esantri-psb-r2');
 
         // Cached hit does not call fetch again
@@ -148,7 +148,16 @@ describe('PSB Fase E Client Integration (CF Dual-Key, Pagination, Multipart & Sa
         expect(second).toEqual(first);
         expect(mockFetch).toHaveBeenCalledTimes(1);
 
-        // Clearing cache forces fresh probe (legacy Worker returning 400)
+        // Worker v1 (< v2) sets isLegacyWorker: true while retaining scriptVersion: 1
+        clearPsbWorkerProbeCache(endpoint);
+        const v1Fetch = vi.fn(async () => new Response(JSON.stringify({ result: 'success', scriptVersion: 1 }), { status: 200 }));
+        globalThis.fetch = v1Fetch as unknown as typeof fetch;
+
+        const v1Res = await probePsbWorkerVersion(endpoint);
+        expect(v1Res.isLegacyWorker).toBe(true);
+        expect(v1Res.scriptVersion).toBe(1);
+
+        // Clearing cache forces fresh probe (pre-v1 Worker returning 400)
         clearPsbWorkerProbeCache(endpoint);
         const legacyFetch = vi.fn(async () => new Response('Bad Request', { status: 400 }));
         globalThis.fetch = legacyFetch as unknown as typeof fetch;
@@ -166,7 +175,7 @@ describe('PSB Fase E Client Integration (CF Dual-Key, Pagination, Multipart & Sa
         const paginatedFetch = vi.fn(async (url: string, init?: RequestInit) => {
             const u = new URL(url);
             if (u.searchParams.get('action') === 'version') {
-                return new Response(JSON.stringify({ result: 'success', scriptVersion: 1 }), { status: 200 });
+                return new Response(JSON.stringify({ result: 'success', scriptVersion: 2 }), { status: 200 });
             }
             const headers = (init?.headers || {}) as Record<string, string>;
             expect(headers['X-Admin-Key']).toBe(admKey);
@@ -201,15 +210,43 @@ describe('PSB Fase E Client Integration (CF Dual-Key, Pagination, Multipart & Sa
             adminKey: admKey,
         });
         expect(paged.isLegacyWorker).toBe(false);
-        expect(paged.scriptVersion).toBe(1);
+        expect(paged.scriptVersion).toBe(2);
         expect(paged.rows.map((r) => r.namaLengkap)).toEqual(['Santri Satu', 'Santri Dua']);
         expect(paginatedFetch).toHaveBeenCalledTimes(3);
+
+        // Worker v1 (< v2) still fetches cleanly with Dual-Key while signaling isLegacyWorker: true for v2 upgrade banner
+        clearPsbWorkerProbeCache(endpoint);
+        const v1DualKeyFetch = vi.fn(async (url: string, init?: RequestInit) => {
+            const u = new URL(url);
+            if (u.searchParams.get('action') === 'version') {
+                return new Response(JSON.stringify({ result: 'success', scriptVersion: 1 }), { status: 200 });
+            }
+            if (u.searchParams.get('action') === 'diagnose') {
+                return new Response(JSON.stringify({ result: 'success', diagnostics: { hasPublicWriteKey: true, hasAdminKey: true, hasR2Binding: true } }), { status: 200 });
+            }
+            const headers = (init?.headers || {}) as Record<string, string>;
+            expect(headers['X-Admin-Key']).toBe(admKey);
+            return new Response(JSON.stringify({ result: 'success', records: [{ id: 'v1_1', nama_lengkap: 'Santri V1', tahun_ajaran: '2026/2027' }], truncated: false }), { status: 200 });
+        });
+        globalThis.fetch = v1DualKeyFetch as unknown as typeof fetch;
+
+        const v1Conn = await testPsbCloudConnection({
+            endpointUrl: endpoint,
+            backendProvider: 'cloudflare_r2',
+            publicKey: pubKey,
+            adminKey: admKey,
+        });
+        expect(v1Conn.ok).toBe(true);
+        expect(v1Conn.isLegacyWorker).toBe(true);
+        expect(v1Conn.scriptVersion).toBe(1);
+        expect(v1Conn.rowCount).toBe(1);
+        expect(v1Conn.message).toMatch(/masih v1 \(belum v2/i);
 
         // Equal-key rejection: probePsbWorkerVersion runs first, then admin GET must NOT be called
         clearPsbWorkerProbeCache(endpoint);
         const equalKeyFetch = vi.fn(async (url: string) => {
             if (url.includes('action=version')) {
-                return new Response(JSON.stringify({ result: 'success', scriptVersion: 1 }), { status: 200 });
+                return new Response(JSON.stringify({ result: 'success', scriptVersion: 2 }), { status: 200 });
             }
             throw new Error(`Admin endpoint should NOT be reached when keys match: ${url}`);
         });
@@ -248,7 +285,7 @@ describe('PSB Fase E Client Integration (CF Dual-Key, Pagination, Multipart & Sa
         const endpoint = 'https://cf-diag.ponpes.workers.dev';
         globalThis.fetch = vi.fn(async (url: string) => {
             if (url.includes('action=version')) {
-                return new Response(JSON.stringify({ result: 'success', scriptVersion: 1 }), { status: 200 });
+                return new Response(JSON.stringify({ result: 'success', scriptVersion: 2 }), { status: 200 });
             }
             if (url.includes('action=diagnose')) {
                 return new Response(

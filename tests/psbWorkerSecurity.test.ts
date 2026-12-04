@@ -148,8 +148,8 @@ describe('PSB Cloudflare Workers security hardening (Fase C)', () => {
         { name: 'Cloudflare R2-only', service: 'esantri-psb-cf-r2', script: PSB_CLOUDFLARE_R2_WORKER_SCRIPT, hasDb: false },
     ];
 
-    it.each(workerCases)('$name static guarantees: SCRIPT_VERSION=1, dual keys, no Math.random, no env.API_KEY', ({ script }) => {
-        expect(script).toContain('SCRIPT_VERSION = 1');
+    it.each(workerCases)('$name static guarantees: SCRIPT_VERSION=2, dual keys, no Math.random, no env.API_KEY', ({ script }) => {
+        expect(script).toContain('SCRIPT_VERSION = 2');
         expect(script).toContain('PUBLIC_WRITE_KEY');
         expect(script).toContain('ADMIN_KEY');
         expect(script).not.toContain('env.API_KEY');
@@ -178,7 +178,7 @@ describe('PSB Cloudflare Workers security hardening (Fase C)', () => {
         expect(verJson).toEqual({
             result: 'success',
             success: true,
-            scriptVersion: 1,
+            scriptVersion: 2,
             service,
         });
 
@@ -370,16 +370,47 @@ describe('PSB Cloudflare Workers security hardening (Fase C)', () => {
         );
         expect(legacyRes.status).toBe(200);
 
-        // 3. Reject honeypot
+        // 3. Honeypot (_hp dan website_hp) mengembalikan sukses palsu 200 tanpa menulis ke D1 maupun R2
+        const r2SizeBeforeHp = r2.store.size;
+        const dbRowsBeforeHp = db ? db.rows.length : 0;
+
         const hpRes = await worker.fetch(
             new Request('https://psb.example.workers.dev', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-Public-Key': PUB },
-                body: JSON.stringify({ namaLengkap: 'Bot', _hp: 'http://spam.example' }),
+                body: JSON.stringify({
+                    namaLengkap: 'Bot JSON',
+                    tahunAjaranAktif: '2026/2027',
+                    _hp: 'http://spam.example',
+                    fileFoto: { isFile: true, name: 'bot.png', mime: 'image/png', data: toBase64(PNG_BYTES) },
+                }),
             }),
             env
         );
-        expect(hpRes.status).toBe(400);
+        expect(hpRes.status).toBe(200);
+        expect(await hpRes.json()).toEqual({ result: 'success', success: true });
+        expect(r2.store.size).toBe(r2SizeBeforeHp);
+        if (db) expect(db.rows.length).toBe(dbRowsBeforeHp);
+
+        const hpFd = new FormData();
+        hpFd.append('payload', JSON.stringify({
+            namaLengkap: 'Bot Multipart',
+            tahunAjaranAktif: '2026/2027',
+            website_hp: 'promo-slot',
+        }));
+        hpFd.append('fileFoto', new File([PNG_BYTES], 'bot.png', { type: 'image/png' }));
+        const hpMpRes = await worker.fetch(
+            new Request('https://psb.example.workers.dev', {
+                method: 'POST',
+                headers: { 'X-Public-Key': PUB },
+                body: hpFd,
+            }),
+            env
+        );
+        expect(hpMpRes.status).toBe(200);
+        expect(await hpMpRes.json()).toEqual({ result: 'success', success: true });
+        expect(r2.store.size).toBe(r2SizeBeforeHp);
+        if (db) expect(db.rows.length).toBe(dbRowsBeforeHp);
 
         // 4. Reject SVG MIME
         const svgRes = await worker.fetch(
@@ -409,11 +440,13 @@ describe('PSB Cloudflare Workers security hardening (Fase C)', () => {
         );
         expect(spoofRes.status).toBe(400);
 
-        // 6. Rate limiter triggers 429
+        // 6. Rate limiter berjalan SEBELUM parseSubmissionRequest untuk permintaan publik (JSON invalid/multipart -> 429, bukan 400) dan admin bebas rate limit
+        let rateLimiterCalls = 0;
         const rlEnv = {
             ...env,
             RATE_LIMITER: {
                 async limit() {
+                    rateLimiterCalls += 1;
                     return { success: false };
                 },
             },
@@ -427,6 +460,41 @@ describe('PSB Cloudflare Workers security hardening (Fase C)', () => {
             rlEnv
         );
         expect(rlRes.status).toBe(429);
+
+        // Body JSON tidak valid tetap ditolak 429 sebelum parse (bukan 400 INVALID_REQUEST)
+        const rlInvalidJsonRes = await worker.fetch(
+            new Request('https://psb.example.workers.dev', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Public-Key': PUB, 'CF-Connecting-IP': '1.2.3.4' },
+                body: '{invalid-json',
+            }),
+            rlEnv
+        );
+        expect(rlInvalidJsonRes.status).toBe(429);
+
+        // Multipart publik juga ditolak 429 sebelum parse
+        const rlInvalidMpRes = await worker.fetch(
+            new Request('https://psb.example.workers.dev', {
+                method: 'POST',
+                headers: { 'Content-Type': 'multipart/form-data; boundary=---broken', 'X-Public-Key': PUB, 'CF-Connecting-IP': '1.2.3.4' },
+                body: 'not-valid-multipart',
+            }),
+            rlEnv
+        );
+        expect(rlInvalidMpRes.status).toBe(429);
+
+        // Admin request (action dalam JSON body) tidak terkena rate limit
+        const callsBeforeAdmin = rateLimiterCalls;
+        const adminDiagLimitedEnv = await worker.fetch(
+            new Request('https://psb.example.workers.dev', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Admin-Key': ADM, 'CF-Connecting-IP': '1.2.3.4' },
+                body: JSON.stringify({ action: 'diagnose' }),
+            }),
+            rlEnv
+        );
+        expect(adminDiagLimitedEnv.status).toBe(200);
+        expect(rateLimiterCalls).toBe(callsBeforeAdmin);
     });
 
     it('R2-only Worker writes per-submission objects without overwriting concurrent submits and paginates with read-only legacy index fallback', async () => {

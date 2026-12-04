@@ -1955,7 +1955,7 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                 {(backendProvider === 'cloudflare_d1' || backendProvider === 'cloudflare_r2') && cloudApiKey.trim() !== '' && (
                                     <div className="p-2.5 rounded-lg border border-amber-200 bg-amber-50/80 flex flex-wrap items-center justify-between gap-2 text-[10px] text-amber-950">
                                         <span className="flex-1 min-w-[160px] leading-snug">
-                                            <strong>Token Worker Lama (<code>API_KEY</code>) terdeteksi.</strong> Setelah deploy Worker v1 (Dual Key), Anda dapat menghapusnya.
+                                            <strong>Token Worker Lama (<code>API_KEY</code>) terdeteksi.</strong> Setelah deploy Worker v2 (Dual Key), Anda dapat menghapusnya.
                                         </span>
                                         <button
                                             type="button"
@@ -2152,11 +2152,11 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                                 </div>
                                             ) : (
                                                 <div className="bg-teal-50/60 p-2.5 rounded-lg border border-teal-200/70 text-[11px] text-teal-950 space-y-1.5">
-                                                    <div className="font-bold text-teal-900 text-xs">Panduan Supabase PostgreSQL + Storage Privat (v2):</div>
+                                                    <div className="font-bold text-teal-900 text-xs">Panduan Supabase PostgreSQL + Storage Privat (v3):</div>
                                                     <ol className="list-decimal pl-4 space-y-1 text-gray-700">
-                                                        <li>Buka Project Supabase &gt; <strong>SQL Editor</strong> &gt; jalankan script SQL v2 di bawah untuk membuat tabel <code>psb_submissions</code>, rate limit, fungsi <code>psb_schema_version</code>, dan bucket privat <code>psb-berkas</code>.</li>
-                                                        <li>Buka <strong>Authentication &gt; Settings</strong> &gt; matikan <em>Allow new users to sign up</em>, lalu buat akun panitia di <strong>Authentication &gt; Users &gt; Add user</strong> (login dilakukan di modal Koneksi Cloud PSB).</li>
-                                                        <li>Buka <strong>Project Settings &gt; API</strong>, salin Project URL &amp; <code>sb_publishable_...</code> / <code>anon public</code> key ke kolom di atas (jangan pernah pakai <code>sb_secret_</code>).</li>
+                                                        <li>Buat akun panitia di <strong>Authentication &gt; Users &gt; Add user</strong>.</li>
+                                                        <li>Buka Project Supabase &gt; <strong>SQL Editor</strong> &gt; jalankan script SQL v3 di bawah, lalu jalankan perintah <code>INSERT INTO public.psb_admins</code> (sesuai contoh di komentar SQL) untuk mendaftarkan email admin.</li>
+                                                        <li>Matikan <em>Allow new users to sign up</em> di <strong>Authentication &gt; Settings</strong> sebagai lapisan tambahan, lalu salin Project URL &amp; <code>sb_publishable_...</code> / <code>anon public</code> key ke kolom di atas (dilarang pakai <code>sb_secret_</code>).</li>
                                                     </ol>
                                                 </div>
                                             )}

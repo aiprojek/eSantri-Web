@@ -157,7 +157,7 @@ export const psbPanduan: PanduanSectionData = {
                         <div className="bg-orange-50/70 border border-orange-200 rounded-xl p-3.5 space-y-2">
                             <div className="flex items-center justify-between">
                                 <strong className="text-orange-950 font-bold flex items-center gap-1.5 text-xs">
-                                    <i className="bi bi-cloud-lightning-fill text-orange-600"></i> 2. Cloudflare D1 + R2 (Worker v1)
+                                    <i className="bi bi-cloud-lightning-fill text-orange-600"></i> 2. Cloudflare D1 + R2 (Worker v2)
                                 </strong>
                                 <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-bold">Edge SQL + R2 Privat</span>
                             </div>
@@ -172,13 +172,13 @@ export const psbPanduan: PanduanSectionData = {
                         <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 space-y-2">
                             <div className="flex items-center justify-between">
                                 <strong className="text-amber-950 font-bold flex items-center gap-1.5 text-xs">
-                                    <i className="bi bi-bucket-fill text-amber-600"></i> 3. Cloudflare R2 Only (Worker v1)
+                                    <i className="bi bi-bucket-fill text-amber-600"></i> 3. Cloudflare R2 Only (Worker v2)
                                 </strong>
                                 <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">1 Bucket Privat</span>
                             </div>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
                                 <li><strong>1 Objek per Pendaftar (Anti-Bentrok):</strong> Tanpa database SQL terpisah; biodata (<code>submissions/&lt;tahun&gt;/&lt;id&gt;.json</code>) dan lampiran privat (<code>berkas/...</code>) tersimpan rapi di 1 Bucket R2 (gratis 10 GB/bln) dengan penarikan berpaginasi <code>cursor</code>.</li>
-                                <li><strong>Dual-Key &amp; Dukungan Offline Penuh:</strong> Gunakan Worker R2 v1 dengan Secret <code>PUBLIC_WRITE_KEY</code> + <code>ADMIN_KEY</code> (dan opsional <code>RATE_LIMITER</code>). <em>Simpan Lampiran Offline</em>, pratinjau aman, dan <em>Hapus Salinan Cloud</em> didukung penuh.</li>
+                                <li><strong>Dual-Key &amp; Dukungan Offline Penuh:</strong> Gunakan Worker R2 v2 dengan Secret <code>PUBLIC_WRITE_KEY</code> + <code>ADMIN_KEY</code> (dan opsional <code>RATE_LIMITER</code> pra-parse). <em>Simpan Lampiran Offline</em>, pratinjau aman, dan <em>Hapus Salinan Cloud</em> didukung penuh.</li>
                             </ul>
                         </div>
 
@@ -186,13 +186,13 @@ export const psbPanduan: PanduanSectionData = {
                         <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 space-y-2">
                             <div className="flex items-center justify-between">
                                 <strong className="text-emerald-950 font-bold flex items-center gap-1.5 text-xs">
-                                    <i className="bi bi-database-fill-check text-emerald-700"></i> 4. Supabase PostgreSQL + Storage (v2)
+                                    <i className="bi bi-database-fill-check text-emerald-700"></i> 4. Supabase PostgreSQL + Storage (v3)
                                 </strong>
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">SQL + Bucket Privat v2</span>
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">SQL + Bucket Privat v3</span>
                             </div>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
-                                <li><strong>RLS Ketat &amp; Bucket Privat:</strong> Jalankan Skrip SQL v2: publik (<code>anon</code>) hanya boleh <em>INSERT</em> pendaftar (dilindungi trigger rate limit 20/menit &amp; anti-bot) serta mengunggah ke bucket privat <code>psb-berkas</code> (maks. 5 MB).</li>
-                                <li><strong>Login Admin &amp; Dukungan Offline Penuh:</strong> Tempel <strong>Publishable/Anon Key</strong> (dilarang <code>sb_secret_</code>), buat akun Admin di <em>Supabase Auth</em> (matikan sign-up publik), lalu login lewat modal <strong>Koneksi Cloud</strong> untuk membaca rekap, menarik lampiran offline (<code>/authenticated/</code>), pratinjau aman, &amp; menghapus salinan cloud.</li>
+                                <li><strong>RLS &amp; Daftar Admin Terverifikasi (<code>psb_admins</code>):</strong> Jalankan Skrip SQL v3: publik (<code>anon</code>) hanya boleh <em>INSERT</em> pendaftar (dilindungi trigger rate limit 20/menit &amp; anti-bot) serta mengunggah ke bucket privat <code>psb-berkas</code> (maks. 5 MB), sementara baca/ubah/hapus hanya diizinkan untuk akun yang terdaftar di tabel <code>public.psb_admins</code> (<code>is_psb_admin()</code>).</li>
+                                <li><strong>Langkah Setup &amp; Login Admin:</strong> Buat akun Admin di <em>Authentication &gt; Users</em>, jalankan SQL v3, daftarkan email admin lewat <code>INSERT INTO public.psb_admins</code>, matikan sign-up publik sebagai lapisan tambahan, lalu masuk lewat modal <strong>Koneksi Cloud</strong> untuk menarik data &amp; berkas offline.</li>
                             </ul>
                         </div>
                     </div>
@@ -212,8 +212,8 @@ export const psbPanduan: PanduanSectionData = {
                         </h6>
                         <ol className="list-decimal pl-4 space-y-1.5 text-gray-700 text-[11px] leading-relaxed">
                             <li><strong>GAS v4:</strong> Isi <code>PUBLIC_KEY</code> &amp; <code>ADMIN_KEY</code> (&ge; 32 karakter, tidak boleh sama), salin skrip ke Apps Script, Deploy <em>Version: New version</em>, jalankan <code>makeExistingFilesPrivate()</code> untuk file lama, lalu terbitkan ulang HTML jika kunci publik berubah.</li>
-                            <li><strong>Cloudflare Worker v1 (D1+R2 / R2):</strong> Pasang Secret <code>PUBLIC_WRITE_KEY</code> &amp; <code>ADMIN_KEY</code> di Cloudflare Dashboard, pastikan R2 Bucket bersifat privat, tempel kode Worker v1 terbaru &amp; deploy, lalu uji di <strong>Koneksi Cloud</strong> (aplikasi otomatis memperingatkan bila Worker masih versi lama).</li>
-                            <li><strong>Supabase v2:</strong> Jalankan SQL Setup v2 di <em>SQL Editor</em> (otomatis memperbarui RLS, trigger rate limit, fungsi <code>psb_schema_version()</code>, &amp; bucket privat <code>psb-berkas</code>), nonaktifkan pendaftaran user publik di <em>Authentication &gt; Settings</em>, buat akun Admin panitia, lalu masuk lewat tombol <strong>Login Admin Supabase</strong> di modal Koneksi Cloud.</li>
+                            <li><strong>Cloudflare Worker v2 (D1+R2 / R2):</strong> Pasang Secret <code>PUBLIC_WRITE_KEY</code> &amp; <code>ADMIN_KEY</code> di Cloudflare Dashboard, pastikan R2 Bucket bersifat privat, tempel kode Worker v2 terbaru &amp; deploy, lalu uji di <strong>Koneksi Cloud</strong> (aplikasi otomatis memperingatkan bila Worker masih versi lama).</li>
+                            <li><strong>Supabase v3:</strong> Buat akun Admin panitia di <em>Authentication &gt; Users</em>, jalankan SQL Setup v3 di <em>SQL Editor</em> (membuat tabel <code>psb_admins</code>, fungsi <code>is_psb_admin()</code> &amp; <code>psb_is_admin_session()</code>, <code>psb_schema_version()</code> v3, serta bucket privat <code>psb-berkas</code>), jalankan perintah <code>INSERT INTO public.psb_admins</code> untuk mendaftarkan admin, matikan <em>Allow new users to sign up</em>, lalu masuk lewat tombol <strong>Login Admin Supabase</strong> dan uji koneksi.</li>
                         </ol>
                     </div>
                 </div>

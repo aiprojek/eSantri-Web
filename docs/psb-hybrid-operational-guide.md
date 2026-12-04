@@ -181,29 +181,37 @@ Agar fitur **"Simpan lampiran ke perangkat"** maupun ekspor ZIP pada backend **F
 3. **Status Provider untuk Tarik Lampiran Offline & Pratinjau Aman:**
    - **Google Apps Script + Drive (`gas`):** Didukung penuh melalui aksi `POST action=getFile` dengan `ADMIN_KEY` dan verifikasi checksum `sha256`.
    - **Firebase Storage (`firebase`):** Didukung penuh via Firebase Storage SDK (`getBlob` / `getDownloadURL`) dengan CORS `GET/HEAD`.
-   - **Cloudflare D1 + R2 (`cloudflare_d1`) & Cloudflare R2 Only (`cloudflare_r2`):** Didukung penuh sejak **Worker v1** melalui `GET ?action=file&key=berkas/...` yang diautentikasi dengan `X-Admin-Key: ADMIN_KEY` serta validasi MIME/magic-bytes/5 MB dan *origin pinning*.
-   - **Supabase PostgreSQL + Storage (`supabase`):** Didukung penuh sejak **Skrip SQL v2** melalui endpoint `/storage/v1/object/authenticated/<bucket>/<path>` menggunakan header `apikey` (Publishable/Anon key) + `Authorization: Bearer <Admin_JWT>` dari sesi Login Admin Supabase.
+    - **Cloudflare D1 + R2 (`cloudflare_d1`) & Cloudflare R2 Only (`cloudflare_r2`):** Didukung penuh sejak **Worker v1** (dan diperketat ke **Worker v2**) melalui `GET ?action=file&key=berkas/...` yang diautentikasi dengan `X-Admin-Key: ADMIN_KEY` serta validasi MIME/magic-bytes/5 MB dan *origin pinning*.
+    - **Supabase PostgreSQL + Storage (`supabase`):** Didukung penuh sejak **Skrip SQL v2** (dan diperketat ke **v3** dengan daftar admin `psb_admins`) melalui endpoint `/storage/v1/object/authenticated/<bucket>/<path>` menggunakan header `apikey` (Publishable/Anon key) + `Authorization: Bearer <Admin_JWT>` dari sesi Login Admin Supabase.
 
-## Keamanan Cloudflare Worker v1 (`cloudflare_d1` & `cloudflare_r2`)
+## Keamanan Cloudflare Worker v2 (`cloudflare_d1` & `cloudflare_r2`)
 
 1. **Arsitektur Dual-Key (`PUBLIC_WRITE_KEY` vs `ADMIN_KEY`):**
    - `PUBLIC_WRITE_KEY` (Worker Secret): disamarkan (*obfuscated*) ke dalam file formulir HTML mandiri dan **hanya** mengizinkan `POST` pendaftaran publik (dengan `multipart/form-data` sebagai format utama serta fallback JSON+base64 terbatas).
    - `ADMIN_KEY` (Worker Secret, min. 32 karakter acak dan **tidak boleh sama** dengan `PUBLIC_WRITE_KEY`): hanya disimpan di pengaturan Admin eSantri dan Secret Worker. Wajib untuk menarik daftar pendaftar (`GET` berpaginasi `cursor` + `limit`), `POST ?action=diagnose`, `GET ?action=file`, serta `POST ?action=deleteFile`.
-   - Probe `?action=version` (`scriptVersion: 1`) hanya mengembalikan metadata versi tanpa membocorkan status kunci; aplikasi otomatis menampilkan banner peringatan bila Worker masih versi lama.
-2. **Bucket R2 Privat & Anti-Spam (`RATE_LIMITER` & Honeypot `_hp`):**
+   - Probe `?action=version` (`scriptVersion: 2`) hanya mengembalikan metadata versi tanpa membocorkan status kunci; aplikasi otomatis menampilkan banner peringatan bila Worker masih versi lama (`< 2`).
+2. **Bucket R2 Privat & Anti-Spam (`RATE_LIMITER` Pra-Parse & Honeypot `_hp`):**
    - Bucket R2 (`psb-berkas` / `psb-bucket`) bersifat **privat** (tidak perlu mengaktifkan akses publik `r2.dev`). Lampiran disimpan di `berkas/<tahun>/<fileName>`.
    - Worker R2-Only menyimpan 1 objek JSON per pendaftar (`submissions/<tahun>/<id>.json`) untuk menghindari *race condition* dan mendukung paginasi `cursor`.
-   - Formulir HTML menyertakan input honeypot tersembunyi `_hp`; kiriman bot otomatis ditolak tanpa mencemari data pendaftar. Disarankan memasang binding `RATE_LIMITER` pada Worker untuk pembatasan laju per IP.
+   - Formulir HTML menyertakan input honeypot tersembunyi `_hp`; bila terisi oleh bot, Worker v2 mengembalikan respons sukses palsu (`200`) tanpa menulis apa pun ke D1 maupun R2. Pembatas laju (`RATE_LIMITER`) pada permintaan publik dijalankan **sebelum** parsing body (multipart maupun JSON), sedangkan permintaan admin tidak terkena rate limit.
 
-## Keamanan Supabase v2 (`supabase`)
+## Keamanan Supabase v3 (`supabase`)
 
-1. **Row Level Security (RLS) & Rate Limit Database:**
-   - Skrip SQL Setup v2 mengatur tabel `public.psb_submissions` agar peran `anon` **hanya boleh `INSERT`** (disertai validasi panjang, bentuk JSONB, penolakan `_hp` terisi, dan trigger `trg_psb_submissions_rate_limit` maks. 20 kiriman/menit per hash IP).
-   - Hanya pengguna `authenticated` (Admin panitia yang didaftarkan di **Supabase Dashboard > Authentication > Users**) yang boleh menjalankan `SELECT`, `UPDATE`, dan `DELETE`. **Wajib nonaktifkan** opsi *"Allow new users to sign up"* di *Authentication > Settings*.
-2. **Bucket Storage Privat `psb-berkas` & Aturan Kunci Klien:**
-   - Bucket `psb-berkas` bersifat privat (`public: false`, maks. 5 MB, allowlist MIME PDF/JPG/PNG/WebP). Publik hanya boleh mengunggah ke pola jalur `<tahun>/<nama-berkas>.<ext>`, sedangkan pembacaan dan penghapusan hanya lewat sesi Admin terautentikasi.
+1. **Daftar Admin Terverifikasi (`psb_admins`), RLS Ketat & Rate Limit Database:**
+   - Skrip SQL Setup v3 mengatur tabel `public.psb_submissions` agar peran `anon` dan `authenticated` **hanya boleh `INSERT`** (disertai validasi panjang, bentuk JSONB, penolakan `_hp` terisi, dan trigger `trg_psb_submissions_rate_limit` maks. 20 kiriman/menit per hash IP).
+   - Akses `SELECT`, `UPDATE`, dan `DELETE` pada `psb_submissions` serta `storage.objects` (bucket `psb-berkas`) tidak lagi memakai `auth.role() = 'authenticated'`, melainkan memeriksa `public.is_psb_admin()` (`SECURITY DEFINER`, `SET search_path = public`) terhadap tabel `public.psb_admins` (RLS aktif tanpa policy, akses tabel dicabut dari `PUBLIC`, `anon`, dan `authenticated`).
+   - **Langkah setup & migrasi wajib:** Buat akun panitia di **Supabase Dashboard > Authentication > Users**, jalankan SQL Setup v3, lalu **daftarkan admin** lewat SQL Editor:
+     ```sql
+     insert into public.psb_admins (user_id, email)
+     select id, email from auth.users where email = 'admin@contoh.com'
+     on conflict do nothing;
+     ```
+     *(Akun lama yang belum didaftarkan di `psb_admins` akan ditolak oleh RLS / mengembalikan daftar kosong; aplikasi mengecek `POST /rest/v1/rpc/psb_is_admin_session` setelah login dan saat tarik data agar langsung menampilkan peringatan yang jelas).* Tetap nonaktifkan *"Allow new users to sign up"* di *Authentication > Settings* sebagai lapisan tambahan (*defense in depth*).
+2. **Bucket Storage Privat `psb-berkas`, Pembatasan Laju Unggah & Aturan Kunci Klien:**
+   - Bucket `psb-berkas` bersifat privat (`public: false`, maks. 5 MB, allowlist MIME PDF/JPG/PNG/WebP). Publik hanya boleh mengunggah ke pola jalur `<tahun>/<nama-berkas>.<ext>`, sedangkan pembacaan dan penghapusan hanya lewat Admin terdaftar di `psb_admins`.
+   - Policy `psb_berkas_anon_insert` juga memanggil `public.psb_storage_insert_allowed()` (`SECURITY DEFINER`, kunci `'file:' || md5(ip)` pada `psb_submission_rate_limits`) untuk membatasi laju unggahan maksimal 60 berkas/menit per IP hash. Karena perilaku header `request.headers` pada layanan Storage bergantung pada konfigurasi `storage-api` Supabase, **pembatasan kuota ukuran bucket dan pemantauan penggunaan Storage tetap harus dikonfigurasi di level proyek Supabase (Dashboard > Storage & Usage)** sebagai lapisan perlindungan kapasitas.
    - Aplikasi klien selalu mengirim `apikey` (Publishable Key `sb_publishable_...` atau Anon Key legacy), **memblokir keras** penggunaan `sb_secret_`, dan **hanya** mengirim header `Authorization: Bearer <token>` bila nilainya berupa JWT (`eyJ...`) hasil Login Admin Supabase.
-   - Fungsi RPC `public.psb_schema_version()` (`schemaVersion: 2`) memungkinkan aplikasi mendeteksi skema SQL versi lama secara otomatis.
+   - Fungsi RPC `public.psb_schema_version()` (`schemaVersion: 3`) memungkinkan aplikasi mendeteksi skema SQL versi lama (`< 3`) dan menampilkan banner peringatan tanpa memutus pembacaan data.
 
 ## Keamanan Akses Lokal & Enkripsi `santriBerkas` (Offline IndexedDB)
 

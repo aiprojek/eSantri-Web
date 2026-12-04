@@ -362,7 +362,7 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                     {(backendProvider === 'cloudflare_d1' || backendProvider === 'cloudflare_r2') && cloudApiKey.trim() !== '' && (
                         <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-950">
                             <div className="flex-1 min-w-[200px] leading-snug">
-                                <strong>Token Worker Lama (<code>API_KEY</code>) terdeteksi.</strong> Token ini hanya dipertahankan sementara untuk kompatibilitas Worker versi lama. Setelah Anda deploy kode Worker v1 dengan Dual Key di bawah, klik <em>Hapus Key Lama</em>.
+                                <strong>Token Worker Lama (<code>API_KEY</code>) terdeteksi.</strong> Token ini hanya dipertahankan sementara untuk kompatibilitas Worker versi lama. Setelah Anda deploy kode Worker v2 dengan Dual Key di bawah, klik <em>Hapus Key Lama</em>.
                             </div>
                             <button
                                 type="button"
@@ -588,7 +588,7 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                                         </div>
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <p className="text-[11px] text-gray-600 leading-snug flex-1 min-w-[200px]">
-                                                Buat akun panitia di <strong>Supabase &gt; Authentication &gt; Users</strong> dan matikan <em>Allow new users to sign up</em>. Token login tidak pernah disimpan ke sinkronisasi cloud atau cadangan JSON.
+                                                Buat akun panitia di <strong>Authentication &gt; Users</strong>, daftarkan ke tabel <code>public.psb_admins</code> via SQL Editor, dan matikan <em>Allow new users to sign up</em>. Token login hanya disimpan sementara di browser.
                                             </p>
                                             <button
                                                 type="button"
@@ -687,11 +687,12 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                             <div className="mt-2 space-y-2">
                                 {backendProvider === 'supabase' && (
                                     <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed space-y-1">
-                                        <strong>Setup / Pembaruan Supabase PSB (Aman v2):</strong>
+                                        <strong>Setup / Pembaruan Supabase PSB (Aman v3):</strong>
                                         <ol className="list-decimal pl-4 mt-1 space-y-0.5">
-                                            <li>Jalankan SQL di bawah via <strong>Supabase &gt; SQL Editor &gt; New Query</strong> (membuat RLS ketat, rate limit 20/menit, fungsi versi skema <code>psb_schema_version</code>, dan bucket <strong>privat</strong> <code>psb-berkas</code>).</li>
-                                            <li>Buka <strong>Authentication &gt; Settings</strong> &gt; nonaktifkan <em>&ldquo;Allow new users to sign up&rdquo;</em> agar publik tidak bisa mendaftar akun sendiri.</li>
-                                            <li>Buka <strong>Authentication &gt; Users &gt; Add user</strong> untuk membuat akun email+password khusus panitia PSB, lalu login di kolom Sesi Admin di atas.</li>
+                                            <li>Buat akun email+password khusus panitia di <strong>Authentication &gt; Users &gt; Add user</strong>.</li>
+                                            <li>Jalankan SQL v3 di bawah via <strong>SQL Editor &gt; New Query</strong> (membuat daftar admin <code>psb_admins</code>, RLS ketat, rate limit, fungsi <code>psb_schema_version</code>, &amp; bucket privat <code>psb-berkas</code>).</li>
+                                            <li><strong>Wajib daftarkan admin di <code>psb_admins</code></strong> agar akun dapat membaca data (lihat perintah <code>INSERT INTO public.psb_admins ...</code> di komentar bagian atas SQL).</li>
+                                            <li>Sebagai lapisan tambahan, matikan <em>&ldquo;Allow new users to sign up&rdquo;</em> di <strong>Authentication &gt; Settings</strong>, lalu login di kolom Sesi Admin di atas.</li>
                                         </ol>
                                     </div>
                                 )}

@@ -352,7 +352,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 prev ? { ...prev, copied: true } : { provider: targetProvider, scriptVersion: null, copied: true }
             );
             showToast(
-                'Skrip SQL Supabase Setup v2 disalin! Jalankan di Supabase SQL Editor lalu pastikan Login Admin Supabase aktif.',
+                'Skrip SQL Supabase Setup v3 disalin! Jalankan di Supabase SQL Editor, daftarkan akun ke public.psb_admins, lalu pastikan Login Admin Supabase aktif.',
                 'success'
             );
             return;
@@ -1916,8 +1916,10 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                         {legacyBackendAlert.provider === 'gas'
                                             ? 'Peringatan Keamanan: Skrip Backend GAS Perlu Diperbarui'
                                             : legacyBackendAlert.provider === 'supabase'
-                                            ? 'Peringatan Keamanan: Skema SQL Supabase Perlu Diperbarui (v2)'
-                                            : `Peringatan Keamanan: Cloudflare Worker (${getPsbCloudProviderMeta(legacyBackendAlert.provider).shortName}) Perlu Diperbarui`}
+                                            ? 'Peringatan Keamanan: Skema SQL Supabase Perlu Diperbarui (v3)'
+                                            : legacyBackendAlert.scriptVersion !== null && legacyBackendAlert.scriptVersion >= 1
+                                            ? `Pembaruan Keamanan: Cloudflare Worker (${getPsbCloudProviderMeta(legacyBackendAlert.provider).shortName}) Perlu Diperbarui ke v2`
+                                            : `Peringatan Keamanan: Cloudflare Worker (${getPsbCloudProviderMeta(legacyBackendAlert.provider).shortName}) Perlu Diperbarui (v2)`}
                                     </div>
                                     {legacyBackendAlert.provider === 'gas' ? (
                                         <>
@@ -1931,10 +1933,19 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                     ) : legacyBackendAlert.provider === 'supabase' ? (
                                         <>
                                             <p className="leading-relaxed">
-                                                Skema SQL Supabase yang terpasang masih versi lama ({legacyBackendAlert.scriptVersion ? `v${legacyBackendAlert.scriptVersion}` : 'belum ada fungsi psb_schema_version'}). Pada skema lama, akses baca data/berkas berpotensi terbuka ke kunci publik.
+                                                <strong>Policy admin Supabase Anda belum membatasi akun:</strong> siapa pun yang punya akun Supabase di proyek ini dapat membaca data PSB (terdeteksi {legacyBackendAlert.scriptVersion ? `skema v${legacyBackendAlert.scriptVersion}` : 'belum ada fungsi psb_schema_version'}).
                                             </p>
                                             <p className="text-[11px] text-red-900/90 leading-relaxed">
-                                                Segera salin SQL Setup v2 terbaru, jalankan di <strong>Supabase &gt; SQL Editor</strong>, nonaktifkan sign-up publik di Authentication, lalu login Admin Supabase di Pengaturan Koneksi Cloud.
+                                                Jalankan SQL terbaru dan daftarkan admin di <code>psb_admins</code>, lalu matikan sign-up publik sebagai lapisan tambahan dan login ulang Admin Supabase di Pengaturan Koneksi Cloud.
+                                            </p>
+                                        </>
+                                    ) : legacyBackendAlert.scriptVersion !== null && legacyBackendAlert.scriptVersion >= 1 ? (
+                                        <>
+                                            <p className="leading-relaxed">
+                                                Worker Cloudflare {getPsbCloudProviderMeta(legacyBackendAlert.provider).name} masih menjalankan <strong>v{legacyBackendAlert.scriptVersion}</strong>. Pada <strong>Worker v2</strong>, honeypot anti-bot membalas sukses palsu (<code>200</code>) tanpa membocorkan penolakan ke bot dan pembatas laju (<code>RATE_LIMITER</code>) diperiksa sebelum parsing body JSON maupun multipart.
+                                            </p>
+                                            <p className="text-[11px] text-red-900/90 leading-relaxed">
+                                                Salin kode Worker v2 terbaru di bawah, tempel ulang ke Cloudflare Dashboard, lalu klik <strong>Deploy</strong>. Secret <code>PUBLIC_WRITE_KEY</code>, <code>ADMIN_KEY</code>, dan binding D1/R2 yang sudah ada tetap berlaku.
                                             </p>
                                         </>
                                     ) : (
@@ -1943,7 +1954,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                                 Worker Cloudflare {getPsbCloudProviderMeta(legacyBackendAlert.provider).name} masih menjalankan skrip lama ({legacyBackendAlert.scriptVersion ? `v${legacyBackendAlert.scriptVersion}` : 'tanpa penanda versi ?action=version'}). Skrip lama belum memisahkan <code>PUBLIC_WRITE_KEY</code> dan <code>ADMIN_KEY</code> maupun validasi berkas R2 terautentikasi.
                                             </p>
                                             <p className="text-[11px] text-red-900/90 leading-relaxed">
-                                                Segera salin kode Worker terbaru, tempel ke Cloudflare Dashboard, pasang Secret <code>PUBLIC_WRITE_KEY</code> dan <code>ADMIN_KEY</code> (minimal 32 karakter), deploy ulang Worker, lalu <strong>terbitkan ulang formulir HTML</strong>.
+                                                Segera salin kode Worker v2 terbaru, tempel ke Cloudflare Dashboard, pasang Secret <code>PUBLIC_WRITE_KEY</code> dan <code>ADMIN_KEY</code> (minimal 32 karakter), deploy ulang Worker, lalu <strong>terbitkan ulang formulir HTML</strong>.
                                             </p>
                                         </>
                                     )}
@@ -1956,7 +1967,11 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer"
                                 >
                                     <i className={`bi ${legacyBackendAlert.copied ? 'bi-check2-all' : 'bi-clipboard-check'}`}></i>
-                                    <span>{legacyBackendAlert.copied ? 'Skrip Terbaru Tersalin' : 'Salin Skrip Terbaru'}</span>
+                                    <span>
+                                        {legacyBackendAlert.provider === 'supabase'
+                                            ? (legacyBackendAlert.copied ? 'SQL Terbaru Tersalin' : 'Salin SQL Terbaru')
+                                            : (legacyBackendAlert.copied ? 'Skrip Terbaru Tersalin' : 'Salin Skrip Terbaru')}
+                                    </span>
                                 </button>
                                 <button
                                     type="button"

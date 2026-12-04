@@ -39,11 +39,11 @@ export const getPsbCloudProviderMeta = (
                 supportsApiKey: false,
                 apiKeyLabel: 'Worker Secret (Gunakan Dual Key: PUBLIC_WRITE_KEY & ADMIN_KEY)',
                 apiKeyPlaceholder: '',
-                apiKeyHelp: 'Keamanan Worker D1+R2 v1 memakai 2 kunci terpisah: PUBLIC_WRITE_KEY untuk formulir HTML & ADMIN_KEY untuk Admin eSantri Web.',
+                apiKeyHelp: 'Keamanan Worker D1+R2 v2 memakai 2 kunci terpisah: PUBLIC_WRITE_KEY untuk formulir HTML & ADMIN_KEY untuk Admin eSantri Web.',
                 usesDriveFolder: false,
                 usesSupabaseBucket: false,
                 scriptButtonLabel: 'Kode Worker Cloudflare D1 + R2 & Panduan',
-                scriptBadge: 'CF Worker D1+R2 v1 (Privat)',
+                scriptBadge: 'CF Worker D1+R2 v2 (Privat)',
                 helperSummary: 'Data teks pendaftar masuk ke tabel SQLite Cloudflare D1; berkas upload (KK/Akta/Foto) disimpan langsung ke Cloudflare R2 Bucket privat.'
             };
         case 'cloudflare_r2':
@@ -59,11 +59,11 @@ export const getPsbCloudProviderMeta = (
                 supportsApiKey: false,
                 apiKeyLabel: 'Worker Secret (Gunakan Dual Key: PUBLIC_WRITE_KEY & ADMIN_KEY)',
                 apiKeyPlaceholder: '',
-                apiKeyHelp: 'Keamanan Worker R2 v1 memakai 2 kunci terpisah: PUBLIC_WRITE_KEY untuk formulir HTML & ADMIN_KEY untuk Admin eSantri Web.',
+                apiKeyHelp: 'Keamanan Worker R2 v2 memakai 2 kunci terpisah: PUBLIC_WRITE_KEY untuk formulir HTML & ADMIN_KEY untuk Admin eSantri Web.',
                 usesDriveFolder: false,
                 usesSupabaseBucket: false,
                 scriptButtonLabel: 'Kode Worker Cloudflare R2 & Panduan',
-                scriptBadge: 'CF Worker R2 v1 (Privat)',
+                scriptBadge: 'CF Worker R2 v2 (Privat)',
                 helperSummary: 'Tanpa database SQL terpisah: data pendaftar & seluruh berkas lampiran disimpan langsung di 1 Bucket Cloudflare R2 privat (Gratis 10 GB/bln).'
             };
         case 'supabase':
@@ -83,8 +83,8 @@ export const getPsbCloudProviderMeta = (
                 usesDriveFolder: false,
                 usesSupabaseBucket: true,
                 scriptButtonLabel: 'SQL Tabel PSB & Storage Bucket Privat Supabase',
-                scriptBadge: 'PostgreSQL + Storage Privat v2',
-                helperSummary: 'Data pendaftar dikirim publik (hanya INSERT, dilindungi RLS & rate limit) ke psb_submissions; berkas disimpan di bucket privat psb-berkas dan hanya terbaca setelah Admin login.'
+                scriptBadge: 'PostgreSQL + Storage Privat v3',
+                helperSummary: 'Data pendaftar dikirim publik (hanya INSERT, dilindungi RLS & rate limit) ke psb_submissions; berkas disimpan di bucket privat psb-berkas dan hanya terbaca oleh Admin terdaftar di psb_admins.'
             };
         case 'gas':
         default:
@@ -595,7 +595,7 @@ export const probePsbGasVersion = async (endpointUrl: string): Promise<PsbGasPro
     return legacyResult;
 };
 
-export const CURRENT_PSB_WORKER_SCRIPT_VERSION = 1;
+export const CURRENT_PSB_WORKER_SCRIPT_VERSION = 2;
 
 export interface PsbWorkerProbeResult {
     isLegacyWorker: boolean;
@@ -677,7 +677,7 @@ export const probePsbWorkerVersion = async (endpointUrl: string): Promise<PsbWor
     return legacyResult;
 };
 
-export const CURRENT_PSB_SUPABASE_SCHEMA_VERSION = 2;
+export const CURRENT_PSB_SUPABASE_SCHEMA_VERSION = 3;
 
 export interface PsbSupabaseProbeResult {
     isLegacySchema: boolean;
@@ -782,6 +782,45 @@ export const clearPsbSupabaseAdminSession = (endpointUrl?: string): void => {
     emitSupabaseSessionChanged();
 };
 
+export const verifyPsbSupabaseAdminSession = async (
+    endpointUrl: string,
+    apiKey: string,
+    bearerToken: string
+): Promise<'admin' | 'not_admin' | 'unsupported'> => {
+    const base = extractPsbSupabaseBaseUrl(endpointUrl);
+    if (!base || !isSupabaseJwtToken(bearerToken)) return 'unsupported';
+
+    const res = await fetch(`${base}/rest/v1/rpc/psb_is_admin_session`, {
+        method: 'POST',
+        headers: buildSupabaseHeaders(apiKey, bearerToken, { 'Content-Type': 'application/json' }),
+        body: '{}',
+    });
+
+    if (res.status === 404) {
+        return 'unsupported';
+    }
+
+    const rawText = await res.text().catch(() => '');
+    let parsed: any = null;
+    try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+        parsed = null;
+    }
+
+    if (!res.ok) {
+        const errCode = String(parsed?.code || '');
+        if (errCode === 'PGRST202' || /could not find the function/i.test(rawText)) {
+            return 'unsupported';
+        }
+        throw new Error(`Gagal memeriksa status admin Supabase (HTTP ${res.status})${rawText ? ': ' + rawText.slice(0, 120) : ''}`);
+    }
+
+    if (parsed === false) return 'not_admin';
+    if (parsed === true) return 'admin';
+    return 'unsupported';
+};
+
 export const signInPsbSupabaseAdmin = async (params: {
     endpointUrl: string;
     apiKey: string;
@@ -810,11 +849,20 @@ export const signInPsbSupabaseAdmin = async (params: {
         throw new Error(`Login Admin Supabase gagal: ${msg}`);
     }
 
+    const accessToken = String(body.access_token).trim();
+    const adminCheck = await verifyPsbSupabaseAdminSession(base, apiKey, accessToken);
+    if (adminCheck === 'not_admin') {
+        clearPsbSupabaseAdminSession(base);
+        throw new Error(
+            'Akun ini belum terdaftar sebagai admin PSB di Supabase. Jalankan perintah INSERT ke psb_admins (lihat panduan).'
+        );
+    }
+
     const expiresInSec = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : 3600;
     const session: PsbSupabaseAdminSession = {
         baseUrl: base,
         email: String(body?.user?.email || email),
-        accessToken: String(body.access_token).trim(),
+        accessToken,
         refreshToken: String(body.refresh_token || '').trim(),
         expiresAt: Date.now() + expiresInSec * 1000,
     };
@@ -1002,10 +1050,19 @@ export const fetchPsbFromCloudWithMeta = async (
         const sessionJwt = explicitJwt || (await ensureValidPsbSupabaseAdminToken(sbBase, apiKey));
         const probe = await probePsbSupabaseSchema(sbBase, apiKey, sessionJwt || undefined);
 
-        if (!probe.isLegacySchema && !sessionJwt) {
+        if ((!probe.isLegacySchema || (probe.schemaVersion !== null && probe.schemaVersion >= 2)) && !sessionJwt) {
             throw new Error(
                 'Sesi Admin Supabase belum login. Buka Pengaturan Koneksi Cloud PSB lalu masuk dengan Email & Password Admin Supabase terlebih dahulu.'
             );
+        }
+
+        if (sessionJwt && probe.schemaVersion !== null && probe.schemaVersion >= CURRENT_PSB_SUPABASE_SCHEMA_VERSION) {
+            const adminCheck = await verifyPsbSupabaseAdminSession(sbBase, apiKey, sessionJwt);
+            if (adminCheck === 'not_admin') {
+                throw new Error(
+                    'Akun ini belum terdaftar sebagai admin PSB di Supabase. Jalankan perintah INSERT ke psb_admins (lihat panduan).'
+                );
+            }
         }
 
         const sep = baseUrl.includes('?') ? '&' : '?';
@@ -1192,7 +1249,9 @@ export const fetchPsbFromCloudWithMeta = async (
     const meta = getPsbCloudProviderMeta(provider);
     const probe = await probePsbWorkerVersion(baseUrl);
 
-    if (!probe.isLegacyWorker) {
+    const supportsDualKeyProtocol = !probe.isLegacyWorker || (probe.scriptVersion !== null && probe.scriptVersion >= 1);
+
+    if (supportsDualKeyProtocol) {
         const adminKey = (params.adminKey || '').trim();
         if (!adminKey) {
             throw new Error(`Kunci Admin Worker (${meta.name} - ADMIN_KEY) belum diisi di Pengaturan Koneksi Cloud PSB.`);
@@ -1284,7 +1343,7 @@ export const fetchPsbFromCloudWithMeta = async (
         return {
             rows: normalizePsbCloudRows(allRawRows),
             isLegacyGas: false,
-            isLegacyWorker: false,
+            isLegacyWorker: probe.isLegacyWorker,
             scriptVersion: probe.scriptVersion,
             diagnostics,
         };
@@ -1391,10 +1450,20 @@ export const testPsbCloudConnection = async (
         warnings.push('PERINGATAN: Script GAS masih versi lama (data dapat terbaca lewat GET publik). Segera perbarui script & deploy versi baru.');
     }
     if (res.isLegacyWorker) {
-        warnings.push(`PERINGATAN: Worker ${meta.name} masih versi lama (belum memiliki proteksi Dual Key & bucket privat). Segera salin kode Worker terbaru dan deploy ulang.`);
+        if (res.scriptVersion !== null && res.scriptVersion !== undefined && res.scriptVersion >= 1) {
+            warnings.push(
+                `PERINGATAN: Worker ${meta.name} masih v${res.scriptVersion} (belum v${CURRENT_PSB_WORKER_SCRIPT_VERSION}: honeypot belum membalas sukses palsu dan rate limit belum berjalan sebelum parse body). Segera salin kode Worker v${CURRENT_PSB_WORKER_SCRIPT_VERSION} terbaru dan deploy ulang.`
+            );
+        } else {
+            warnings.push(
+                `PERINGATAN: Worker ${meta.name} masih versi lama (belum memiliki proteksi Dual Key & bucket privat). Segera salin kode Worker v${CURRENT_PSB_WORKER_SCRIPT_VERSION} terbaru dan deploy ulang.`
+            );
+        }
     }
     if (res.isLegacySchema) {
-        warnings.push('PERINGATAN: Skrip SQL Supabase masih versi lama (tabel & berkas dapat diakses publik). Jalankan ulang SQL Setup v2 terbaru di Supabase SQL Editor.');
+        warnings.push(
+            'PERINGATAN: Skrip SQL Supabase masih versi lama. Policy admin Supabase Anda belum membatasi akun: siapa pun yang punya akun Supabase di proyek ini dapat membaca data PSB. Jalankan SQL terbaru dan daftarkan admin di psb_admins.'
+        );
     }
     if (res.diagnostics) {
         if (res.diagnostics.hasPublicKey === false) {
@@ -2692,7 +2761,7 @@ function makeExistingFilesPrivate() {
  * 2. CLOUDFLARE WORKER: D1 SQLITE + R2 ATTACHMENT STORAGE
  * ============================================================================ */
 export const PSB_CLOUDFLARE_D1_WORKER_SCRIPT = `/* ============================================================================
- * CLOUDFLARE WORKER + D1 SQLITE + R2 STORAGE UNTUK PSB eSANTRI (TERHARDEN v1)
+ * CLOUDFLARE WORKER + D1 SQLITE + R2 STORAGE UNTUK PSB eSANTRI (TERHARDEN v2)
  * Langkah Setup:
  * 1) Buat D1 Database (misal: db_psb) & jalankan SQL berikut di D1 Console:
  *
@@ -2716,7 +2785,7 @@ export const PSB_CLOUDFLARE_D1_WORKER_SCRIPT = `/* =============================
  *    - (Opsional) Binding  : RATE_LIMITER     -> Cloudflare Rate Limiting binding per IP
  * ============================================================================ */
 
-const SCRIPT_VERSION = 1;
+const SCRIPT_VERSION = 2;
 const MAX_MULTIPART_BODY_BYTES = 22 * 1024 * 1024;
 const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -3248,8 +3317,11 @@ export default {
         }
 
         const contentType = String(request.headers.get("Content-Type") || "").toLowerCase();
-        if (contentType.includes("multipart/form-data")) {
-          if (!isPublic) return unauthorizedResponse();
+        if (contentType.includes("multipart/form-data") && !isPublic) {
+          return unauthorizedResponse();
+        }
+
+        if (!isAdmin) {
           const limited = await checkRateLimit(request, env);
           if (limited) return limited;
         }
@@ -3280,15 +3352,10 @@ export default {
           return unauthorizedResponse();
         }
 
-        if (!contentType.includes("multipart/form-data")) {
-          const limited = await checkRateLimit(request, env);
-          if (limited) return limited;
-        }
-
         const hp1 = String(data._hp || "").trim();
         const hp2 = String(data.website_hp || "").trim();
         if (hp1 || hp2) {
-          return jsonResponse({ result: "error", success: false, errorCode: "SPAM_DETECTED", error: "Permintaan ditolak." }, 400);
+          return jsonResponse({ result: "success", success: true }, 200);
         }
         delete data._hp;
         delete data.website_hp;
@@ -3373,7 +3440,7 @@ export default {
  * 3. CLOUDFLARE WORKER: R2 ONLY (DATA JSON + LAMPIRAN DI 1 BUCKET R2)
  * ============================================================================ */
 export const PSB_CLOUDFLARE_R2_WORKER_SCRIPT = `/* ============================================================================
- * CLOUDFLARE WORKER + R2 OBJECT STORAGE UNTUK PSB eSANTRI (TERHARDEN v1, TANPA SQL)
+ * CLOUDFLARE WORKER + R2 OBJECT STORAGE UNTUK PSB eSANTRI (TERHARDEN v2, TANPA SQL)
  * Langkah Setup:
  * 1) Buat R2 Bucket (misal: psb-bucket) di Cloudflare Dashboard (tetap PRIVAT).
  * 2) Buat Worker baru, tempel kode ini, lalu di Settings > Bindings & Variables/Secrets:
@@ -3383,7 +3450,7 @@ export const PSB_CLOUDFLARE_R2_WORKER_SCRIPT = `/* =============================
  *    - (Opsional) Binding  : RATE_LIMITER     -> Cloudflare Rate Limiting binding per IP
  * ============================================================================ */
 
-const SCRIPT_VERSION = 1;
+const SCRIPT_VERSION = 2;
 const LEGACY_INDEX_KEY = "psb_submissions_index.json";
 const MAX_MULTIPART_BODY_BYTES = 22 * 1024 * 1024;
 const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
@@ -3917,8 +3984,11 @@ export default {
         }
 
         const contentType = String(request.headers.get("Content-Type") || "").toLowerCase();
-        if (contentType.includes("multipart/form-data")) {
-          if (!isPublic) return unauthorizedResponse();
+        if (contentType.includes("multipart/form-data") && !isPublic) {
+          return unauthorizedResponse();
+        }
+
+        if (!isAdmin) {
           const limited = await checkRateLimit(request, env);
           if (limited) return limited;
         }
@@ -3949,15 +4019,10 @@ export default {
           return unauthorizedResponse();
         }
 
-        if (!contentType.includes("multipart/form-data")) {
-          const limited = await checkRateLimit(request, env);
-          if (limited) return limited;
-        }
-
         const hp1 = String(data._hp || "").trim();
         const hp2 = String(data.website_hp || "").trim();
         if (hp1 || hp2) {
-          return jsonResponse({ result: "error", success: false, errorCode: "SPAM_DETECTED", error: "Permintaan ditolak." }, 400);
+          return jsonResponse({ result: "success", success: true }, 200);
         }
         delete data._hp;
         delete data.website_hp;
@@ -4039,14 +4104,64 @@ export default {
  * 4. SUPABASE POSTGRESQL + SUPABASE STORAGE BUCKET SQL SETUP
  * ============================================================================ */
 export const PSB_SUPABASE_SQL_SETUP = `-- ============================================================================
--- SETUP SUPABASE POSTGRESQL + STORAGE BUCKET PRIVAT UNTUK PSB eSANTRI (v2)
--- Jalankan 1x di Supabase Dashboard > SQL Editor > New Query > Run
---
--- PENTING KEAMANAN AUTHENTICATION:
--- 1) Buat akun admin panitia di Supabase Dashboard > Authentication > Users > Add User.
--- 2) Matikan pendaftaran akun publik di Authentication > Settings >
---    UNCHECK "Allow new users to sign up" agar orang luar tidak bisa membuat akun authenticated!
+-- PERINGATAN MIGRASI (v3):
+-- Setelah menjalankan SQL ini, akun admin yang sudah ada TIDAK bisa membaca
+-- data PSB sampai didaftarkan di tabel public.psb_admins (RLS akan
+-- mengembalikan daftar kosong, bukan galat). Pastikan langsung menjalankan
+-- perintah INSERT di langkah 3 di bawah!
 -- ============================================================================
+-- SETUP SUPABASE POSTGRESQL + STORAGE BUCKET PRIVAT UNTUK PSB eSANTRI (v3)
+-- Jalankan di Supabase Dashboard > SQL Editor > New Query > Run
+--
+-- LANGKAH KEAMANAN ADMIN & PENDAFTARAN:
+-- 1) Buat akun admin panitia di Supabase Dashboard > Authentication > Users > Add User.
+-- 2) Jalankan seluruh skrip SQL ini di SQL Editor.
+-- 3) WAJIB daftarkan akun admin ke public.psb_admins (ganti email sesuai akun Anda):
+--    insert into public.psb_admins (user_id, email)
+--    select id, email from auth.users where email = 'admin@contoh.com'
+--    on conflict do nothing;
+-- 4) (Lapisan tambahan / defense in depth) Matikan pendaftaran akun publik di
+--    Authentication > Settings > UNCHECK "Allow new users to sign up".
+--    Catatan: Policy admin kini memverifikasi daftar public.psb_admins, sehingga
+--    keamanan baca/ubah/hapus TIDAK lagi bergantung semata pada pengaturan sign-up.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.psb_admins (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  email TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.psb_admins ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.psb_admins FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.is_psb_admin()
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.psb_admins WHERE user_id = auth.uid()
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_psb_admin() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_psb_admin() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.psb_is_admin_session()
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+SET search_path = public
+AS $$
+  SELECT public.is_psb_admin();
+$$;
+
+REVOKE ALL ON FUNCTION public.psb_is_admin_session() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.psb_is_admin_session() TO authenticated;
 
 CREATE TABLE IF NOT EXISTS public.psb_submissions (
   id TEXT PRIMARY KEY,
@@ -4087,25 +4202,25 @@ CREATE POLICY "psb_submissions_anon_insert"
     AND coalesce(data_json->>'website_hp', '') = ''
   );
 
--- 2. HANYA Admin terautentikasi (Supabase Auth) yang boleh membaca, mengubah, atau menghapus data
+-- 2. HANYA Admin terdaftar di public.psb_admins yang boleh membaca, mengubah, atau menghapus data
 CREATE POLICY "psb_submissions_admin_select"
   ON public.psb_submissions
   FOR SELECT
   TO authenticated
-  USING (auth.role() = 'authenticated');
+  USING (public.is_psb_admin());
 
 CREATE POLICY "psb_submissions_admin_update"
   ON public.psb_submissions
   FOR UPDATE
   TO authenticated
-  USING (auth.role() = 'authenticated')
-  WITH CHECK (auth.role() = 'authenticated');
+  USING (public.is_psb_admin())
+  WITH CHECK (public.is_psb_admin());
 
 CREATE POLICY "psb_submissions_admin_delete"
   ON public.psb_submissions
   FOR DELETE
   TO authenticated
-  USING (auth.role() = 'authenticated');
+  USING (public.is_psb_admin());
 
 -- ============================================================================
 -- RATE LIMITER PENDAFTARAN PUBLIK (maks. 20 kiriman/menit per IP hash)
@@ -4183,7 +4298,7 @@ STABLE
 AS $$
   SELECT jsonb_build_object(
     'service', 'esantri-psb-supabase',
-    'schemaVersion', 2
+    'schemaVersion', 3
   );
 $$;
 
@@ -4213,7 +4328,51 @@ DROP POLICY IF EXISTS "psb_berkas_anon_insert" ON storage.objects;
 DROP POLICY IF EXISTS "psb_berkas_admin_select" ON storage.objects;
 DROP POLICY IF EXISTS "psb_berkas_admin_delete" ON storage.objects;
 
--- Publik hanya boleh INSERT ke jalur tahun/nama-berkas yang aman (tanpa overwrite / traversal)
+-- Pembatas laju unggahan berkas Storage (maks. 60 berkas/menit per IP hash)
+CREATE OR REPLACE FUNCTION public.psb_storage_insert_allowed()
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_headers JSONB := '{}'::jsonb;
+  v_ip TEXT := '';
+  v_bucket TEXT;
+  v_window TIMESTAMPTZ := date_trunc('minute', NOW());
+  v_count INTEGER;
+BEGIN
+  BEGIN
+    v_headers := COALESCE(NULLIF(current_setting('request.headers', true), ''), '{}')::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+    v_headers := '{}'::jsonb;
+  END;
+
+  v_ip := COALESCE(
+    NULLIF(btrim(split_part(COALESCE(v_headers->>'cf-connecting-ip', ''), ',', 1)), ''),
+    NULLIF(btrim(split_part(COALESCE(v_headers->>'x-forwarded-for', ''), ',', 1)), ''),
+    NULLIF(btrim(COALESCE(v_headers->>'x-real-ip', '')), ''),
+    'anon'
+  );
+  v_bucket := 'file:' || md5(v_ip);
+
+  DELETE FROM public.psb_submission_rate_limits
+  WHERE window_start < NOW() - INTERVAL '15 minutes';
+
+  INSERT INTO public.psb_submission_rate_limits (bucket_key, window_start, request_count)
+  VALUES (v_bucket, v_window, 1)
+  ON CONFLICT (bucket_key, window_start)
+  DO UPDATE SET request_count = public.psb_submission_rate_limits.request_count + 1
+  RETURNING request_count INTO v_count;
+
+  RETURN v_count <= 60;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.psb_storage_insert_allowed() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.psb_storage_insert_allowed() TO anon, authenticated;
+
+-- Publik hanya boleh INSERT ke jalur tahun/nama-berkas yang aman (tanpa overwrite / traversal) dan dibatasi laju unggah
 CREATE POLICY "psb_berkas_anon_insert"
   ON storage.objects
   FOR INSERT
@@ -4222,18 +4381,19 @@ CREATE POLICY "psb_berkas_anon_insert"
     bucket_id = 'psb-berkas'
     AND name NOT LIKE '%..%'
     AND name ~ '^[a-z0-9-]{1,48}/[A-Za-z0-9_-]+\\.(pdf|jpg|jpeg|png|webp)$'
+    AND public.psb_storage_insert_allowed()
   );
 
--- HANYA Admin terautentikasi yang boleh membaca/unduh atau menghapus berkas
+-- HANYA Admin terdaftar di public.psb_admins yang boleh membaca/unduh atau menghapus berkas
 CREATE POLICY "psb_berkas_admin_select"
   ON storage.objects
   FOR SELECT
   TO authenticated
-  USING (bucket_id = 'psb-berkas');
+  USING (bucket_id = 'psb-berkas' AND public.is_psb_admin());
 
 CREATE POLICY "psb_berkas_admin_delete"
   ON storage.objects
   FOR DELETE
   TO authenticated
-  USING (bucket_id = 'psb-berkas');
+  USING (bucket_id = 'psb-berkas' AND public.is_psb_admin());
 `;

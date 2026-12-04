@@ -1,78 +1,116 @@
-# P1 Firebase Boundary Verification
+# P1 Firebase Boundary Verification & Panduan Rilis Sinkron
 
-Dokumen ini dipakai untuk memverifikasi boundary keamanan Firebase (`firestore.rules` & `storage.rules`) secara nyata:
+Dokumen ini memandu verifikasi batas keamanan `firestore.rules` dan `storage.rules` serta urutan rilis sinkron untuk penegakan role (`owner` | `admin` | `staff` | `viewer`).
 
-- deploy `firestore.rules`
-- uji alur `invite -> join tenant` (single-use + role)
-- uji boundary `owner` vs `member` (Tahap 3a) & kompatibilitas `role` (Tahap 3b)
-- uji boundary `portal publik`
-- uji pencabutan akses anggota & pembersihan undangan lama
+---
 
-## 1) Persiapan & Peringatan Rilis Sinkron
+## 1) Urutan Rilis Sinkron & Prosedur Rollback (Butir C5)
 
-> **PENTING — RILIS SINKRON:** Pastikan **versi aplikasi klien terbaru** sudah tersedia/digunakan sebelum atau bersamaan dengan deploy `firestore.rules` baru agar perubahan pembatasan `publicPortals/{tenantId}` root (khusus pemilik tenant) dan skema `role` pada undangan/memberLinks berjalan mulus tanpa error mentah pada anggota. **Uji terlebih dahulu memakai akun kedua (non-pemilik)** sebelum mengaktifkan di produksi penuh.
+> **WAJIB IKUTI URUTAN INI** — Jika `firestore.rules` (Bagian C) di-deploy sebelum klien Bagian B terpasang di perangkat `staff`/`viewer`, klien lama yang memasang listener/write pada semua 41 tabel akan mengalami kegagalan sinkronisasi mentah.
 
-Prasyarat:
+### Urutan Rilis Produksi
+1. **Tahap 1 — Rilis Klien Bagian B (`ROLE_ENFORCEMENT_ACTIVE = false`)**:
+   - Pastikan seluruh perangkat pengguna telah memperbarui ke build klien yang memuat Bagian B (`firebaseRolePolicy.ts`, listener/push selektif per role, `viewer` read-only lokal, dan penanganan `permission-denied` non-fatal).
+   - Pada tahap ini, UI tetap menampilkan label pengingat `"belum membatasi akses"` karena `ROLE_ENFORCEMENT_ACTIVE` di `services/firebasePairingRuntime.ts` masih `false`.
+2. **Tahap 2 — Tinjau Anggota oleh Pemilik Tenant**:
+   - Minta pemilik tenant membuka **Pengaturan > Sinkronisasi Cloud**, memeriksa daftar anggota, memastikan role setiap anggota (`admin`/`staff`/`viewer`) sudah sesuai, dan mencabut akses perangkat yang tidak dikenal.
+   - Anggota lama tanpa field `role` di `memberLinks` atau hanya di `metadata/members.uids` otomatis tetap berstatus `'admin'` (tidak ada anggota lama yang terkunci).
+3. **Tahap 3 — Deploy `firestore.rules` & `storage.rules` (Bagian C)**:
+   - Uji manual/emulator terlebih dahulu (lihat Bagian 3 & 4 di bawah).
+   - Deploy rules dari komputer pengelola (jangan dari container):
+     ```bash
+     firebase deploy --only firestore:rules,storage
+     ```
+4. **Tahap 4 — Aktifkan Penanda UI (`ROLE_ENFORCEMENT_ACTIVE = true`)**:
+   - Setelah `firestore.rules` & `storage.rules` sukses ter-deploy dan terverifikasi pada akun ke-2 (`staff` dan `viewer`), ubah `export const ROLE_ENFORCEMENT_ACTIVE = true;` di `services/firebasePairingRuntime.ts` dan rilis pembaruan klien.
 
-- project Firebase produksi/staging sudah aktif
-- akun **owner tenant** dan **akun anggota (non-pemilik) penguji** tersedia
-- CLI Firebase login (`firebase login`) pada mesin penguji
+### Prosedur Rollback Darurat (Jika Terjadi Masalah Setelah Deploy Rules)
+Jika perangkat klien lama masih beredar atau terjadi regresi produksi pasca-deploy `firestore.rules`:
+1. Kembalikan `firestore.rules` dan `storage.rules` ke baseline sebelum Bagian C (`d40b80f` / Tahap 3a+3b):
+   ```bash
+   git checkout d40b80f -- firestore.rules storage.rules
+   firebase deploy --only firestore:rules,storage
+   ```
+2. Jika `ROLE_ENFORCEMENT_ACTIVE` sempat diubah ke `true`, kembalikan ke `false` pada `services/firebasePairingRuntime.ts` dan rilis ulang klien.
+3. Klien Bagian B tetap aman berjalan baik terhadap rules `d40b80f` maupun rules Bagian C karena kedua versi menjaga kontrak `memberLinks`, `metadata/members`, dan `publicPortals`.
 
-Perintah deploy rules (Firestore & Storage):
+> **Catatan Keamanan Tambahan**:
+> - Untuk endpoint publik PSB (`/tenants/{tenantId}/pendaftar` & Storage `/tenants/{tenantId}/psb/{fileName}`), aktifkan **Firebase App Check (reCAPTCHA v3 / Enterprise)** di Firebase Console.
+> - Verifikasi otomatis di repositori (`tests/firebaseRulesSecurity.test.ts`) adalah **analisis statis teks rules**, BUKAN eksekusi Firebase Emulator (Java tidak tersedia di environment build ini). Uji nyata wajib dijalankan lewat langkah manual atau Firebase Emulator Suite di mesin pengembang.
+
+---
+
+## 2) Matriks Izin Aktif (Bagian C: Penegakan Role Koleksi)
+
+| Path Firestore / Storage | `owner` (`tenantOwner`) | `admin` & Legacy Member | `staff` | `viewer` | Publik / Non-Anggota |
+| --- | --- | --- | --- | --- | --- |
+| `tenants/{tenantId}` (root) | `get, create, update, delete` | `get` saja | `get` saja | `get` saja | Ditolak |
+| `tenants/{tenantId}/metadata/members` | `read, write` | `read` saja | `read` saja | `read` saja | Ditolak |
+| `tenants/{tenantId}/metadata/memberLinks/{uid}` | `get, list, update (ubah role), delete` | `get, list`; `create/update/delete` self (tidak bisa ubah `role`) | Sama | Sama | `get` ditolak (kecuali `uid == userId` terauth) |
+| `tenantInvites/{inviteId}` | `get, list, create, update TTL, delete` | `get` (tahu ID); `update` atomic join saja | Sama | Sama | Ditolak |
+| `publicPortals/{tenantId}` (root) | `get, create, update, delete` | `get` saja | `get` saja | `get` saja | `get` saja (`list: false`) |
+| `publicPortals/{tenantId}/entries/{entryId}` | `get, list, create, update, delete` | `get, list, create, update, delete` | `get, list, create, update, delete` | `get, list` (**write/delete ditolak**) | `get` per `entryId` saja |
+| `tenants/{tenantId}/users/{id}` | CRUD | CRUD | **DITOLAK** | **DITOLAK** | Ditolak |
+| `tenants/{tenantId}/auditLogs/{id}` | CRUD | `read, create` (`update/delete` ditolak) | **`create` saja** (`read/update/delete` ditolak) | **DITOLAK** | Ditolak |
+| `tenants/{tenantId}/payrollRecords/{id}` | CRUD | CRUD | **DITOLAK** | `read` saja | Ditolak |
+| `tenants/{tenantId}/settings/{id}`, `chartOfAccounts/{id}`, `suppliers/{id}` | CRUD | CRUD | `read` saja (`write` ditolak) | `read` saja (`write` ditolak) | Ditolak |
+| `tenants/{tenantId}/keuanganKoperasi/{id}` | CRUD | CRUD | `read, create, update` (**`delete` ditolak**) | `read` saja | Ditolak |
+| `tenants/{tenantId}/pendaftar/{id}` | CRUD | CRUD | CRUD | `read` saja | `create` tervalidasi (`isValidPublicPendaftar`) |
+| 33 koleksi operasional harian lainnya | CRUD | CRUD | CRUD | `read` saja | Ditolak |
+| Storage `/tenants/{tenantId}/psb/{fileName}` | `get, list, delete` | `get, list, delete` | `get, list, delete` | `get, list` (**`delete` ditolak**) | `create` only (`<=5MB`, allowlist MIME) |
+
+---
+
+## 3) Langkah Uji Manual Wajib Sebelum Produksi Penuh
+
+1. **Uji `owner` & Legacy Member**:
+   - Login sebagai `owner` -> pastikan seluruh sync, undangan ber-role, cleanup undangan, ubah role, dan cabut akses bekerja normal.
+   - Uji akun anggota lama (`memberLinks` tanpa `role` atau hanya di `metadata/members`) -> pastikan masih resolved sebagai `admin` dan tetap dapat membaca/menulis semua koleksi operasional.
+2. **Uji `staff` (Akses Terbatas + Cross-Collection)**:
+   - Pair akun ke-2 dengan undangan ber-role `staff`.
+   - Verifikasi `staff` **bisa** CRUD data santri/tagihan/pembayaran/koperasi/`keuanganKoperasi` (create+update) + `create` `auditLogs`, serta **bisa** sinkronisasi `entries` Portal Wali.
+   - Verifikasi `staff` **ditolak** (di UI & server) saat mencoba membaca/menulis `users` & `payrollRecords`, mengubah `settings`/`chartOfAccounts`/`suppliers`, atau menghapus `keuanganKoperasi`/`auditLogs`, tanpa merusak sync tabel lain.
+   - Uji login Google `staff` di perangkat baru ketika `db.users` masih kosong -> fallback login terverifikasi berhasil tanpa mengunduh `tenants/{id}/users`.
+3. **Uji `viewer` (Mode Baca-Saja Permanen)**:
+   - Pair akun ke-3 dengan undangan ber-role `viewer`.
+   - Verifikasi banner biru/kuning baca-saja tampil, mutasi lokal pada data operasional diblokir, `Upload Data` dinonaktifkan, dan tulis langsung ke Firestore (`santri`, `auditLogs`, `publicPortals/entries`) atau hapus file Storage PSB ditolak server (`permission-denied`).
+4. **Uji Anti-Eskalasi Hak Akses (`C4`)**:
+   - Uji dari konsol/skrip bahwa akun `staff` atau `viewer` **ditolak** saat mencoba memodifikasi `memberLinks/{uid}.role` menjadi `'admin'`, menghapus field `role`, atau membuat `tenantInvites`.
+5. **Uji Pencabutan Akses & Downgrade Runtime**:
+   - Sebagai `owner`, ubah role akun ke-2 dari `admin` -> `viewer` atau klik **Cabut akses anggota** saat akun ke-2 sedang aktif.
+   - Pastikan banner/state klien akun ke-2 langsung berpindah ke read-only/revoked dan write berikutnya ditolak server.
+6. **Uji Form Publik PSB & Portal Wali Tanpa Login**:
+   - Kirim pendaftar baru + lampiran tanpa login -> berhasil masuk `pendaftar` & Storage, namun `get`/`list` koleksi tenant tetap ditolak.
+
+---
+
+## 4) Checklist Uji Firebase Emulator Suite (Tanpa Menambah Dependensi Repo)
+
+Karena repositori ini tidak memasang `@firebase/rules-unit-testing` di `package.json`, jalankan emulator pada mesin dengan Node.js + Java 17+:
 
 ```bash
-firebase deploy --only firestore:rules,storage
-```
+# 1. Pastikan Java & Firebase CLI tersedia
+java -version
+firebase --version
 
-> **Catatan Keamanan (Batasan yang diketahui):**
-> - **Tahap 3a (Aktif):** `owner` vs `member` sudah ditegakkan untuk dokumen induk `tenants/{tenantId}`, `metadata/members`, `metadata/memberLinks/{otherUid}`, `tenantInvites`, dan `publicPortals/{tenantId}` root.
-> - **Tahap 3b (Kerangka):** Field `role` (`admin`, `staff`, `viewer`) dan helper `memberRole(tenantId)` sudah aktif pada skema `tenantInvites` & `memberLinks` (dengan fallback `'admin'` untuk dokumen lama tanpa `role`), namun **pembatasan per koleksi data operasional belum diaktifkan** di `firestore.rules` (lihat `docs/firestore-role-design.md`). Anggota yang sudah paired masih dapat membaca/menulis 41 koleksi operasional tenant.
-> - Untuk endpoint publik PSB (`/tenants/{tenantId}/pendaftar` & `/tenants/{tenantId}/psb/{fileName}`), aktifkan **Firebase App Check (reCAPTCHA v3/Enterprise)** di Firebase Console.
-
-## 2) Matriks Izin Sebelum vs Sesudah (Tahap 3a + 3b)
-
-| Path Firestore | Sebelumnya | Sesudah (Owner / `tenantOwner`) | Sesudah (Member / `memberLinks` & legacy) | Sesudah (Publik / Non-anggota) |
-| --- | --- | --- | --- | --- |
-| `tenants/{tenantId}` (root) | `isTenantMember` (read & write) | `get` + `create, update, delete` | **`get` saja; `create/update/delete` DITOLAK** | Ditolak semua |
-| `tenants/{tenantId}/metadata/members` | Read member, write owner | `read` + `write` | `read` saja (`write` ditolak) | Ditolak semua |
-| `tenants/{tenantId}/metadata/memberLinks/{uid}` | Read/list member; create self via invite; update/delete owner atau self (3 field immutable) | `get, list, update (boleh ubah role), delete` siapa saja | `get, list`; `create` self (warisi `role` invite); `update` self (tidak bisa ubah `uid/inviteId/joinedAt/role`); `delete` milik sendiri saja (**milik orang lain ditolak**) | Ditolak semua (`get` ditolak jika bukan `userId`/member) |
-| `tenants/{tenantId}/pendaftar/{id}` | Public validated create; member CRUD | CRUD | CRUD | `create` tervalidasi saja |
-| `tenants/{tenantId}/{collectionName}/{docId}` | `isTenantMember` CRUD | CRUD | CRUD (belum dibatasi per role pada Tahap 3b) | Ditolak semua |
-| `tenantInvites/{inviteId}` | Auth `get`, owner `list/create/delete`, update TTL/join atomic | `get, list, create (opsional role), update TTL, delete` | `get` (tahu ID); `update` **hanya** menandai `usedBy/usedAt` atomik saat join (**tidak bisa ubah `role`**); `list/create/delete` ditolak | Ditolak semua |
-| `publicPortals/{tenantId}` (root) | `get` publik; `isTenantMember` write/delete | `get` + **`create, update, delete` khusus owner** | **`create/update/delete` DITOLAK** | `get` saja (`list: false`) |
-| `publicPortals/{tenantId}/entries/{entryId}` | `get` publik; `isTenantMember` list/write/delete | `get, list, create, update, delete` | `get, list, create, update, delete` (skema `hasOnly`) | `get` per `entryId` saja |
-
-## 3) Langkah Uji Manual (Minimal 5 Langkah Wajib Sebelum Deploy Rules Penuh)
-
-1. **Uji Pembatasan Root & Koleksi Anggota (Akun Ke-2 / Member):**
-   - Login dengan akun ke-2 yang sudah join ke tenant owner.
-   - Pastikan sinkronisasi data operasional (santri/tagihan) dan sinkronisasi entri Portal Wali (`entries`) tetap berhasil dengan catatan bahwa profil utama portal hanya diperbarui oleh pemilik.
-   - Verifikasi bahwa akun anggota **ditolak** saat mencoba menghapus `tenants/{tenantId}`, mengubah `metadata/members`, mengubah `publicPortals/{tenantId}` root, atau menghapus/mengubah `memberLinks/{uidOrangLain}`.
-2. **Uji Undangan Ber-Role & Kompatibilitas Undangan/Member Lama:**
-   - Sebagai owner, buat kode pairing baru dengan role `staff` -> join dengan akun ke-2 -> pastikan `memberLinks/{uid}` tercatat `role: 'staff'`.
-   - Pastikan akun anggota lama (yang `memberLinks` tidak memiliki field `role`) tetap bisa sinkronisasi normal tanpa terblokir.
-3. **Uji Anti-Replay & Pembersihan Undangan Lama:**
-   - Pastikan kode undangan yang sudah dipakai gagal dipakai akun ke-3.
-   - Klik **"Bersihkan undangan lama"** di Pengaturan > Sinkronisasi Cloud dan pastikan undangan terpakai/kedaluwarsa terhapus sementara undangan aktif tetap bertahan.
-4. **Uji Pencabutan Akses Anggota ("Cabut akses anggota"):**
-   - Sebagai owner, cabut akses akun ke-2 lewat tombol **"Cabut akses anggota"** di daftar anggota.
-   - Pastikan akun ke-2 langsung menerima `permission-denied` saat mencoba membaca/menulis data tenant.
-5. **Uji Portal Publik & E2EE Tanpa Login:**
-   - Buka Portal Wali tanpa login; pastikan `get` ke `publicPortals/{tenantId}` dan `entries/{entryId}` berfungsi normal, sementara `list` pada root atau baca koleksi `tenants/{tenantId}/*` tetap ditolak.
-
-## 4) Uji Rules Lokal dengan Firebase Emulator (Opsional, Tanpa Menambah Dependensi Repo)
-
-Karena repo tidak menyertakan dependensi emulator di `package.json`, pengembang dapat menjalankan **Firebase Emulator Suite** secara manual menggunakan Firebase CLI global:
-
-```bash
+# 2. Jalankan emulator Firestore & Storage memakai rules repo
 firebase emulators:start --only firestore,storage
 ```
 
-Atau dengan skrip uji eksternal (dari folder terpisah di luar repo yang menginstal `@firebase/rules-unit-testing`):
+Atau jalankan skrip verifikasi eksternal dari direktori terpisah di luar repo (`npm init -y && npm i @firebase/rules-unit-testing firebase`):
 
 ```bash
-firebase emulators:exec --only firestore,storage "node /path/to/external-rules-test.mjs"
+firebase emulators:exec --only firestore,storage "node /path/to/verify-esantri-rules.mjs"
 ```
+
+Skenario minimum yang harus diuji di emulator script:
+- `assertSucceeds` / `assertFails` untuk seluruh 41 koleksi pada matriks `owner`, `admin`, `legacyMember`, `staff`, `viewer`, `revoked`, dan `unauthenticated`.
+- `assertSucceeds` untuk `writeBatch` 450 dokumen pada 1 `tenantId` oleh `owner`, `staff`, dan `legacyMember` (memverifikasi batas `get()`/`exists()` tidak terlampaui).
+- `assertFails` saat `staff`/`viewer` mencoba mengubah `memberLinks/{uid}.role`, membuat `tenantInvites`, menulis `users`/`settings`, atau menulis ke koleksi tak dikenal `tenants/{id}/arbitrary/1`.
+- `assertSucceeds` untuk `pendaftar` public `create` valid dan `assertFails` untuk field terlarang / `status != 'Baru'`.
+- `assertFails` saat `viewer` mencoba `storage.ref('tenants/t1/psb/file.pdf').delete()`.
+
+---
 
 ## 5) Ringkasan Hasil Uji Manual
 
@@ -81,5 +119,6 @@ firebase emulators:exec --only firestore,storage "node /path/to/external-rules-t
 - Commit hash:
 - Penguji:
 - Hasil akhir:
-  - [ ] Lulus seluruh 5 langkah uji dengan akun ke-2
-  - [ ] Siap produksi
+  - [ ] Lulus seluruh 6 langkah uji manual dengan akun ke-2 & ke-3
+  - [ ] Lulus uji Firebase Emulator Suite (opsional / staging)
+  - [ ] `ROLE_ENFORCEMENT_ACTIVE` siap / telah diaktifkan

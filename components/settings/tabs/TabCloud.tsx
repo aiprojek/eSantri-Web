@@ -99,11 +99,14 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         login,
         logout,
         isFbLoading,
+        currentMemberRole,
+        memberRoleDetails,
         initializeAuthState,
         joinTenant,
         createTenantInvite,
         cleanupTenantInvites,
         listTenantMembers,
+        updateTenantMemberRole,
         revokeTenantMemberAccess,
     } = useFirebase();
     const [isConnectingDropbox, setIsConnectingDropbox] = useState(false);
@@ -123,6 +126,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
     const [lastCleanupDeletedCount, setLastCleanupDeletedCount] = useState<number | null>(null);
     const [tenantMembers, setTenantMembers] = useState<TenantMemberInfo[]>([]);
     const [isLoadingMembers, setIsLoadingMembers] = useState(false);
+    const [updatingMemberUid, setUpdatingMemberUid] = useState<string | null>(null);
     const [revokingMemberUid, setRevokingMemberUid] = useState<string | null>(null);
     const [inputPairingCode, setInputPairingCode] = useState('');
     const [isProcessingPairing, setIsProcessingPairing] = useState(false);
@@ -473,6 +477,20 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         }
     };
 
+    const handleChangeFirebaseMemberRole = async (targetUid: string, newRole: TenantMemberRole) => {
+        const pairedTenantId = localSettings.cloudSyncConfig.firebasePairedTenantId?.trim();
+        setUpdatingMemberUid(targetUid);
+        try {
+            const updated = await updateTenantMemberRole(targetUid, newRole, pairedTenantId);
+            setTenantMembers((prev) => prev.map((item) => (item.uid === targetUid ? updated : item)));
+            showToast(`Role anggota "${targetUid}" berhasil diubah menjadi ${newRole}.`, 'success');
+        } catch (err) {
+            showToast(`Gagal mengubah role anggota: ${(err as Error).message}`, 'error');
+        } finally {
+            setUpdatingMemberUid(null);
+        }
+    };
+
     const handleRevokeFirebaseMember = (targetUid: string) => {
         const pairedTenantId = localSettings.cloudSyncConfig.firebasePairedTenantId?.trim();
         showConfirmation(
@@ -677,6 +695,14 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
     };
 
     const handleUploadAllFirebaseData = () => {
+        if (currentMemberRole === 'viewer' || memberRoleDetails?.readFailed || memberRoleDetails?.isRevoked) {
+            showToast(
+                memberRoleDetails?.errorMessage ||
+                'Akun dengan role viewer (hanya baca) atau status belum terverifikasi tidak dapat mengunggah data ke Firebase.',
+                'error'
+            );
+            return;
+        }
         showConfirmation(
             'Upload Semua Data',
             'Apakah Anda yakin ingin mengunggah semua data lokal ke Firebase? Ini akan menimpa data di cloud jika sudah ada.',
@@ -993,6 +1019,8 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                             currentUser={currentUser}
                             fbUser={fbUser}
                             isFbLoading={isFbLoading}
+                            currentMemberRole={currentMemberRole}
+                            memberRoleError={memberRoleDetails?.errorMessage}
                             localSettings={localSettings}
                             showCustomFirebase={showCustomFirebase}
                             selectedInviteRole={selectedInviteRole}
@@ -1000,6 +1028,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                             lastCleanupDeletedCount={lastCleanupDeletedCount}
                             tenantMembers={tenantMembers}
                             isLoadingMembers={isLoadingMembers}
+                            updatingMemberUid={updatingMemberUid}
                             revokingMemberUid={revokingMemberUid}
                             onSelectedInviteRoleChange={setSelectedInviteRole}
                             onFirebaseLogin={handleFirebaseLogin}
@@ -1007,6 +1036,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                             onGeneratePairingCode={handleGeneratePairingCode}
                             onCleanupInvites={handleCleanupFirebaseInvites}
                             onRefreshMembers={handleRefreshFirebaseMembers}
+                            onChangeMemberRole={handleChangeFirebaseMemberRole}
                             onRevokeMember={handleRevokeFirebaseMember}
                             onLinkEmail={handleLinkFirebaseEmail}
                             onUploadAllData={handleUploadAllFirebaseData}

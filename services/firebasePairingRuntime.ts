@@ -8,12 +8,14 @@ import {
     getDocs,
     setDoc,
     getDoc,
+    updateDoc,
     deleteDoc,
     writeBatch,
     serverTimestamp,
     handleFirestoreError,
     OperationType,
 } from '../firebaseLite';
+import type { FirebaseEffectiveRole } from './firebaseRolePolicy';
 
 export const INVITE_CLIENT_TTL_MS = 23 * 60 * 60 * 1000 + 50 * 60 * 1000; // 23j50m (< batas 24j server + buffer clock skew)
 export const INVITE_CLEANUP_BATCH_LIMIT = 450;
@@ -21,6 +23,17 @@ const VALID_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export type TenantMemberRole = 'admin' | 'staff' | 'viewer';
 export const TENANT_MEMBER_ROLES: readonly TenantMemberRole[] = ['admin', 'staff', 'viewer'] as const;
+
+/**
+ * Balik ke `true` HANYA setelah Bagian B dirilis ke semua perangkat dan Bagian C (`firestore.rules`) selesai di-deploy.
+ */
+export const ROLE_ENFORCEMENT_ACTIVE = false;
+
+export const TENANT_ROLE_HELP_TEXT: Record<TenantMemberRole, string> = {
+    admin: 'Semua akses data & operasional kecuali kepemilikan tenant',
+    staff: 'Data operasional harian',
+    viewer: 'Hanya baca',
+};
 
 export interface CleanupTenantInvitesResult {
     deletedCount: number;
@@ -328,3 +341,164 @@ export const revokeTenantMemberAccess = async (
         console.warn('Pembaruan metadata/members legacy saat cabut akses dilewati:', legacyErr);
     }
 };
+
+export interface ResolvedMemberRoleDetails {
+    role: FirebaseEffectiveRole;
+    effectiveTenantId: string;
+    isOwner: boolean;
+    isMember: boolean;
+    isLegacyDefaultRole: boolean;
+    readFailed: boolean;
+    isRevoked: boolean;
+    errorMessage?: string;
+}
+
+export const resolveCurrentMemberRoleDetails = async (
+    pairedTenantId?: string | null
+): Promise<ResolvedMemberRoleDetails> => {
+    const currentUser = auth?.currentUser;
+    const trimmedPaired = typeof pairedTenantId === 'string' ? pairedTenantId.trim() : '';
+
+    if (!currentUser?.uid) {
+        return {
+            role: 'viewer',
+            effectiveTenantId: trimmedPaired,
+            isOwner: false,
+            isMember: false,
+            isLegacyDefaultRole: false,
+            readFailed: true,
+            isRevoked: false,
+            errorMessage: 'Sesi Google Firebase belum aktif. Sinkronisasi tulis diblokir.',
+        };
+    }
+
+    const effectiveTenantId = trimmedPaired || currentUser.uid;
+    if (effectiveTenantId === currentUser.uid) {
+        return {
+            role: 'owner',
+            effectiveTenantId,
+            isOwner: true,
+            isMember: false,
+            isLegacyDefaultRole: false,
+            readFailed: false,
+            isRevoked: false,
+        };
+    }
+
+    try {
+        const memberLinkRef = doc(fdb, `tenants/${effectiveTenantId}/metadata/memberLinks`, currentUser.uid);
+        const linkSnap = await getDoc(memberLinkRef);
+        if (linkSnap.exists()) {
+            const data = (linkSnap.data() || {}) as { role?: unknown };
+            const hasValidRole = isValidTenantMemberRole(data.role);
+            return {
+                role: normalizeTenantMemberRole(data.role),
+                effectiveTenantId,
+                isOwner: false,
+                isMember: true,
+                isLegacyDefaultRole: !hasValidRole,
+                readFailed: false,
+                isRevoked: false,
+            };
+        }
+
+        const legacyMembersRef = doc(fdb, `tenants/${effectiveTenantId}/metadata`, 'members');
+        const legacySnap = await getDoc(legacyMembersRef);
+        if (legacySnap.exists()) {
+            const legacyData = legacySnap.data() as { uids?: unknown };
+            if (Array.isArray(legacyData?.uids) && legacyData.uids.includes(currentUser.uid)) {
+                return {
+                    role: 'admin',
+                    effectiveTenantId,
+                    isOwner: false,
+                    isMember: true,
+                    isLegacyDefaultRole: true,
+                    readFailed: false,
+                    isRevoked: false,
+                };
+            }
+        }
+
+        return {
+            role: 'viewer',
+            effectiveTenantId,
+            isOwner: false,
+            isMember: false,
+            isLegacyDefaultRole: false,
+            readFailed: false,
+            isRevoked: true,
+            errorMessage: 'Akses Anda ke tenant Firebase ini tidak terdaftar atau telah dicabut oleh pemilik.',
+        };
+    } catch (error) {
+        console.warn('Gagal membaca role anggota Firebase dari memberLinks:', error);
+        return {
+            role: 'viewer',
+            effectiveTenantId,
+            isOwner: false,
+            isMember: false,
+            isLegacyDefaultRole: false,
+            readFailed: true,
+            isRevoked: false,
+            errorMessage:
+                'Gagal memverifikasi role anggota dari Firebase. Mode konservatif (hanya baca, push diblokir) diaktifkan.',
+        };
+    }
+};
+
+export const resolveCurrentMemberRole = async (
+    pairedTenantId?: string | null
+): Promise<FirebaseEffectiveRole> => {
+    const details = await resolveCurrentMemberRoleDetails(pairedTenantId);
+    return details.role;
+};
+
+export const updateTenantMemberRole = async (
+    targetUid: string,
+    newRole: TenantMemberRole,
+    pairedTenantId?: string | null
+): Promise<TenantMemberInfo> => {
+    const currentUser = auth?.currentUser;
+    if (!currentUser?.uid) {
+        throw new Error('Silakan login dengan Google terlebih dahulu.');
+    }
+
+    const paired = pairedTenantId?.trim();
+    if (paired && paired !== currentUser.uid) {
+        throw new Error('Hanya pemilik tenant yang dapat mengubah role anggota.');
+    }
+
+    if (!isValidTenantMemberRole(newRole)) {
+        throw new Error('Role anggota tidak valid. Pilih admin, staff, atau viewer.');
+    }
+
+    const cleanUid = String(targetUid || '').trim();
+    if (!VALID_DOC_ID_RE.test(cleanUid)) {
+        throw new Error('ID anggota tidak valid.');
+    }
+    if (cleanUid === currentUser.uid) {
+        throw new Error('Role pemilik tenant tidak dapat diubah.');
+    }
+
+    const memberLinkRef = doc(fdb, `tenants/${currentUser.uid}/metadata/memberLinks`, cleanUid);
+    const snap = await getDoc(memberLinkRef);
+    if (!snap.exists()) {
+        throw new Error('Tautan anggota (memberLinks) tidak ditemukan. Minta anggota pairing ulang jika masih memakai daftar legacy.');
+    }
+
+    await updateDoc(memberLinkRef, { role: newRole });
+
+    const data = (snap.data() || {}) as {
+        uid?: string;
+        inviteId?: string;
+        joinedAt?: unknown;
+    };
+
+    return {
+        uid: typeof data.uid === 'string' && data.uid ? data.uid : cleanUid,
+        inviteId: typeof data.inviteId === 'string' ? data.inviteId : '',
+        joinedAt: formatTimestampIso(data.joinedAt),
+        role: newRole,
+        isLegacyDefaultRole: false,
+    };
+};
+

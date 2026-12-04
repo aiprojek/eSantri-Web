@@ -47,6 +47,29 @@ service firebase.storage {
       );
     }
 
+    function isValidTenantRole(role) {
+      return role is string && role in ['admin', 'staff', 'viewer'];
+    }
+
+    function memberRole(tenantId) {
+      return !isAuthenticated() || !isValidId(tenantId)
+        ? 'none'
+        : (
+          tenantOwner(tenantId)
+            ? 'owner'
+            : (
+              hasMemberLink(tenantId)
+                ? (
+                  'role' in firestore.get(/databases/(default)/documents/tenants/$(tenantId)/metadata/memberLinks/$(request.auth.uid)).data &&
+                  isValidTenantRole(firestore.get(/databases/(default)/documents/tenants/$(tenantId)/metadata/memberLinks/$(request.auth.uid)).data.role)
+                    ? firestore.get(/databases/(default)/documents/tenants/$(tenantId)/metadata/memberLinks/$(request.auth.uid)).data.role
+                    : 'admin'
+                )
+                : (hasLegacyMemberAccess(tenantId) ? 'admin' : 'none')
+            )
+        );
+    }
+
     function isAllowedPsbContentType() {
       return request.resource != null &&
         request.resource.contentType != null &&
@@ -71,7 +94,7 @@ service firebase.storage {
     //   karena `create` hanya cocok bila `resource == null`), batas 5 MB, MIME allowlist, dan validasi nama file.
     // - Sangat disarankan mengaktifkan Firebase App Check (reCAPTCHA v3/Enterprise) pada Storage di Firebase Console,
     //   atau memakai backend GAS / Cloudflare R2 / Supabase Storage jika ingin pembatasan laju/kuota otomatis.
-    // - Baca/daftar/hapus dibatasi khusus anggota tenant terautentikasi.
+    // - Baca/daftar dibatasi untuk anggota tenant; hapus dibatasi untuk owner/admin/staff (viewer ditolak).
     // Catatan: getDownloadURL menghasilkan URL bertoken unduh; lihat docs/psb-hybrid-operational-guide.md.
     match /tenants/{tenantId}/psb/{fileName} {
       allow get: if isValidId(tenantId) && isValidFileName(fileName) && isTenantMember(tenantId);
@@ -81,7 +104,7 @@ service firebase.storage {
         isWithinPsbSizeLimit() &&
         isAllowedPsbContentType();
       allow update: if false;
-      allow delete: if isValidId(tenantId) && isValidFileName(fileName) && isTenantMember(tenantId);
+      allow delete: if isValidId(tenantId) && isValidFileName(fileName) && memberRole(tenantId) in ['owner', 'admin', 'staff'];
     }
   }
 }

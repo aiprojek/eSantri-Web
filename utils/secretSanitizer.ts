@@ -208,8 +208,19 @@ const stripPortalAdminSecrets = (portalConfig?: PortalConfig | null): PortalConf
     return restPortal as PortalConfig;
 };
 
+const stripAiSecrets = (aiConfig?: PondokSettings['aiConfig'] | null): PondokSettings['aiConfig'] | undefined => {
+    if (!aiConfig || typeof aiConfig !== 'object') return aiConfig as undefined;
+    const {
+        openaiApiKey: _ok,
+        geminiApiKey: _gk,
+        openrouterApiKey: _rk,
+        ...restAi
+    } = aiConfig as any;
+    return restAi as PondokSettings['aiConfig'];
+};
+
 /**
- * B2: Membersihkan rahasia admin & seluruh `cloudSyncConfig` sebelum settings dikirim ke
+ * B2: Membersihkan rahasia admin, API key AI, & seluruh `cloudSyncConfig` sebelum settings dikirim ke
  * sinkronisasi eksternal (Dropbox, WebDAV, Firebase tenant), baik plaintext maupun sebelum dienkripsi E2EE.
  */
 export const sanitizeSettingsForExternalSync = <T extends Record<string, any>>(settings: T): T => {
@@ -221,11 +232,14 @@ export const sanitizeSettingsForExternalSync = <T extends Record<string, any>>(s
     if (rest.portalConfig) {
         rest.portalConfig = stripPortalAdminSecrets(rest.portalConfig);
     }
+    if (rest.aiConfig) {
+        rest.aiConfig = stripAiSecrets(rest.aiConfig);
+    }
     return rest as T;
 };
 
 /**
- * B3: Membersihkan rahasia admin & token sync R2/D1 dari cadangan JSON standar (tanpa enkripsi).
+ * B3: Membersihkan rahasia admin, API key AI, & token sync R2/D1 dari cadangan JSON standar (tanpa enkripsi).
  * Tidak digunakan pada cadangan terenkripsi AES-GCM agar kunci ikut tersimpan aman di dalamnya.
  */
 export const sanitizeSettingsForPlainBackup = <T extends Record<string, any>>(settings: T): T => {
@@ -236,6 +250,9 @@ export const sanitizeSettingsForPlainBackup = <T extends Record<string, any>>(se
     }
     if (cloned.portalConfig) {
         cloned.portalConfig = stripPortalAdminSecrets(cloned.portalConfig);
+    }
+    if (cloned.aiConfig) {
+        cloned.aiConfig = stripAiSecrets(cloned.aiConfig);
     }
     if (cloned.cloudSyncConfig && typeof cloned.cloudSyncConfig === 'object') {
         const {
@@ -363,6 +380,22 @@ export const mergeSettingsPreservingLocalSecrets = <T extends Record<string, any
                 ...(gasEndpoint !== undefined ? { gasEndpoint } : {}),
             };
         }
+    }
+
+    // 4. Preserve local AI BYOK secrets if incoming is empty/missing
+    if (merged.aiConfig || localSettings.aiConfig) {
+        const incAi = (merged.aiConfig || {}) as Record<string, any>;
+        const locAi = (localSettings.aiConfig || {}) as Record<string, any>;
+        const openaiApiKey = pickNonEmpty(incAi.openaiApiKey, locAi.openaiApiKey);
+        const geminiApiKey = pickNonEmpty(incAi.geminiApiKey, locAi.geminiApiKey);
+        const openrouterApiKey = pickNonEmpty(incAi.openrouterApiKey, locAi.openrouterApiKey);
+        merged.aiConfig = {
+            ...locAi,
+            ...incAi,
+            ...(openaiApiKey !== undefined ? { openaiApiKey } : {}),
+            ...(geminiApiKey !== undefined ? { geminiApiKey } : {}),
+            ...(openrouterApiKey !== undefined ? { openrouterApiKey } : {}),
+        };
     }
 
     return merged as T;

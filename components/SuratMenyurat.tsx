@@ -1053,7 +1053,7 @@ const SuratGenerator: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
             }
 
             if (inPaperEditorRef.current) {
-                inPaperEditorRef.current.innerHTML = template.konten;
+                inPaperEditorRef.current.innerHTML = DOMPurify.sanitize(template.konten || '');
             }
         }
     }, [template, settings.mudirAamId, settings.tenagaPengajar, settings.namaPonpes, arsipSuratList]);
@@ -1061,8 +1061,9 @@ const SuratGenerator: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
     // Synchronize editor innerHTML on viewMode or external customContent change
     useEffect(() => {
         if (inPaperEditorRef.current && viewMode === 'edit' && !isInternalEdit.current) {
-            if (inPaperEditorRef.current.innerHTML !== customContent) {
-                inPaperEditorRef.current.innerHTML = customContent;
+            const safeHtml = DOMPurify.sanitize(customContent || '');
+            if (inPaperEditorRef.current.innerHTML !== safeHtml) {
+                inPaperEditorRef.current.innerHTML = safeHtml;
             }
         }
     }, [customContent, viewMode]);
@@ -1210,9 +1211,10 @@ const SuratGenerator: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
         setIsGeneratingAi(true);
         try {
             const result = await generateLetterDraft(aiPrompt);
-            setCustomContent(result);
+            const safeResult = DOMPurify.sanitize(result || '');
+            setCustomContent(safeResult);
             if (inPaperEditorRef.current) {
-                inPaperEditorRef.current.innerHTML = result;
+                inPaperEditorRef.current.innerHTML = safeResult;
             }
             setIsAiModalOpen(false);
             setAiPrompt('');

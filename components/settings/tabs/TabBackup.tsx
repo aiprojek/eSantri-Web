@@ -7,7 +7,6 @@ import { formatBytes } from '../../../utils/formatters';
 import { SectionCard } from '../../common/SectionCard';
 import {
     CURRENT_PERMISSION_VERSION,
-    migrateUserPermissions,
     type PermissionMigrationItem,
 } from '../../../services/permissionMigrationService';
 import {
@@ -25,8 +24,8 @@ import {
     type BerkasStorageStats,
 } from '../../../services/santriBerkasService';
 import { buildStandardExportFileName } from '../../../utils/exportFileName';
-import { mergeSettingsPreservingLocalSecrets } from '../../../utils/secretSanitizer';
 import { mergePortalConfig } from '../../../services/portalGasService';
+import { sanitizeRestoredBackupTableRows } from '../../../utils/sanitizeBackup';
 
 interface TabBackupProps {
     localSettings: PondokSettings;
@@ -481,29 +480,13 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                             await item.table.clear();
                             if (item.rows.length === 0) continue;
 
-                            if (item.key === 'users') {
-                                const normalizedUsers = (item.rows as any[]).map((rawUser) => {
-                                    const result = migrateUserPermissions(rawUser as any);
-                                    if (result.changed) {
-                                        permissionMigrationItems.push({
-                                            userId: result.user.id,
-                                            username: result.user.username,
-                                            role: result.user.role,
-                                            fromVersion: (rawUser as any)?.permissionVersion ?? 0,
-                                            toVersion: result.user.permissionVersion ?? CURRENT_PERMISSION_VERSION,
-                                            reason: result.reason,
-                                        });
-                                    }
-                                    return result.user;
-                                });
-                                await item.table.bulkPut(normalizedUsers);
-                            } else if (item.key === 'settings' && localSettingSnapshot) {
-                                const mergedSettingsRows = (item.rows as any[]).map((rawSetting) =>
-                                    mergeSettingsPreservingLocalSecrets(rawSetting, localSettingSnapshot, mergePortalConfig)
-                                );
-                                await item.table.bulkPut(mergedSettingsRows);
-                            } else {
-                                await item.table.bulkPut(item.rows);
+                            const sanitizedRows = sanitizeRestoredBackupTableRows(item.key, item.rows, {
+                                localSettingSnapshot,
+                                mergePortalConfig,
+                                permissionMigrationItems,
+                            });
+                            if (sanitizedRows.length > 0) {
+                                await item.table.bulkPut(sanitizedRows);
                             }
                         }
                     });

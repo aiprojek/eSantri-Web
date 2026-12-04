@@ -1,5 +1,5 @@
-
 import React, { useRef, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 
 interface SimpleEditorProps {
     value: string;
@@ -34,9 +34,10 @@ export const SimpleEditor: React.FC<SimpleEditorProps> = ({ value, onChange, pla
     // Sync external value changes to the editor (e.g. initial load or reset)
     useEffect(() => {
         if (editorRef.current) {
+            const safeHtml = DOMPurify.sanitize(value || '');
             const currentContent = editorRef.current.innerHTML;
-            if (value !== currentContent && !isInternalChange.current) {
-                editorRef.current.innerHTML = value;
+            if (safeHtml !== currentContent && !isInternalChange.current) {
+                editorRef.current.innerHTML = safeHtml;
             }
         }
     }, [value]);

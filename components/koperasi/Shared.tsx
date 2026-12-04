@@ -24,8 +24,15 @@ export const getKoperasiSettings = (pondokSettings?: PondokSettings): KoperasiSe
         cashDrawerKick: false,
         feedLines: 3
     };
-    const localRaw = localStorage.getItem('esantri_koperasi_settings');
-    const localParsed = localRaw ? JSON.parse(localRaw) : {};
+    let localParsed: Record<string, any> = {};
+    if (typeof localStorage !== 'undefined') {
+        try {
+            const localRaw = localStorage.getItem('esantri_koperasi_settings');
+            localParsed = localRaw ? JSON.parse(localRaw) : {};
+        } catch {
+            localParsed = {};
+        }
+    }
     if (pondokSettings?.koperasiSettings) {
         return {
             ...defaults,
@@ -373,31 +380,40 @@ export const createSampleTransactionForTest = (): TransaksiKoperasi => ({
     kasir: 'Admin Koperasi'
 });
 
+const escapeReceiptHtml = (value: unknown): string =>
+    String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
 export const generateReceiptHtml = (t: TransaksiKoperasi, pondokSettings: PondokSettings) => {
     const koperasiSettings = getKoperasiSettings(pondokSettings);
     const width = koperasiSettings.paperSize === '80mm' ? '72mm' : '48mm';
     const isVoid = t.statusTransaksi === 'Dibatalkan';
+    const esc = escapeReceiptHtml;
     
     return `
         <div style="width: ${width}; font-family: 'Courier New', monospace; font-size: 10px; line-height: 1.2; color: #000; padding: 5px; margin: 0 auto; position: relative;">
             ${isVoid ? `<div style="border: 2px solid #000; text-align: center; font-weight: bold; padding: 3px; margin-bottom: 6px; font-size: 11px;">*** TRANSAKSI DIBATALKAN / RETUR ***</div>` : ''}
             <div style="text-align: center; margin-bottom: 8px;">
-                <div style="font-weight: bold; font-size: 12px; text-transform: uppercase;">${koperasiSettings.headerLine1 || pondokSettings.namaPonpes}</div>
-                <div style="font-size: 9px;">${koperasiSettings.headerLine2 || pondokSettings.alamat}</div>
+                <div style="font-weight: bold; font-size: 12px; text-transform: uppercase;">${esc(koperasiSettings.headerLine1 || pondokSettings.namaPonpes)}</div>
+                <div style="font-size: 9px;">${esc(koperasiSettings.headerLine2 || pondokSettings.alamat)}</div>
             </div>
             <div style="border-bottom: 1px dashed #000; margin-bottom: 5px; padding-bottom: 5px;">
-                <div>Tgl: ${new Date(t.tanggal).toLocaleString('id-ID')}</div>
-                <div>No: #${t.id.toString().slice(-6)}</div>
-                <div>Kasir: ${t.kasir}</div>
-                <div>Plg: ${t.namaPembeli} (${t.tipePembeli})</div>
+                <div>Tgl: ${esc(new Date(t.tanggal).toLocaleString('id-ID'))}</div>
+                <div>No: #${esc(t.id.toString().slice(-6))}</div>
+                <div>Kasir: ${esc(t.kasir)}</div>
+                <div>Plg: ${esc(t.namaPembeli)} (${esc(t.tipePembeli)})</div>
             </div>
             <div style="margin-bottom: 5px;">
                 ${t.items.map(item => `
                     <div style="margin-bottom: 3px;">
-                        <div>${item.nama}</div>
+                        <div>${esc(item.nama)}</div>
                         <div style="display: flex; justify-content: space-between;">
-                            <span>${item.qty} x ${formatRupiah(item.harga).replace('Rp', '').trim()}</span>
-                            <span>${formatRupiah(item.subtotal).replace('Rp', '').trim()}</span>
+                            <span>${item.qty} x ${esc(formatRupiah(item.harga).replace('Rp', '').trim())}</span>
+                            <span>${esc(formatRupiah(item.subtotal).replace('Rp', '').trim())}</span>
                         </div>
                     </div>
                 `).join('')}
@@ -405,16 +421,16 @@ export const generateReceiptHtml = (t: TransaksiKoperasi, pondokSettings: Pondok
             <div style="border-top: 1px dashed #000; padding-top: 5px; margin-bottom: 8px;">
                 <div style="display: flex; justify-content: space-between;">
                     <span>Subtotal:</span>
-                    <span>${formatRupiah(t.totalBelanja)}</span>
+                    <span>${esc(formatRupiah(t.totalBelanja))}</span>
                 </div>
                 ${t.potonganDiskon ? `
                 <div style="display: flex; justify-content: space-between;">
-                    <span>Diskon (${t.diskonNama || ''}):</span>
-                    <span>-${formatRupiah(t.potonganDiskon)}</span>
+                    <span>Diskon (${esc(t.diskonNama || '')}):</span>
+                    <span>-${esc(formatRupiah(t.potonganDiskon))}</span>
                 </div>` : ''}
                 <div style="display: flex; justify-content: space-between; font-weight: bold; font-size: 11px; margin-top: 2px;">
                     <span>TOTAL:</span>
-                    <span>${formatRupiah(t.totalFinal)}</span>
+                    <span>${esc(formatRupiah(t.totalFinal))}</span>
                 </div>
                 
                 ${t.metodePembayaran === 'Hutang' ? `
@@ -425,31 +441,31 @@ export const generateReceiptHtml = (t: TransaksiKoperasi, pondokSettings: Pondok
                     </div>
                     <div style="display: flex; justify-content: space-between;">
                         <span>DP / Bayar:</span>
-                        <span>${formatRupiah(t.bayar || 0)}</span>
+                        <span>${esc(formatRupiah(t.bayar || 0))}</span>
                     </div>
                     <div style="display: flex; justify-content: space-between; font-weight: bold;">
                         <span>SISA HUTANG:</span>
-                        <span>${formatRupiah(t.sisaTagihan || 0)}</span>
+                        <span>${esc(formatRupiah(t.sisaTagihan || 0))}</span>
                     </div>
                 </div>
                 ` : `
                 <div style="display: flex; justify-content: space-between; margin-top: 2px;">
-                    <span>Bayar (${t.metodePembayaran}):</span>
-                    <span>${formatRupiah(t.bayar || t.totalFinal)}</span>
+                    <span>Bayar (${esc(t.metodePembayaran)}):</span>
+                    <span>${esc(formatRupiah(t.bayar || t.totalFinal))}</span>
                 </div>
                 ${t.kembali ? `
                 <div style="display: flex; justify-content: space-between;">
                     <span>Kembali:</span>
-                    <span>${formatRupiah(t.kembali)} ${t.kembalianMasukSaldo ? '(Ke Tabungan)' : ''}</span>
+                    <span>${esc(formatRupiah(t.kembali))} ${t.kembalianMasukSaldo ? '(Ke Tabungan)' : ''}</span>
                 </div>` : ''}
                 `}
                 ${isVoid ? `
                 <div style="border-top: 1px dashed #000; margin-top: 4px; padding-top: 4px; font-weight: bold;">
                     <div>STATUS: DIBATALKAN / VOID</div>
-                    <div>Alasan: ${t.alasanBatal || '-'}</div>
+                    <div>Alasan: ${esc(t.alasanBatal || '-')}</div>
                 </div>` : ''}
             </div>
-            <div style="text-align: center; font-size: 9px; margin-top: 10px; white-space: pre-wrap;">${koperasiSettings.footerText}</div>
+            <div style="text-align: center; font-size: 9px; margin-top: 10px; white-space: pre-wrap;">${esc(koperasiSettings.footerText)}</div>
         </div>
     `;
 };

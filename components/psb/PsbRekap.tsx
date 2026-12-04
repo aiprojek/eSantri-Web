@@ -149,7 +149,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         for (const p of pendaftarList) {
             const { healed, changed } = healPendaftarRecordWithDetails(p, settings);
             if (changed) {
-                recordsToUpdate.push(healed);
+                recordsToUpdate.push(sanitizePendaftar(healed));
             }
         }
         if (recordsToUpdate.length > 0) {
@@ -945,7 +945,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         showConfirmation('Hapus Pendaftar?', 'Data pendaftar akan dipindahkan ke arsip hapus.', async () => {
             const existing = await db.pendaftar.get(id);
             if (existing) {
-                await db.pendaftar.put({ ...existing, deleted: true, lastModified: Date.now() });
+                await db.pendaftar.put(sanitizePendaftar({ ...existing, deleted: true, lastModified: Date.now() }));
                 await logActivity('DELETE', 'pendaftar', id, { namaLengkap: existing.namaLengkap, status: existing.status }, null, currentUser?.username || 'Admin');
             }
             onUpdateList();
@@ -965,7 +965,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     const existingItems = await db.pendaftar.bulkGet(selectedIds);
                     const softDeleted = existingItems
                         .filter((item): item is Pendaftar => Boolean(item))
-                        .map((item) => ({ ...item, deleted: true, lastModified: now }));
+                        .map((item) => sanitizePendaftar({ ...item, deleted: true, lastModified: now }));
                     if (softDeleted.length > 0) {
                         await db.pendaftar.bulkPut(softDeleted);
                         await logActivity('DELETE', 'pendaftar', 'bulk', { count: softDeleted.length, ids: selectedIds }, null, currentUser?.username || 'Admin');
@@ -1200,14 +1200,14 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             if (exactDuplicates.length > 0) {
                 const syncLinks: Pendaftar[] = [];
                 for (const dup of exactDuplicates) {
-                    const linkedPendaftar: Pendaftar = {
+                    const linkedPendaftar: Pendaftar = sanitizePendaftar({
                         ...dup.pendaftar,
                         status: 'Diterima',
                         santriId: dup.matchedSantri.id,
                         nis: dup.matchedSantri.nis || dup.pendaftar.nis,
                         deleted: false,
                         lastModified: now,
-                    };
+                    });
                     linkedDuplicatePendaftarForPull.push(linkedPendaftar);
                     if (dup.pendaftar.status !== 'Diterima' || dup.pendaftar.santriId !== dup.matchedSantri.id) {
                         syncLinks.push(linkedPendaftar);
@@ -1370,7 +1370,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     });
                 }
 
-                updatedPendaftarList.push({
+                updatedPendaftarList.push(sanitizePendaftar({
                     ...pendaftar,
                     status: 'Diterima',
                     nis: newSantri.nis || pendaftar.nis,
@@ -1378,7 +1378,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     jenjangId: placementOption?.perPendaftar?.[pendaftar.id]?.jenjangId ?? placementOption?.jenjangId ?? pendaftar.jenjangId,
                     deleted: false,
                     lastModified: now
-                });
+                }));
             });
 
             if (newSantriList.length > 0) {
@@ -1585,12 +1585,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
         try {
             const existing = await db.pendaftar.get(pendaftar.id);
-            const updated: Pendaftar = {
+            const updated: Pendaftar = sanitizePendaftar({
                 ...(existing || pendaftar),
                 status: newStatus,
                 deleted: false,
                 lastModified: Date.now()
-            };
+            });
             await db.pendaftar.put(updated);
             onUpdateList();
             showToast(`Status ${pendaftar.namaLengkap} diubah menjadi "${newStatus}".`, 'success');
@@ -1610,7 +1610,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
         try {
             const now = Date.now();
-            const updatedItems: Pendaftar[] = selectedPendaftarObjects.map(p => ({
+            const updatedItems: Pendaftar[] = selectedPendaftarObjects.map(p => sanitizePendaftar({
                 ...p,
                 status: targetStatus,
                 deleted: false,
@@ -1628,13 +1628,13 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const handleSavePendaftar = async (data: Omit<Pendaftar, 'id'>) => {
         if (!canWrite) return;
         const newId = generateSyncSafeId();
-        const newRecord: Pendaftar = {
+        const newRecord: Pendaftar = sanitizePendaftar({
             ...data,
             id: newId,
             tahunAjaran: data.tahunAjaran || activePsbTa,
             deleted: false,
             lastModified: Date.now()
-        } as Pendaftar;
+        });
         await db.pendaftar.put(newRecord);
         await logActivity('INSERT', 'pendaftar', newId, null, { namaLengkap: newRecord.namaLengkap, status: newRecord.status }, currentUser?.username || 'Admin');
         onUpdateList();
@@ -1644,11 +1644,11 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const handleUpdatePendaftar = async (data: Pendaftar) => {
         if (!canWrite) return;
         const existing = await db.pendaftar.get(data.id);
-        const updated = {
+        const updated = sanitizePendaftar({
             ...data,
             tahunAjaran: data.tahunAjaran || existing?.tahunAjaran || activePsbTa,
             lastModified: Date.now()
-        };
+        });
         await db.pendaftar.put(updated);
         await logActivity('UPDATE', 'pendaftar', data.id, existing ? { namaLengkap: existing.namaLengkap, status: existing.status } : null, { namaLengkap: updated.namaLengkap, status: updated.status }, currentUser?.username || 'Admin');
         onUpdateList();

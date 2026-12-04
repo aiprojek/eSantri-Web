@@ -45,8 +45,10 @@ service cloud.firestore {
       return role is string && role in ['admin', 'staff', 'viewer'];
     }
 
-    // Tahap 3b (Kerangka Role — belum membatasi koleksi data operasional):
+    // Tahap 3c / Bagian C (Penegakan Role Koleksi Aktif):
     // Fallback kompatibilitas wajib: memberLinks tanpa field `role` dan legacy metadata/members dianggap 'admin'.
+    // Analisis C3: memanggil memberRole(tenantId) lalu meneruskan `role` ke helper mencegah pengulangan ekspresi,
+    // dan Firestore meng-cache lookup dokumen yang sama (`memberLinks/{uid}` / `metadata/members`) dalam satu request/batch.
     function memberRole(tenantId) {
       return !isAuthenticated() || !isValidId(tenantId)
         ? 'none'
@@ -64,6 +66,67 @@ service cloud.firestore {
                 : (hasLegacyMemberAccess(tenantId) ? 'admin' : 'none')
             )
         );
+    }
+
+    // Matriks 40 koleksi di bawah `tenants/{tenantId}/{collectionName}` (+ `pendaftar` di blok terpisah = 41 koleksi TABLES_TO_SYNC).
+    function isOperationalFullCollection(collectionName) {
+      return collectionName in [
+        'santri', 'digitalAssets',
+        'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo', 'transaksiKas',
+        'produkKoperasi', 'transaksiKoperasi', 'riwayatStok', 'pendingOrders',
+        'diskon', 'pembayaranHutang', 'warehouses', 'stockTransfers',
+        'raporRecords', 'absensi', 'jurnalMengajar', 'tahfizh',
+        'calendarEvents', 'jadwalPelajaran', 'arsipJadwal', 'jadwalUjian', 'piketSchedules',
+        'buku', 'sirkulasi', 'obat', 'kesehatanRecords', 'bkSessions',
+        'bukuTamu', 'inventaris', 'suratTemplates', 'arsipSurat'
+      ];
+    }
+
+    function isKnownSyncCollection(collectionName) {
+      return collectionName in [
+        'users', 'auditLogs', 'payrollRecords',
+        'settings', 'chartOfAccounts', 'suppliers', 'keuanganKoperasi'
+      ] || isOperationalFullCollection(collectionName);
+    }
+
+    function canReadCollectionWithRole(role, collectionName) {
+      return role != 'none' && isKnownSyncCollection(collectionName) && (
+        role == 'owner' ||
+        role == 'admin' ||
+        (role == 'staff' && !(collectionName in ['users', 'auditLogs', 'payrollRecords'])) ||
+        (role == 'viewer' && !(collectionName in ['users', 'auditLogs']))
+      );
+    }
+
+    function canCreateCollectionWithRole(role, collectionName) {
+      return role != 'none' && isKnownSyncCollection(collectionName) && (
+        role == 'owner' ||
+        role == 'admin' ||
+        (role == 'staff' && (
+          collectionName == 'auditLogs' ||
+          collectionName == 'keuanganKoperasi' ||
+          isOperationalFullCollection(collectionName)
+        ))
+      );
+    }
+
+    function canUpdateCollectionWithRole(role, collectionName) {
+      return role != 'none' && isKnownSyncCollection(collectionName) && (
+        role == 'owner' ||
+        (role == 'admin' && collectionName != 'auditLogs') ||
+        (role == 'staff' && (
+          collectionName == 'keuanganKoperasi' ||
+          isOperationalFullCollection(collectionName)
+        ))
+      );
+    }
+
+    function canDeleteCollectionWithRole(role, collectionName) {
+      return role != 'none' && isKnownSyncCollection(collectionName) && (
+        role == 'owner' ||
+        (role == 'admin' && collectionName != 'auditLogs') ||
+        (role == 'staff' && isOperationalFullCollection(collectionName))
+      );
     }
 
     function validInviteForTenant(inviteId, tenantId) {
@@ -350,9 +413,9 @@ service cloud.firestore {
       match /entries/{entryId} {
         allow get: if isValidId(tenantId) && isValidId(entryId);
         allow list: if isValidId(tenantId) && isTenantMember(tenantId);
-        allow create: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId) && isValidPublicPortalEntry(request.resource.data);
-        allow update: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId) && isValidPublicPortalEntry(request.resource.data);
-        allow delete: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff'] && isValidPublicPortalEntry(request.resource.data);
+        allow update: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff'] && isValidPublicPortalEntry(request.resource.data);
+        allow delete: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff'];
       }
     }
 
@@ -399,22 +462,22 @@ service cloud.firestore {
     }
 
     // Tenant Data
-    // Tahap 3a: dokumen induk tenant, metadata/members, publicPortals root, dan tenantInvites khusus pemilik tenant.
-    // Tahap 3b: helper `memberRole(tenantId)` dan skema `role` (`admin`/`staff`/`viewer`) sudah siap,
-    // namun koleksi data operasional di bawah masih memakai `isTenantMember(tenantId)` sampai fase migrasi selesai.
+    // Tahap 3c / Bagian C: penegakan role per koleksi (`owner`, `admin`, `staff`, `viewer`) aktif pada seluruh 41 koleksi,
+    // dengan tetap menjaga public validated create pada `/pendaftar/{pendaftarId}` dan kompatibilitas member legacy -> `admin`.
     match /tenants/{tenantId} {
       allow get: if isValidId(tenantId) && isTenantMember(tenantId);
       allow list: if false;
       allow create, update, delete: if isValidId(tenantId) && tenantOwner(tenantId);
 
-      // PSB Registrations - Validated public create, restricted tenant read/write
+      // PSB Registrations - Validated public create, role-enforced tenant read/write
       match /pendaftar/{pendaftarId} {
         allow create: if isValidId(tenantId) && isValidId(pendaftarId) && (
-          isTenantMember(tenantId) ||
+          memberRole(tenantId) in ['owner', 'admin', 'staff'] ||
           isValidPublicPendaftar(request.resource.data)
         );
-        allow get, update, delete: if isValidId(tenantId) && isValidId(pendaftarId) && isTenantMember(tenantId);
-        allow list: if isTenantMember(tenantId);
+        allow get: if isValidId(tenantId) && isValidId(pendaftarId) && memberRole(tenantId) in ['owner', 'admin', 'staff', 'viewer'];
+        allow list: if isValidId(tenantId) && memberRole(tenantId) in ['owner', 'admin', 'staff', 'viewer'];
+        allow update, delete: if isValidId(tenantId) && isValidId(pendaftarId) && memberRole(tenantId) in ['owner', 'admin', 'staff'];
       }
 
       match /metadata/memberLinks/{userId} {
@@ -466,14 +529,30 @@ service cloud.firestore {
       }
 
       match /{collectionName}/{docId} {
-        allow get, create, update, delete: if collectionName != 'pendaftar' &&
+        allow get: if collectionName != 'pendaftar' &&
           collectionName != 'metadata' &&
           isValidId(tenantId) &&
           isValidId(docId) &&
-          isTenantMember(tenantId);
+          canReadCollectionWithRole(memberRole(tenantId), collectionName);
         allow list: if collectionName != 'pendaftar' &&
           collectionName != 'metadata' &&
-          isTenantMember(tenantId);
+          isValidId(tenantId) &&
+          canReadCollectionWithRole(memberRole(tenantId), collectionName);
+        allow create: if collectionName != 'pendaftar' &&
+          collectionName != 'metadata' &&
+          isValidId(tenantId) &&
+          isValidId(docId) &&
+          canCreateCollectionWithRole(memberRole(tenantId), collectionName);
+        allow update: if collectionName != 'pendaftar' &&
+          collectionName != 'metadata' &&
+          isValidId(tenantId) &&
+          isValidId(docId) &&
+          canUpdateCollectionWithRole(memberRole(tenantId), collectionName);
+        allow delete: if collectionName != 'pendaftar' &&
+          collectionName != 'metadata' &&
+          isValidId(tenantId) &&
+          isValidId(docId) &&
+          canDeleteCollectionWithRole(memberRole(tenantId), collectionName);
       }
     }
   }

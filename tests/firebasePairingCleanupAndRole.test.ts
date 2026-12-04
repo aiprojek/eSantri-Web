@@ -110,6 +110,10 @@ vi.mock('../firebaseLite', () => ({
         const prev = opts?.merge ? (mockState.docs.get(ref.path) || {}) : {};
         mockState.docs.set(ref.path, { ...prev, ...data });
     }),
+    updateDoc: vi.fn(async (ref: { path: string }, data: any) => {
+        const prev = mockState.docs.get(ref.path) || {};
+        mockState.docs.set(ref.path, { ...prev, ...data });
+    }),
     deleteDoc: vi.fn(async (ref: { path: string }) => {
         mockState.docs.delete(ref.path);
     }),
@@ -331,6 +335,12 @@ describe('Bagian 2.4 & 3 — Unit Test Pairing Cleanup, Role Invite/Fallback, Ca
         const { syncPortalToFirebase } = await import('../services/portalGasService');
 
         mockState.currentUser = { uid: 'member-uid-9' };
+        mockState.docs.set('tenants/owner-uid-1/metadata/memberLinks/member-uid-9', {
+            uid: 'member-uid-9',
+            inviteId: 'inv-active',
+            role: 'admin',
+            joinedAt: '2026-01-01T00:00:00.000Z',
+        });
         // Simulasikan rules Firestore menolak penulisan root publicPortals/{tenantId} oleh non-pemilik
         mockState.throwPermissionDeniedOnPublicPortalRoot = true;
 

@@ -1,67 +1,86 @@
-# Desain Penegakan Role Firestore Bertahap (eSantri-Web)
+# Desain & Implementasi Penegakan Role Firestore Bertahap (eSantri-Web)
 
-Dokumen ini menjelaskan arsitektur penegakan batas akses di Cloud Firestore dalam dua tahap:
-- **Tahap 3a (Aktif pada `firestore.rules`)**: Pemisahan tegas **Pemilik Tenant (`owner`)** vs **Anggota Tenant (`member`)**.
-- **Tahap 3b (Kerangka Skema Aktif, Pembatasan Koleksi Masih Rencana)**: Skema `role` (`admin` | `staff` | `viewer`) pada `tenantInvites` & `metadata/memberLinks/{userId}` serta fungsi `memberRole(tenantId)` di `firestore.rules`.
+Dokumen ini menjelaskan arsitektur penegakan batas akses di Cloud Firestore dan Firebase Storage:
+- **Tahap 3a (Baseline `d40b80f`)**: Pemisahan **Pemilik Tenant (`owner`)** vs **Anggota Tenant (`member`)** pada dokumen struktural (`tenants/{tenantId}`, `metadata/members`, `memberLinks/{otherUid}`, `tenantInvites`, `publicPortals/{tenantId}`).
+- **Tahap 3b (Baseline `d40b80f`)**: Skema `role` (`admin` | `staff` | `viewer`) pada `tenantInvites` & `metadata/memberLinks/{userId}` serta fungsi `memberRole(tenantId)` dengan fallback legacy -> `'admin'`.
+- **Bagian B (Klien Siap Role)**: `services/firebaseRolePolicy.ts`, `firebaseRealtimeRuntime.ts`, `Login.tsx`, `FirebaseRoleBanner.tsx`, sanitasi `aiConfig` API keys, penegakan `viewer` read-only lokal, dan penanganan `permission-denied` non-fatal.
+- **Bagian C (`firestore.rules` & `storage.rules`)**: Penegakan role per koleksi di server secara eksplisit untuk seluruh 41 koleksi `TABLES_TO_SYNC` + `publicPortals/{tenantId}/entries` + hapus berkas Storage PSB.
 
 ---
 
 ## 1. Daftar Koleksi Tenant Aktual (`TABLES_TO_SYNC`)
 
-Sumber kebenaran: `TABLES_TO_SYNC` pada `services/firebaseRealtimeRuntime.ts` (total 41 tabel di bawah path `tenants/{tenantId}/{collectionName}`):
+Sumber kebenaran tunggal: `FIREBASE_SYNC_TABLES` pada `services/firebaseRolePolicy.ts` dan `TABLES_TO_SYNC` pada `services/firebaseRealtimeRuntime.ts` (total **41** tabel di bawah `tenants/{tenantId}/{collectionName}`):
 
-1. **Kesiswaan & PSB**: `santri`, `pendaftar`, `digitalAssets`
-2. **Keuangan & Akuntansi**: `tagihan`, `pembayaran`, `saldoSantri`, `transaksiSaldo`, `transaksiKas`, `chartOfAccounts`, `payrollRecords`
-3. **Koperasi & Inventaris Barang**: `produkKoperasi`, `transaksiKoperasi`, `riwayatStok`, `keuanganKoperasi`, `pendingOrders`, `diskon`, `suppliers`, `pembayaranHutang`, `warehouses`, `stockTransfers`
-4. **Akademik & Tahfizh**: `raporRecords`, `absensi`, `jurnalMengajar`, `tahfizh`, `calendarEvents`, `jadwalPelajaran`, `arsipJadwal`, `jadwalUjian`, `piketSchedules`
-5. **Perpustakaan, Kesehatan, BK, Surat, Sarpras, Keamanan**: `buku`, `sirkulasi`, `obat`, `kesehatanRecords`, `bkSessions`, `bukuTamu`, `inventaris`, `suratTemplates`, `arsipSurat`
-6. **Sistem & Administrasi**: `users`, `auditLogs`, `settings`
+1. **Kesiswaan & PSB (3)**: `santri`, `pendaftar` *(aturan khusus: public validated create)*, `digitalAssets`
+2. **Keuangan & Akuntansi (7)**: `tagihan`, `pembayaran`, `saldoSantri`, `transaksiSaldo`, `transaksiKas`, `chartOfAccounts`, `payrollRecords`
+3. **Koperasi & Inventaris Barang (10)**: `produkKoperasi`, `transaksiKoperasi`, `riwayatStok`, `keuanganKoperasi`, `pendingOrders`, `diskon`, `suppliers`, `pembayaranHutang`, `warehouses`, `stockTransfers`
+4. **Akademik & Tahfizh (9)**: `raporRecords`, `absensi`, `jurnalMengajar`, `tahfizh`, `calendarEvents`, `jadwalPelajaran`, `arsipJadwal`, `jadwalUjian`, `piketSchedules`
+5. **Perpustakaan, Kesehatan, BK, Surat, Sarpras, Keamanan (9)**: `buku`, `sirkulasi`, `obat`, `kesehatanRecords`, `bkSessions`, `bukuTamu`, `inventaris`, `suratTemplates`, `arsipSurat`
+6. **Sistem & Administrasi (3)**: `users`, `auditLogs`, `settings`
 
-Selain `TABLES_TO_SYNC`, terdapat dokumen struktural:
+Koleksi non-sync / struktural:
 - `tenants/{tenantId}` (dokumen induk)
 - `tenants/{tenantId}/metadata/members` (daftar `uids` legacy)
-- `tenants/{tenantId}/metadata/memberLinks/{userId}` (tautan pairing v2)
-- `tenantInvites/{inviteId}` (undangan pairing sekali pakai)
+- `tenants/{tenantId}/metadata/memberLinks/{userId}` (tautan pairing v2 dengan field opsional `role`)
+- `tenantInvites/{inviteId}` (undangan pairing sekali pakai ber-TTL maks 24 jam)
 - `publicPortals/{tenantId}` & `publicPortals/{tenantId}/entries/{entryId}` (Portal Wali & konfigurasi publik)
+- Storage: `tenants/{tenantId}/psb/{fileName}` (lampiran PSB)
 
 ---
 
-## 2. Usulan Pemetaan Koleksi -> Role (Untuk Fase Penegakan Berikutnya)
+## 2. Matriks Koleksi -> Role (Aktif di Bagian B & Bagian C)
 
-| Role | Deskripsi | Hak Baca (`get`, `list`) | Hak Tulis (`create`, `update`, `delete`) |
-| --- | --- | --- | --- |
-| `owner` (`request.auth.uid == tenantId`) | Pemilik utama proyek/tenant | Seluruh koleksi tenant + `metadata/*` + `tenantInvites` + `publicPortals` | Penuh termasuk dokumen induk `tenants/{tenantId}`, `metadata/members`, `memberLinks/*`, `tenantInvites`, `publicPortals/{tenantId}` root, `settings`, `users` |
-| `admin` (termasuk fallback legacy tanpa `role`) | Wakil admin / operator penuh | Seluruh 41 koleksi operasional tenant + `memberLinks` + `publicPortals/entries` | Seluruh 41 koleksi operasional (termasuk `users`, `settings`, `pendaftar`) + `publicPortals/entries` |
-| `staff` | Staff operasional harian | Seluruh koleksi operasional non-konfigurasi sensitif (atau dibatasi sesuai fase) | Tulis pada data operasional (`santri`, `tagihan`, `pembayaran`, `saldoSantri`, `transaksiSaldo`, `transaksiKas`, `pendaftar`, `absensi`, `raporRecords`, `jurnalMengajar`, `tahfizh`, `buku`, `sirkulasi`, `obat`, `kesehatanRecords`, `bkSessions`, `bukuTamu`, `inventaris`, `produkKoperasi`, `transaksiKoperasi`, `riwayatStok`, `pendingOrders`, `suratTemplates`, `arsipSurat`, `digitalAssets`, `auditLogs`, `publicPortals/entries`); **blokir** tulis `users`, `settings`, `payrollRecords`, `chartOfAccounts`, `keuanganKoperasi` |
-| `viewer` | Pemantau / pimpinan baca-saja | Seluruh koleksi operasional (kecuali `users` jika diputuskan terisolasi) | **Ditolak semua tulis** di koleksi tenant & `publicPortals/entries` (lebih aman ditolak total termasuk `auditLogs` untuk `viewer`) |
+| Kategori / Koleksi | `owner` (`uid == tenantId`) | `admin` (termasuk legacy tanpa `role`) | `staff` | `viewer` | Publik (Tanpa Login / Non-Anggota) |
+| --- | --- | --- | --- | --- | --- |
+| `tenants/{tenantId}` root & `metadata/members` | Read + Write | `get` / `read` saja | `get` / `read` saja | `get` / `read` saja | Ditolak |
+| `metadata/memberLinks/{uid}` | Read + Write + Ubah Role + Delete siapa saja | Read/List; `update` self (tidak bisa ubah `uid/inviteId/joinedAt/role`); `delete` self | Sama dengan `admin` (tidak bisa ubah `role`) | Sama dengan `admin` (tidak bisa ubah `role`) | `get` ditolak (kecuali `uid == userId` terauth) |
+| `tenantInvites/{inviteId}` | `get, list, create, update TTL, delete` | `get` (jika tahu ID); `update` atomic join saja; `list/create/delete` ditolak | Sama dengan `admin` | Sama dengan `admin` | Ditolak |
+| `publicPortals/{tenantId}` root | `get` + `create, update, delete` | `get` saja (Write ditolak) | `get` saja (Write ditolak) | `get` saja (Write ditolak) | `get` saja (`list: false`) |
+| `publicPortals/{tenantId}/entries/{entryId}` | `get, list, create, update, delete` | `get, list, create, update, delete` | `get, list, create, update, delete` | `get, list` saja (**write/delete ditolak**) | `get` per `entryId` saja |
+| `users` | `read + create/update/delete` | `read + create/update/delete` | **DITOLAK (read & write)** | **DITOLAK (read & write)** | Ditolak |
+| `auditLogs` | `read + create/update/delete` | `read + create` (`update/delete` ditolak) | **`create` saja** (`read/update/delete` ditolak) | **DITOLAK (read & write)** | Ditolak |
+| `payrollRecords` | `read + create/update/delete` | `read + create/update/delete` | **DITOLAK (read & write)** | `read` saja (`write` ditolak) | Ditolak |
+| `settings`, `chartOfAccounts`, `suppliers` | `read + create/update/delete` | `read + create/update/delete` | `read` saja (`write` ditolak) | `read` saja (`write` ditolak) | Ditolak |
+| `keuanganKoperasi` | `read + create/update/delete` | `read + create/update/delete` | `read + create + update` (**`delete` ditolak**) | `read` saja (`write` ditolak) | Ditolak |
+| `pendaftar` | `read + create/update/delete` | `read + create/update/delete` | `read + create/update/delete` | `read` saja (`update/delete` ditolak; `create` hanya via validasi publik) | `create` tervalidasi saja (`isValidPublicPendaftar`) |
+| 33 koleksi operasional lainnya (`santri`, `tagihan`, `pembayaran`, `transaksiKas`, `produkKoperasi`, `transaksiKoperasi`, `pembayaranHutang`, `diskon`, `warehouses`, `stockTransfers`, akademik, perpus, UKS, BK, sarpras, surat) | `read + create/update/delete` | `read + create/update/delete` | `read + create/update/delete` | `read` saja (`write` ditolak) | Ditolak |
+| Koleksi tak dikenal di bawah `tenants/{tenantId}/{unknown}` | Ditolak (`isKnownSyncCollection`) | Ditolak | Ditolak | Ditolak | Ditolak |
+| Storage `/tenants/{tenantId}/psb/{fileName}` | `get, list, delete` | `get, list, delete` | `get, list, delete` | `get, list` (**`delete` ditolak**) | `create` only (`<=5MB`, allowlist MIME) |
 
----
-
-## 3. Risiko & Tantangan Implementasi
-
-1. **Sinkronisasi Otomatis Seluruh 41 Tabel di `startFirebaseSync()`**:
-   - `services/firebaseRealtimeRuntime.ts` memasang listener `onSnapshot` dan Dexie hooks (`creating`/`updating`/`deleting`) pada **semua** `TABLES_TO_SYNC` sekaligus.
-   - Jika `viewer` atau `staff` menjalankan proses lokal yang menyentuh tabel terlarang (misalnya `settings`, `users`, atau `auditLogs` otomatis saat login/migrasi lokal), Firestore akan mengembalikan `permission-denied` pada listener atau write queue dan memicu `handleFirestoreError` yang saat ini melempar error keras.
-2. **Operasi Lintas-Koleksi (Cross-Collection Writes)**:
-   - Contoh nyata: pembayaran SPP atau transaksi Koperasi dapat menulis ke `pembayaran`/`transaksiKoperasi` **sekaligus** memutakhirkan `transaksiKas`, `saldoSantri`, dan `auditLogs`. Jika `staff` boleh menulis POS/tagihan tetapi dilarang menulis `transaksiKas` atau `auditLogs`, sinkronisasi parsial akan gagal separuh dan menyebabkan ketidaksinkronan cloud vs lokal.
-3. **Pengguna Lokal vs Akun Google Firebase**:
-   - Satu perangkat bisa login Google sebagai akun `staff` di Firebase, namun di dalam aplikasi lokal eSantri tetap memiliki akun user lokal (`db.users`) dengan izin berbeda (`User.role` & `permissions`). Tanpa sinkronisasi yang konsisten antara role Firebase (`memberLinks.role`) dan UI lokal, pengguna akan bingung ketika tombol di UI aktif tetapi write Firestore ditolak.
-4. **Kompatibilitas Anggota & Undangan Lama**:
-   - Anggota yang paired sebelum pembaruan ini memiliki dokumen `memberLinks/{uid}` **tanpa** field `role`, atau terdaftar hanya di `metadata/members.uids`. Karena itu, `memberRole(tenantId)` di `firestore.rules` **wajib** mempertahankan fallback ke `'admin'` agar sinkronisasi anggota lama tidak terputus mendadak saat rules di-deploy.
+> **Catatan Sanitasi `settings` (Bagian B2(ii))**: Saat menyinkronkan `settings` ke cloud atau ekspor plain JSON, `aiConfig.openaiApiKey`, `aiConfig.geminiApiKey`, `aiConfig.openrouterApiKey`, dan rahasia backend/cloud lainnya dibersihkan oleh `sanitizeSettingsForExternalSync()`, lalu dipertahankan dari perangkat lokal melalui `mergeSettingsPreservingLocalSecrets()`.
 
 ---
 
-## 4. Rencana Migrasi Bertahap Sebelum Penegakan Koleksi Diaktifkan
+## 3. Analisis Biaya & Batas Evaluasi `get()`/`exists()` Firestore Rules (Butir C3)
 
-1. **Fase 1 (Selesai di Tahap 3a & 3b saat ini)**:
-   - Terapkan pembatasan `owner` vs `member` pada resource struktural (`tenants/{tenantId}` root, `publicPortals/{tenantId}` root, `metadata/members`, `tenantInvites`, `memberLinks` milik orang lain).
-   - Tambahkan field opsional `role` (`admin` | `staff` | `viewer`) pada `tenantInvites` & `memberLinks`, dengan fallback `'admin'` untuk dokumen legacy.
-   - Sediakan UI pemilihan role undangan dan pencabutan akses anggota bagi pemilik tenant.
-2. **Fase 2 (Persiapan Klien — Sebelum Rules Koleksi Diaktifkan)**:
-   - Tambahkan deteksi `currentMemberRole` di `FirebaseRealtimeRuntime`: jangan pasang write hook Dexie untuk tabel yang read-only bagi role tersebut, serta hentikan/peringatkan write ke `auditLogs`/`settings` untuk `viewer`.
-   - Tangani error `permission-denied` per tabel secara non-fatal di `onSnapshot` dan antrean sync agar tidak merusak seluruh sesi sync.
-   - Pastikan pemilik tenant meninjau daftar anggota di Pengaturan > Sinkronisasi Cloud dan memperbarui/mencabut akses jika ada anggota yang seharusnya bukan `admin`.
-3. **Fase 3 (Aktivasi Penegakan Koleksi di `firestore.rules`)**:
-   - Setelah versi aplikasi klien Fase 2 terpasang merata, perbarui `match /{collectionName}/{docId}` dan `match /pendaftar/{pendaftarId}` untuk memakai `memberRole(tenantId) in ['owner', 'admin', ...]`.
-   - Uji menyeluruh di Firebase Emulator Suite untuk skenario cross-collection (`staff`, `viewer`, `admin`, legacy member tanpa `role`).
-   - Deploy `firestore.rules` secara sinkron dengan rilis aplikasi klien terkait.
+Cloud Firestore Security Rules membatasi panggilan akses dokumen lintas dokumen (`get()`, `exists()`, `getAfter()`, `existsAfter()`) sebanyak:
+- **Maksimum 10 panggilan unik** per permintaan tunggal (`get`, `list`, `create`, `update`, `delete`).
+- **Maksimum 20 panggilan unik** di seluruh satu batch atomik (`writeBatch`, maks 450–500 dokumen) atau `transaction`.
+
+Dampak pada `firestore.rules` saat ini:
+1. **Pemilik Tenant (`request.auth.uid == tenantId`)**:
+   - `memberRole(tenantId)` melakukan short-circuit pada `tenantOwner(tenantId)` sebelum `hasMemberLink` atau `hasLegacyMemberAccess`.
+   - Biaya `get()`/`exists()`: **0 dokumen** untuk single request maupun batch 450 dokumen (termasuk `cleanupTenantInvites` & `pushAllToFirebase`).
+2. **Anggota dengan `metadata/memberLinks/{uid}`**:
+   - Seluruh operasi dalam satu request atau satu `writeBatch` milik tenant yang sama merujuk **path dokumen identitas yang identik**: `/tenants/$(tenantId)/metadata/memberLinks/$(request.auth.uid)`.
+   - Mesin evaluasi Firestore Rules men-cache hasil `exists()` dan `get()` berdasarkan path dokumen yang sama dalam satu evaluasi request/batch.
+   - Selain itu, aturan `match /{collectionName}/{docId}` memanggil `memberRole(tenantId)` **satu kali** dan meneruskan string hasilnya ke helper murni (`canReadCollectionWithRole(role, collectionName)`, dst.), sehingga tidak ada duplikasi pemanggilan fungsi role per klausa aturan.
+   - Biaya dokumen berbeda per permintaan/batch 450 dokumen pada satu `tenantId`: **1 dokumen** (`memberLinks/{uid}`), jauh di bawah batas 10 (single) dan 20 (batch).
+3. **Anggota Legacy (`metadata/members.uids` tanpa `memberLinks`)**:
+   - Mengecek `exists(memberLinks/{uid})` (miss, 1 lookup) + `exists/get(metadata/members)` (1 lookup) = **2 dokumen berbeda** dalam satu request/batch 450 dokumen — tetap aman di bawah batas 10 dan 20.
+4. **Batasan yang Wajib Dijaga di Klien**:
+   - Jangan pernah menggabungkan penulisan ke **lebih dari 10 `tenantId` berbeda** dalam satu `writeBatch` dari akun non-owner (saat ini seluruh batch di `firebaseRealtimeRuntime.ts` dan `firebasePairingRuntime.ts` selalu terisolasi ke satu `pairedTenantId` / `ownerUid`).
+
+---
+
+## 4. Pencegahan Eskalasi Hak Akses (Butir C4)
+
+1. **`users` & `settings`**: `staff` dan `viewer` diblokir menulis `users` maupun `settings` (tidak dapat membuat user Admin lokal di cloud, tidak dapat mengubah `cloudSyncConfig` / `e2eeConfig` / `psbConfig` tenant). `staff` juga diblokir membaca `users` dan `payrollRecords`.
+2. **`memberLinks/{userId}`**:
+   - Hanya `tenantOwner(tenantId)` yang dapat mengubah `role` anggota lain atau menurunkan/menaikkan role.
+   - Anggota yang melakukan `update` pada `memberLinks/{request.auth.uid}` wajib menjaga `uid`, `inviteId`, `joinedAt`, dan `role` identik dengan `resource.data` (termasuk melarang penghapusan field `role` jika sebelumnya ada, agar tidak memicu fallback legacy `'admin'`).
+   - Pada `create`, `role` wajib sama persis dengan `tenantInvites/{inviteId}.role` (atau tanpa `role` / `'admin'` jika undangan lama tidak memiliki `role`).
+3. **`tenantInvites/{inviteId}`**: Hanya `tenantOwner` (`ownerUid == request.auth.uid && tenantId == request.auth.uid`) yang boleh membuat, mendaftar, memperbarui TTL, atau menghapus undangan. Anggota biasa (`admin`/`staff`/`viewer`) hanya dapat melakukan atomic redeem (`usedBy`/`usedAt`) pada undangan yang sudah tahu ID-nya.
+4. **`auditLogs`**: `admin` dan `staff` hanya `create` (append-only); hanya `owner` yang dapat `update`/`delete` log audit.
+5. **Koleksi tak dikenal**: Ditolak oleh `isKnownSyncCollection(collectionName)` agar tidak ada koleksi bayangan (`tenants/{id}/backdoor/{doc}`) yang lolos aturan.

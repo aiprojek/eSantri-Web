@@ -1,4 +1,5 @@
 import React from 'react';
+import { ROLE_ENFORCEMENT_ACTIVE } from '../../../services/firebasePairingRuntime';
 
 interface CloudPairingModalsProps {
     generatedCode: string;
@@ -28,7 +29,7 @@ export const CloudPairingModals: React.FC<CloudPairingModalsProps> = ({
                     </h3>
                     <p className="text-sm text-gray-600 mb-4">
                         {generatedCodeMode === 'invite'
-                            ? `Berikan kode ini kepada Staff. Kode ini adalah undangan sementara sekali pakai (role: ${generatedInviteRole || 'admin'}) agar staff bisa bergabung ke tenant Firebase Anda dengan akun Google mereka sendiri.`
+                            ? `Berikan kode ini kepada Staff. Kode ini adalah undangan sementara sekali pakai (role: ${generatedInviteRole || 'admin'}${!ROLE_ENFORCEMENT_ACTIVE && generatedInviteRole && generatedInviteRole !== 'admin' ? ' — belum membatasi akses' : ''}) agar staff bisa bergabung ke tenant Firebase Anda dengan akun Google mereka sendiri.`
                             : 'Berikan kode ini kepada Staff. Staff tidak perlu login manual, sistem akan menggunakan sesi (Refresh Token) yang sama dengan komputer ini.'}
                     </p>
 

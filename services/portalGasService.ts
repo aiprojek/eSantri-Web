@@ -1435,6 +1435,15 @@ export const syncPortalToFirebase = async (settings: PondokSettings): Promise<Fi
     };
 
     const currentUid = auth?.currentUser?.uid;
+    const { resolveCurrentMemberRoleDetails } = await import('./firebasePairingRuntime');
+    const roleDetails = await resolveCurrentMemberRoleDetails(targetTenantId);
+    if (roleDetails.isRevoked || roleDetails.readFailed || roleDetails.role === 'viewer') {
+        throw new Error(
+            roleDetails.errorMessage ||
+            'Akun dengan role viewer (hanya baca) atau verifikasi role gagal tidak dapat menyinkronkan Portal Wali ke Firebase.'
+        );
+    }
+
     let rootProfileSkippedForMember = Boolean(currentUid && currentUid !== targetTenantId);
 
     if (!rootProfileSkippedForMember) {
@@ -2178,13 +2187,13 @@ service cloud.firestore {
       allow list: if false;
       allow create, update, delete: if isValidId(tenantId) && tenantOwner(tenantId);
 
-      // Subkoleksi entri per santri (Anti-Enumeration, validasi skema hasOnly, & anggota tenant)
+      // Subkoleksi entri per santri (Anti-Enumeration, validasi skema hasOnly, & anggota tenant ber-role tulis)
       match /entries/{entryId} {
         allow get: if isValidId(tenantId) && isValidId(entryId);
         allow list: if isValidId(tenantId) && isTenantMember(tenantId);
-        allow create: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId) && isValidPublicPortalEntry(request.resource.data);
-        allow update: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId) && isValidPublicPortalEntry(request.resource.data);
-        allow delete: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff'] && isValidPublicPortalEntry(request.resource.data);
+        allow update: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff'] && isValidPublicPortalEntry(request.resource.data);
+        allow delete: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff'];
       }
     }
   }

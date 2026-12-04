@@ -37,11 +37,44 @@ const MAX_LEN_CUSTOM_DATA = 50000;
 
 const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-function sanitizeStringValue(val: unknown, maxLen: number = MAX_LEN_DEFAULT): string {
+export function sanitizeTextForStorage(val: unknown, maxLen: number = MAX_LEN_DEFAULT): string {
     if (val === null || val === undefined) return '';
     let str = typeof val === 'string' ? val : (typeof val === 'number' || typeof val === 'boolean' ? String(val) : '');
     if (!str) return '';
-    // Tolak skema URI berbahaya jika berada di field teks/URL biasa
+
+    // Hapus karakter kontrol berbahaya selain whitespace standar (\n, \r, \t)
+    str = str.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+
+    // Iteratif hingga stabil agar payload bersarang (<scr<script>ipt>) tidak lolos
+    for (let pass = 0; pass < 5; pass++) {
+        const before = str;
+        // Komentar HTML
+        str = str.replace(/<!--[\s\S]*?-->/g, '');
+        // Normalisasi tag terbelah bersarang seperti <scr<script>ipt> -> <script>
+        str = str.replace(/<([a-zA-Z]{1,15})<\/?[a-zA-Z!][^<>]*>([a-zA-Z]{0,15}>)/g, '<$1$2');
+        // Blok tag aktif beserta kontennya
+        str = str.replace(/<(script|style|iframe|object|embed|svg|math|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+        // Tag HTML/SVG terstruktur (<tag>, </tag>, <svg/onload=...>, <img src=x onerror=...>)
+        str = str.replace(/<\/?[a-zA-Z!][a-zA-Z0-9:-]*(?:[\s/][^<>]*)?>/g, '');
+        // Tag berbahaya atau tag dengan event handler yang sengaja tidak ditutup ('>')
+        str = str.replace(/<(?:script|iframe|object|embed|svg|img|style|link|meta|base|form|math|body|video|audio)\b[^<>]*(?:>|$)/gi, '');
+        str = str.replace(/<[a-zA-Z][a-zA-Z0-9:-]*[\s/]+on[a-z]+\s*=[^<>]*(?:>|$)/gi, '');
+        // Skema URI berbahaya (javascript:, vbscript:, data:text/html, data:image/svg+xml, data:application/*javascript)
+        str = str.replace(/(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml|application\/(?:x-)?javascript)/gi, '');
+        if (str === before) break;
+    }
+
+    if (str.length > maxLen) {
+        str = str.slice(0, maxLen);
+    }
+    return str;
+}
+
+function sanitizeStringValue(val: unknown, maxLen: number = MAX_LEN_DEFAULT): string {
+    if (val === null || val === undefined) return '';
+    const str = typeof val === 'string' ? val : (typeof val === 'number' || typeof val === 'boolean' ? String(val) : '');
+    if (!str) return '';
+    // Tolak skema URI berbahaya jika berada di field teks/URL
     const trimmedLower = str.trim().toLowerCase();
     if (trimmedLower.startsWith('javascript:') || trimmedLower.startsWith('vbscript:')) {
         return '';
@@ -55,21 +88,12 @@ function sanitizeStringValue(val: unknown, maxLen: number = MAX_LEN_DEFAULT): st
     }
     if (trimmedLower.startsWith('http://') || trimmedLower.startsWith('https://')) {
         const trimmed = str.trim();
-        if (!isSafeHttpUrl(trimmed)) {
+        if (!isSafeHttpUrl(trimmed) || /[<>]/.test(trimmed)) {
             return '';
         }
         return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
     }
-    if (str.length > maxLen) {
-        str = str.slice(0, maxLen);
-    }
-    return str;
-}
-
-function sanitizeOptionalString(val: unknown, maxLen: number = MAX_LEN_DEFAULT): string | undefined {
-    if (val === undefined || val === null) return undefined;
-    const cleaned = sanitizeStringValue(val, maxLen);
-    return cleaned === '' && val === undefined ? undefined : cleaned;
+    return sanitizeTextForStorage(str, maxLen);
 }
 
 function sanitizeOptionalNumber(val: unknown): number | undefined {
@@ -84,7 +108,7 @@ function sanitizeSafeMediaOrUrl(val: unknown, allowDoc: boolean = false): string
     if (!trimmed) return undefined;
     if (SAFE_IMG.test(trimmed)) return trimmed;
     if (allowDoc && SAFE_DOC.test(trimmed)) return trimmed;
-    if (isSafeHttpUrl(trimmed)) return trimmed;
+    if (isSafeHttpUrl(trimmed) && !/[<>]/.test(trimmed)) return trimmed;
     return undefined;
 }
 
@@ -149,15 +173,16 @@ function sanitizeNilaiUjian(raw: unknown): PsbNilaiUjian | undefined {
     };
 }
 
-export function sanitizeCustomDataValue(val: unknown): unknown {
+export function sanitizeCustomDataValue(val: unknown, depth: number = 0): unknown {
+    if (depth > 5) return '';
     if (val === null || val === undefined) return '';
     if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
     if (typeof val === 'boolean') return val;
     if (Array.isArray(val)) {
         return val
             .slice(0, 100)
-            .map((item) => sanitizeStringValue(item, 500))
-            .filter((s) => s !== '');
+            .map((item) => sanitizeCustomDataValue(item, depth + 1))
+            .filter((item) => item !== '' && item !== undefined);
     }
     if (typeof val === 'string') {
         const trimmed = val.trim();
@@ -169,17 +194,22 @@ export function sanitizeCustomDataValue(val: unknown): unknown {
             return SAFE_IMG.test(trimmed) || SAFE_DOC.test(trimmed) ? trimmed : '';
         }
         if (lower.startsWith('http://') || lower.startsWith('https://')) {
-            return isSafeHttpUrl(trimmed) ? trimmed : '';
+            return isSafeHttpUrl(trimmed) && !/[<>]/.test(trimmed) ? trimmed : '';
         }
-        return val.length > 5000 ? val.slice(0, 5000) : val;
+        return sanitizeTextForStorage(val, 5000);
     }
     if (typeof val === 'object') {
-        // Nested object: stringify safely bounded
-        try {
-            return sanitizeStringValue(JSON.stringify(val), 2000);
-        } catch {
-            return '';
+        const nested: Record<string, unknown> = {};
+        let count = 0;
+        for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+            if (!k || BLOCKED_KEYS.has(k) || k.length > 150) continue;
+            if (count >= 100) break;
+            const cleanKey = sanitizeTextForStorage(k, 150);
+            if (!cleanKey) continue;
+            nested[cleanKey] = sanitizeCustomDataValue(v, depth + 1);
+            count++;
         }
+        return nested;
     }
     return '';
 }

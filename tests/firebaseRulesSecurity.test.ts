@@ -217,27 +217,90 @@ describe('Bagian 1, 2, & 3 — Panduan Rules, Cleanup Undangan, dan Penegakan Ro
         expect(legacyMembersBlock).not.toContain('allow write: if isValidId(tenantId) && isTenantMember(tenantId)');
     });
 
-    it('3b: firestore.rules mendefinisikan isValidTenantRole & memberRole dengan fallback admin, tanpa mengunci koleksi operasional dulu', () => {
+    it('3b + Bagian C: firestore.rules mendefinisikan memberRole fallback admin dan menegakkan matriks role pada seluruh 41 koleksi + publicPortals/entries + storage delete', async () => {
+        const { FIREBASE_SYNC_TABLES, canRoleReadTable, canRoleWriteTable } = await import('../services/firebaseRolePolicy');
+
         const validRoleFn = extractFunctionBlock(firestoreRulesText, 'function isValidTenantRole(role)');
         expect(validRoleFn).toContain("role in ['admin', 'staff', 'viewer']");
 
         const memberRoleFn = extractFunctionBlock(firestoreRulesText, 'function memberRole(tenantId)');
-        expect(memberRoleFn).toContain("tenantOwner(tenantId)");
+        expect(memberRoleFn).toContain('tenantOwner(tenantId)');
         expect(memberRoleFn).toContain("'owner'");
-        expect(memberRoleFn).toContain("hasMemberLink(tenantId)");
-        expect(memberRoleFn).toContain("hasLegacyMemberAccess(tenantId)");
+        expect(memberRoleFn).toContain('hasMemberLink(tenantId)');
+        expect(memberRoleFn).toContain('hasLegacyMemberAccess(tenantId)');
         expect(memberRoleFn).toContain("'admin'");
         expect(memberRoleFn).toContain("'none'");
 
-        // Koleksi data operasional masih memakai isTenantMember(tenantId) sebelum fase migrasi
+        // Koleksi data operasional kini menegakkan memberRole(tenantId) per operasi & menolak unknown collection
         const collectionWildcardBlock = extractMatchBlock(firestoreRulesText, 'match /{collectionName}/{docId}');
-        expect(collectionWildcardBlock).toContain('isTenantMember(tenantId)');
-        expect(collectionWildcardBlock).not.toContain('memberRole(tenantId)');
+        expect(collectionWildcardBlock).toContain('canReadCollectionWithRole(memberRole(tenantId), collectionName)');
+        expect(collectionWildcardBlock).toContain('canCreateCollectionWithRole(memberRole(tenantId), collectionName)');
+        expect(collectionWildcardBlock).toContain('canUpdateCollectionWithRole(memberRole(tenantId), collectionName)');
+        expect(collectionWildcardBlock).toContain('canDeleteCollectionWithRole(memberRole(tenantId), collectionName)');
+        expect(collectionWildcardBlock).not.toMatch(/\bisTenantMember\s*\(\s*tenantId\s*\)/);
 
-        // Invite dan memberLink mendukung role opsional & pewarisan role + fallback admin
+        // C2: pendaftar menjaga public validated create + role read/update/delete
+        const pendaftarBlock = extractMatchBlock(firestoreRulesText, 'match /pendaftar/{pendaftarId}');
+        expect(pendaftarBlock).toContain("memberRole(tenantId) in ['owner', 'admin', 'staff']");
+        expect(pendaftarBlock).toContain('isValidPublicPendaftar(request.resource.data)');
+        expect(pendaftarBlock).toContain("memberRole(tenantId) in ['owner', 'admin', 'staff', 'viewer']");
+        expect(pendaftarBlock).not.toContain('allow get, update, delete');
+
+        // publicPortals/entries: viewer boleh list, namun create/update/delete ditolak bagi viewer
+        const entriesBlock = extractMatchBlock(firestoreRulesText, 'match /entries/{entryId}');
+        expect(entriesBlock).toContain("allow create: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff']");
+        expect(entriesBlock).toContain("allow update: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff']");
+        expect(entriesBlock).toContain("allow delete: if isValidId(tenantId) && isValidId(entryId) && memberRole(tenantId) in ['owner', 'admin', 'staff']");
+
+        // Storage rules: delete lampiran PSB juga menolak viewer
+        expect(storageRulesText).toContain('function memberRole(tenantId)');
+        expect(storageRulesText).toContain("memberRole(tenantId) in ['owner', 'admin', 'staff']");
+
+        // C1 + C4: Pastikan seluruh 41 tabel di FIREBASE_SYNC_TABLES tercakup di firestore.rules
+        const operationalFn = extractFunctionBlock(firestoreRulesText, 'function isOperationalFullCollection(collectionName)');
+        const knownSyncFn = extractFunctionBlock(firestoreRulesText, 'function isKnownSyncCollection(collectionName)');
+        const rulesCombinedText = `${operationalFn}\n${knownSyncFn}`;
+        for (const table of FIREBASE_SYNC_TABLES) {
+            if (table === 'pendaftar') continue;
+            expect(rulesCombinedText).toContain(`'${table}'`);
+        }
+
+        // Konsistensi matriks kritis (C4): users, settings, auditLogs, payrollRecords, keuanganKoperasi
+        const canReadFn = extractFunctionBlock(firestoreRulesText, 'function canReadCollectionWithRole(role, collectionName)');
+        const canCreateFn = extractFunctionBlock(firestoreRulesText, 'function canCreateCollectionWithRole(role, collectionName)');
+        const canUpdateFn = extractFunctionBlock(firestoreRulesText, 'function canUpdateCollectionWithRole(role, collectionName)');
+        const canDeleteFn = extractFunctionBlock(firestoreRulesText, 'function canDeleteCollectionWithRole(role, collectionName)');
+
+        expect(canReadFn).toContain("!(collectionName in ['users', 'auditLogs', 'payrollRecords'])");
+        expect(canReadFn).toContain("!(collectionName in ['users', 'auditLogs'])");
+        expect(canReadFn).toContain('isKnownSyncCollection(collectionName)');
+        expect(canCreateFn).toContain("collectionName == 'auditLogs'");
+        expect(canCreateFn).toContain("collectionName == 'keuanganKoperasi'");
+        expect(canUpdateFn).toContain("collectionName != 'auditLogs'");
+        expect(canUpdateFn).toContain("collectionName == 'keuanganKoperasi'");
+        expect(canDeleteFn).toContain("collectionName != 'auditLogs'");
+        expect(canDeleteFn).not.toContain("collectionName == 'keuanganKoperasi'");
+
+        // Verifikasi silang dengan kebijakan klien TypeScript
+        expect(canRoleReadTable('staff', 'users')).toBe(false);
+        expect(canRoleWriteTable('staff', 'users', 'create')).toBe(false);
+        expect(canRoleReadTable('viewer', 'users')).toBe(false);
+        expect(canRoleReadTable('staff', 'payrollRecords')).toBe(false);
+        expect(canRoleWriteTable('staff', 'settings', 'update')).toBe(false);
+        expect(canRoleReadTable('staff', 'auditLogs')).toBe(false);
+        expect(canRoleWriteTable('staff', 'auditLogs', 'create')).toBe(true);
+        expect(canRoleWriteTable('staff', 'auditLogs', 'update')).toBe(false);
+        expect(canRoleWriteTable('admin', 'auditLogs', 'delete')).toBe(false);
+        expect(canRoleWriteTable('owner', 'auditLogs', 'delete')).toBe(true);
+        expect(canRoleWriteTable('staff', 'keuanganKoperasi', 'update')).toBe(true);
+        expect(canRoleWriteTable('staff', 'keuanganKoperasi', 'delete')).toBe(false);
+
+        // Invite dan memberLink tetap mendukung role opsional & pewarisan role + anti-eskalasi
         const isValidInviteFn = extractFunctionBlock(firestoreRulesText, 'function isValidTenantInvite(data)');
         expect(isValidInviteFn).toContain("'role'");
         expect(isValidInviteFn).toContain('isValidTenantRole(data.role)');
+        expect(isValidInviteFn).toContain('data.ownerUid == request.auth.uid');
+        expect(isValidInviteFn).toContain('data.tenantId == request.auth.uid');
 
         const memberLinksBlock = extractMatchBlock(firestoreRulesText, 'match /metadata/memberLinks/{userId}');
         expect(memberLinksBlock).toContain("request.resource.data.keys().hasOnly(['uid', 'inviteId', 'joinedAt', 'role'])");

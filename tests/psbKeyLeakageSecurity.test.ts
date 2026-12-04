@@ -23,12 +23,17 @@ import type { CloudSyncConfig, PondokSettings } from '../types';
 
 vi.mock('../firebaseApp', () => ({
     isFirebaseClientConfigReady: true,
+    getFirebaseApp: () => ({ name: '[DEFAULT]' }),
     activeFirebaseConfig: {
         apiKey: 'AIzaSyFakeTestKey',
         authDomain: 'test.firebaseapp.com',
         projectId: 'test-proj',
         appId: '1:123:web:abc',
     },
+}));
+
+vi.mock('../firebaseAuth', () => ({
+    auth: { currentUser: { uid: 'tenant-test-uid' } },
 }));
 
 const capturedFirestoreWrites: Array<{ path: string; data: any }> = [];

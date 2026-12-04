@@ -1,6 +1,13 @@
 import React from 'react';
 import type { PondokSettings, User } from '../../../types';
-import type { TenantMemberInfo, TenantMemberRole } from '../../../services/firebasePairingRuntime';
+import {
+    ROLE_ENFORCEMENT_ACTIVE,
+    TENANT_MEMBER_ROLES,
+    TENANT_ROLE_HELP_TEXT,
+    type TenantMemberInfo,
+    type TenantMemberRole,
+} from '../../../services/firebasePairingRuntime';
+import type { FirebaseEffectiveRole } from '../../../services/firebaseRolePolicy';
 
 interface FirebaseCloudPanelProps {
     currentUser: User | null;
@@ -11,6 +18,8 @@ interface FirebaseCloudPanelProps {
         photoURL: string | null;
     } | null;
     isFbLoading: boolean;
+    currentMemberRole: FirebaseEffectiveRole | null;
+    memberRoleError?: string | null;
     localSettings: PondokSettings;
     showCustomFirebase: boolean;
     selectedInviteRole: TenantMemberRole;
@@ -18,6 +27,7 @@ interface FirebaseCloudPanelProps {
     lastCleanupDeletedCount: number | null;
     tenantMembers: TenantMemberInfo[];
     isLoadingMembers: boolean;
+    updatingMemberUid: string | null;
     revokingMemberUid: string | null;
     onSelectedInviteRoleChange: (role: TenantMemberRole) => void;
     onFirebaseLogin: () => Promise<void>;
@@ -25,6 +35,7 @@ interface FirebaseCloudPanelProps {
     onGeneratePairingCode: () => Promise<void>;
     onCleanupInvites: () => Promise<void>;
     onRefreshMembers: () => Promise<void>;
+    onChangeMemberRole: (targetUid: string, newRole: TenantMemberRole) => Promise<void>;
     onRevokeMember: (targetUid: string) => void;
     onLinkEmail: () => Promise<void>;
     onUploadAllData: () => void;
@@ -43,6 +54,8 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
     currentUser,
     fbUser,
     isFbLoading,
+    currentMemberRole,
+    memberRoleError,
     localSettings,
     showCustomFirebase,
     selectedInviteRole,
@@ -50,6 +63,7 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
     lastCleanupDeletedCount,
     tenantMembers,
     isLoadingMembers,
+    updatingMemberUid,
     revokingMemberUid,
     onSelectedInviteRoleChange,
     onFirebaseLogin,
@@ -57,6 +71,7 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
     onGeneratePairingCode,
     onCleanupInvites,
     onRefreshMembers,
+    onChangeMemberRole,
     onRevokeMember,
     onLinkEmail,
     onUploadAllData,
@@ -66,6 +81,7 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
 }) => {
     const pairedTenantId = localSettings.cloudSyncConfig.firebasePairedTenantId?.trim();
     const isOwner = Boolean(fbUser && (!pairedTenantId || pairedTenantId === fbUser.uid));
+    const isPushDisabled = !isOwner && (currentMemberRole === 'viewer' || Boolean(memberRoleError));
 
     return (
         <div className="space-y-6">
@@ -130,12 +146,19 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
                         <div className="rounded-[18px] border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-800">
                             <strong>Info:</strong> Data akan disinkronkan secara real-time antar perangkat yang login dengan akun ini.
                             {!isOwner ? (
-                                <p className="mt-1 text-teal-700 font-bold">
-                                    <i className="bi bi-people-fill"></i> Anda sedang terhubung sebagai anggota ke database Pondok lain (Multi-User). Pengaturan profil utama Portal Wali dan manajemen undangan hanya dapat dilakukan oleh pemilik tenant.
-                                </p>
+                                <div className="mt-1 space-y-1">
+                                    <p className="text-teal-700 font-bold">
+                                        <i className="bi bi-people-fill mr-1"></i>
+                                        Anda terhubung sebagai anggota ke tenant lain (Role:{' '}
+                                        <span className="uppercase underline">{currentMemberRole || 'memeriksa...'}</span>).
+                                    </p>
+                                    {memberRoleError && (
+                                        <p className="text-red-700 font-semibold">{memberRoleError}</p>
+                                    )}
+                                </div>
                             ) : (
                                 <p className="mt-1">
-                                    Gunakan fitur &quot;Bagikan Sesi&quot; di bawah agar staff lain bisa mengakses database ini menggunakan akun Google mereka sendiri.
+                                    Anda adalah <strong>Pemilik Tenant (Owner)</strong>. Gunakan fitur &quot;Bagikan Sesi&quot; di bawah agar staff lain bisa mengakses database ini menggunakan akun Google mereka sendiri.
                                 </p>
                             )}
                         </div>
@@ -143,8 +166,13 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
                         <div className="flex flex-col sm:flex-row gap-2">
                             <button
                                 onClick={onUploadAllData}
-                                className="app-button-primary flex-1 px-4 py-2.5 text-sm"
-                                title="Unggah semua data lokal ke Cloud Hub"
+                                disabled={isPushDisabled}
+                                className="app-button-primary flex-1 px-4 py-2.5 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                                title={
+                                    isPushDisabled
+                                        ? 'Role viewer atau sesi belum terverifikasi tidak dapat mengunggah data ke Cloud Hub'
+                                        : 'Unggah semua data lokal ke Cloud Hub'
+                                }
                             >
                                 <i className="bi bi-cloud-upload"></i> Upload Data
                             </button>
@@ -175,7 +203,9 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
                                     <div>
                                         <h5 className="text-xs font-bold text-purple-900">Pengaturan Undangan &amp; Pembersihan</h5>
                                         <p className="text-[11px] text-purple-800/80">
-                                            Role undangan dicatat pada tautan anggota sebagai persiapan penegakan role bertahap di Firestore.
+                                            {ROLE_ENFORCEMENT_ACTIVE
+                                                ? 'Role undangan membatasi hak akses anggota sesuai aturan Firestore yang aktif.'
+                                                : 'Role undangan dicatat pada tautan anggota sebagai label persiapan (penegakan akses di Firestore belum diaktifkan).'}
                                         </p>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2">
@@ -189,8 +219,12 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
                                             className="app-input py-1.5 px-2.5 text-xs bg-white"
                                         >
                                             <option value="admin">admin (Default)</option>
-                                            <option value="staff">staff</option>
-                                            <option value="viewer">viewer</option>
+                                            <option value="staff">
+                                                {ROLE_ENFORCEMENT_ACTIVE ? 'staff' : 'staff — belum membatasi akses'}
+                                            </option>
+                                            <option value="viewer">
+                                                {ROLE_ENFORCEMENT_ACTIVE ? 'viewer' : 'viewer — belum membatasi akses'}
+                                            </option>
                                         </select>
                                         <button
                                             type="button"
@@ -202,6 +236,26 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
                                             {isCleaningInvites ? 'Membersihkan...' : 'Bersihkan undangan lama'}
                                         </button>
                                     </div>
+                                </div>
+
+                                <div className="rounded-xl border border-purple-200/80 bg-white/80 px-3 py-2 text-[11px] text-slate-700 space-y-1">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                                        <div>
+                                            <span className="font-bold text-purple-800">admin:</span> {TENANT_ROLE_HELP_TEXT.admin}
+                                        </div>
+                                        <div>
+                                            <span className="font-bold text-teal-800">staff:</span> {TENANT_ROLE_HELP_TEXT.staff}
+                                        </div>
+                                        <div>
+                                            <span className="font-bold text-slate-700">viewer:</span> {TENANT_ROLE_HELP_TEXT.viewer}
+                                        </div>
+                                    </div>
+                                    {!ROLE_ENFORCEMENT_ACTIVE && selectedInviteRole !== 'admin' && (
+                                        <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1">
+                                            <i className="bi bi-exclamation-triangle-fill mr-1"></i>
+                                            Perhatian: role <strong>{selectedInviteRole}</strong> saat ini <strong>belum membatasi akses</strong>. Anggota dengan role ini tetap memiliki akses sinkronisasi penuh sampai penegakan klien &amp; rules Firestore diaktifkan.
+                                        </p>
+                                    )}
                                 </div>
                                 {lastCleanupDeletedCount !== null && (
                                     <p className="text-[11px] font-medium text-purple-900">
@@ -242,6 +296,11 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
                                                             <span className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${ROLE_BADGE_CLASS[member.role]}`}>
                                                                 {member.role}{member.isLegacyDefaultRole ? ' (bawaan)' : ''}
                                                             </span>
+                                                            {!ROLE_ENFORCEMENT_ACTIVE && member.role !== 'admin' && (
+                                                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                                                    belum membatasi akses
+                                                                </span>
+                                                            )}
                                                         </div>
                                                         {member.joinedAt && (
                                                             <p className="text-[10px] text-slate-500 mt-0.5">
@@ -249,14 +308,35 @@ export const FirebaseCloudPanel: React.FC<FirebaseCloudPanelProps> = ({
                                                             </p>
                                                         )}
                                                     </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => onRevokeMember(member.uid)}
-                                                        disabled={revokingMemberUid === member.uid}
-                                                        className="self-start sm:self-center rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
-                                                    >
-                                                        {revokingMemberUid === member.uid ? 'Mencabut...' : 'Cabut akses anggota'}
-                                                    </button>
+                                                    <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                                                        <label className="sr-only" htmlFor={`member-role-${member.uid}`}>
+                                                            Ubah role anggota {member.uid}
+                                                        </label>
+                                                        <select
+                                                            id={`member-role-${member.uid}`}
+                                                            value={member.role}
+                                                            disabled={updatingMemberUid === member.uid || revokingMemberUid === member.uid}
+                                                            onChange={(e) => {
+                                                                void onChangeMemberRole(member.uid, e.target.value as TenantMemberRole);
+                                                            }}
+                                                            className="app-input py-1 px-2 text-[11px] bg-white"
+                                                            title="Ubah role anggota"
+                                                        >
+                                                            {TENANT_MEMBER_ROLES.map((r) => (
+                                                                <option key={r} value={r}>
+                                                                    Ubah role: {r}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => onRevokeMember(member.uid)}
+                                                            disabled={revokingMemberUid === member.uid || updatingMemberUid === member.uid}
+                                                            className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                                                        >
+                                                            {revokingMemberUid === member.uid ? 'Mencabut...' : 'Cabut akses anggota'}
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             ))}
                                         </div>

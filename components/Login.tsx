@@ -42,9 +42,65 @@ export const LoginScreen: React.FC = () => {
                 await db.users.update(user.id, { lastLogin: new Date().toISOString() });
                 login(user);
                 showToast(`Selamat datang, ${user.fullName || user.username}!`, 'success');
-            } else {
-                showToast('Email Google Anda tidak terdaftar di sistem eSantri ini. Hubungi Admin.', 'error');
+                return;
             }
+
+            // Fallback B2(i): perangkat staff/viewer baru yang tidak mengunduh koleksi `users` dapat masuk melalui role Firebase terverifikasi
+            const pairedTenantId = settings.cloudSyncConfig?.firebasePairedTenantId?.trim();
+            if (settings.cloudSyncConfig?.provider === 'firebase' && pairedTenantId && result.user?.uid) {
+                const { loadFirebasePairingRuntime } = await import('../utils/lazyFirebaseRuntimes');
+                const { resolveCurrentMemberRoleDetails } = await loadFirebasePairingRuntime();
+                const roleDetails = await resolveCurrentMemberRoleDetails(pairedTenantId);
+                if (!roleDetails.readFailed && !roleDetails.isRevoked) {
+                    const isViewer = roleDetails.role === 'viewer';
+                    const isOwnerOrAdmin = roleDetails.role === 'owner' || roleDetails.role === 'admin';
+                    const opLevel: 'read' | 'write' = isViewer ? 'read' : 'write';
+                    const fallbackUser: User = {
+                        id: -Math.abs(result.user.uid.split('').reduce((acc: number, ch: string) => ((acc * 31 + ch.charCodeAt(0)) | 0), 17)) || -1,
+                        username: email || result.user.uid,
+                        passwordHash: '',
+                        fullName: result.user.displayName || email || `Anggota (${roleDetails.role})`,
+                        email: email || undefined,
+                        role: isOwnerOrAdmin ? 'admin' : 'staff',
+                        permissions: {
+                            santri: opLevel,
+                            psb: opLevel,
+                            whatsapp: opLevel,
+                            akademik: opLevel,
+                            sertifikat: opLevel,
+                            absensi: opLevel,
+                            tahfizh: opLevel,
+                            sarpras: opLevel,
+                            kalender: opLevel,
+                            perpustakaan: opLevel,
+                            kesehatan: opLevel,
+                            bk: opLevel,
+                            bukutamu: opLevel,
+                            datamaster: isOwnerOrAdmin ? 'write' : 'read',
+                            keuangan: opLevel,
+                            keasramaan: opLevel,
+                            bukukas: opLevel,
+                            surat: opLevel,
+                            laporan: 'read',
+                            auditlog: isOwnerOrAdmin ? 'read' : 'none',
+                            pengaturan: isOwnerOrAdmin ? 'write' : 'none',
+                            portalwali: opLevel,
+                            koperasi: opLevel,
+                            koperasi_manajer: isOwnerOrAdmin ? 'write' : (isViewer ? 'read' : 'none'),
+                            syncAdmin: isOwnerOrAdmin,
+                        },
+                        lastLogin: new Date().toISOString(),
+                    };
+                    login(fallbackUser);
+                    showToast(
+                        `Masuk via akun Google Firebase (role: ${roleDetails.role}).`,
+                        'success'
+                    );
+                    return;
+                }
+            }
+
+            showToast('Email Google Anda tidak terdaftar di sistem eSantri ini. Hubungi Admin.', 'error');
         } catch (error) {
             console.error("Google Login Error:", error);
             showToast('Gagal login dengan Google.', 'error');

@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAppContext } from '../AppContext';
 import { useSantriContext } from '../contexts/SantriContext';
-import { useFinanceContext } from '../contexts/FinanceContext';
+import { useFinanceData } from '../contexts/FinanceContext';
 import { Santri, Tagihan, Pembayaran } from '../types';
 import { FinanceDashboard } from './finance/FinanceDashboard';
 import { StatusPembayaranView } from './finance/StatusPembayaranView';
@@ -22,7 +22,7 @@ import { HeaderTabs } from './common/HeaderTabs';
 const Finance: React.FC = () => {
     const { settings, currentUser, showToast } = useAppContext();
     const { santriList } = useSantriContext();
-    const { tagihanList, pembayaranList } = useFinanceContext();
+    const { tagihanList, pembayaranList } = useFinanceData();
 
     const [activeTab, setActiveTab] = useState<'dashboard' | 'status' | 'aging' | 'setoran' | 'uangsaku' | 'payroll' | 'pengaturan' | 'redaksi'>('dashboard');
     

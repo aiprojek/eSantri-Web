@@ -146,11 +146,14 @@ const extractRecordSummary = (data: any): string => {
 export const AuditLogView: React.FC = () => {
     const { settings, currentUser, showToast, showConfirmation } = useAppContext();
 
-    // Live reactive query from IndexedDB (auto-updates on local actions, Hub & Spoke Merge, and Firebase Realtime)
+    const [logLimit, setLogLimit] = useState(500);
+
+    // Live reactive query from IndexedDB (bounded by logLimit for instant rendering)
     const allLogs = useLiveQuery(
-        () => db.auditLogs.orderBy('created_at').reverse().toArray(),
-        []
+        () => db.auditLogs.orderBy('created_at').reverse().limit(logLimit).toArray(),
+        [logLimit]
     );
+    const totalLogCount = useLiveQuery(() => db.auditLogs.count(), [], 0);
     const isLoading = allLogs === undefined;
     const rawLogs = allLogs || [];
 
@@ -505,10 +508,11 @@ export const AuditLogView: React.FC = () => {
     };
 
     // Prune Old Logs (Retention Management)
-    const handlePruneOldLogs = (days: number) => {
+    const handlePruneOldLogs = async (days: number) => {
         if (!isAdmin) return;
-        const cutoffTime = Date.now() - days * 86400000;
-        const toDelete = rawLogs.filter(l => new Date(l.created_at).getTime() < cutoffTime);
+        const cutoffIso = new Date(Date.now() - days * 86400000).toISOString();
+        const oldLogs = await db.auditLogs.where('created_at').below(cutoffIso).toArray();
+        const toDelete = oldLogs.filter(l => l.table_name !== 'whatsapp_logs');
 
         if (toDelete.length === 0) {
             showToast(`Tidak ada log yang berusia lebih dari ${days} hari.`, 'info');
@@ -520,7 +524,7 @@ export const AuditLogView: React.FC = () => {
             `Terdapat ${toDelete.length} catatan log yang berusia lebih dari ${days} hari. Disarankan mengekspor ke Excel terlebih dahulu sebagai arsip sebelum membersihkan database.`,
             async () => {
                 try {
-                    const ids = toDelete.map(l => l.id);
+                    const ids = toDelete.map(l => l.id).filter(Boolean);
                     await db.auditLogs.bulkDelete(ids);
                     showToast(`${ids.length} log lama berhasil dibersihkan.`, 'success');
                 } catch (err) {
@@ -582,7 +586,7 @@ export const AuditLogView: React.FC = () => {
                 <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs flex items-start justify-between">
                     <div>
                         <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Total Jejak Audit</p>
-                        <p className="text-2xl font-black text-gray-900 mt-1">{kpiStats.total.toLocaleString('id-ID')}</p>
+                        <p className="text-2xl font-black text-gray-900 mt-1">{Math.max(totalLogCount, kpiStats.total).toLocaleString('id-ID')}</p>
                         <p className="text-[11px] text-teal-700 font-semibold mt-1">
                             <i className="bi bi-clock-history mr-1"></i>
                             {kpiStats.todayCount} aktivitas hari ini
@@ -760,8 +764,20 @@ export const AuditLogView: React.FC = () => {
 
                         <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-semibold text-gray-600 bg-gray-100 px-2.5 py-1 rounded-lg">
-                                Menampilkan {filteredLogs.length.toLocaleString('id-ID')} Log
+                                Menampilkan {filteredLogs.length.toLocaleString('id-ID')}
+                                {totalLogCount > rawLogs.length ? ` dari ${totalLogCount.toLocaleString('id-ID')}` : ''} Log
                             </span>
+
+                            {totalLogCount > rawLogs.length && (
+                                <button
+                                    type="button"
+                                    onClick={() => setLogLimit(prev => prev + 500)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-200 bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100"
+                                >
+                                    <i className="bi bi-arrow-down-circle"></i>
+                                    <span>Muat +500 Log</span>
+                                </button>
+                            )}
 
                             <button
                                 type="button"

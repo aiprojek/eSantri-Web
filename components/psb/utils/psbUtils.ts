@@ -1,4 +1,4 @@
-import { Pendaftar, PondokSettings, PsbCustomField, PsbNilaiUjian } from '../../../types';
+import { Pendaftar, PondokSettings, PsbConfig, PsbCustomField, PsbFormTemplate, PsbNilaiUjian } from '../../../types';
 
 /**
  * Collects all configured PSB custom fields from active psbConfig and saved templates
@@ -1338,3 +1338,92 @@ export const extractPonpesInitials = (namaPonpes?: string): string => {
     // Jika hanya 1 kata, ambil 3-4 huruf pertama
     return words[0].slice(0, 4).toUpperCase();
 };
+
+/**
+ * Normalizes any Indonesian admin WhatsApp number (+62, 62, 08, dashes, spaces)
+ * into clean `628...` digits suitable for `https://wa.me/<digits>`.
+ * Falls back to `fallbackPhone` (e.g., `settings.telepon`) if primary is empty/invalid.
+ */
+export const formatPsbWaNumber = (
+    phone?: string | null,
+    fallbackPhone?: string | null
+): string => {
+    return cleanPhoneNumber(phone) || cleanPhoneNumber(fallbackPhone) || '';
+};
+
+/**
+ * Escapes HTML special characters for safe embedding inside generated standalone PSB form HTML.
+ */
+export const escapePsbHtml = (value?: string | null): string => {
+    if (value === undefined || value === null) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+};
+
+/**
+ * Applies a saved PsbFormTemplate onto the active PsbConfig editor state.
+ * Crucially binds `registrationDeadline` strictly per-template (defaults to '' instead of
+ * inheriting the previous form's deadline), and preserves template-specific `nomorHpAdmin`
+ * when defined while keeping backward compatibility with legacy templates.
+ */
+export const applyPsbTemplateToConfig = (
+    prev: PsbConfig,
+    tpl: PsbFormTemplate
+): PsbConfig => ({
+    ...prev,
+    tahunAjaranAktif: tpl.tahunAjaranAktif || prev.tahunAjaranAktif,
+    targetJenjangId: tpl.targetJenjangId,
+    designStyle: tpl.designStyle || prev.designStyle,
+    activeFields: [...tpl.activeFields],
+    requiredStandardFields: tpl.requiredStandardFields
+        ? [...tpl.requiredStandardFields]
+        : [...tpl.activeFields],
+    requiredDocuments: [...tpl.requiredDocuments],
+    customFields: tpl.customFields ? tpl.customFields.map(f => ({ ...f, options: f.options ? [...f.options] : undefined })) : [],
+    fieldHints: tpl.fieldHints ? { ...tpl.fieldHints } : prev.fieldHints,
+    pinnedE2eeFingerprint: tpl.pinnedE2eeFingerprint || prev.pinnedE2eeFingerprint,
+    registrationDeadline: tpl.registrationDeadline ?? '',
+    nomorHpAdmin: tpl.nomorHpAdmin !== undefined ? tpl.nomorHpAdmin : prev.nomorHpAdmin,
+    templates: prev.templates,
+});
+
+/**
+ * Keeps the active template entry inside `templates` synchronized when saving `PsbConfig`,
+ * leaving all other templates (including their individual deadlines) untouched.
+ */
+export const syncActivePsbTemplateInConfig = (
+    config: PsbConfig,
+    activeTemplateId: string | null
+): PsbFormTemplate[] | undefined => {
+    if (!activeTemplateId || !Array.isArray(config.templates)) return config.templates;
+    return config.templates.map((t) => {
+        if (t.id !== activeTemplateId) return t;
+        return {
+            ...t,
+            tahunAjaranAktif: config.tahunAjaranAktif,
+            targetJenjangId: config.targetJenjangId,
+            designStyle: config.designStyle,
+            activeFields: [...config.activeFields],
+            requiredStandardFields: config.requiredStandardFields ? [...config.requiredStandardFields] : undefined,
+            requiredDocuments: [...config.requiredDocuments],
+            customFields: config.customFields ? config.customFields.map(f => ({ ...f, options: f.options ? [...f.options] : undefined })) : [],
+            submissionMethod: config.submissionMethod,
+            backendProvider: config.backendProvider,
+            googleScriptUrl: config.googleScriptUrl,
+            cloudApiKey: config.cloudApiKey,
+            cloudPublicKey: config.cloudPublicKey,
+            cloudAdminKey: config.cloudAdminKey,
+            driveFolderId: config.driveFolderId,
+            supabaseBucket: config.supabaseBucket,
+            pinnedE2eeFingerprint: config.pinnedE2eeFingerprint,
+            fieldHints: config.fieldHints ? { ...config.fieldHints } : undefined,
+            registrationDeadline: (config.registrationDeadline || '').trim(),
+            nomorHpAdmin: (config.nomorHpAdmin || '').trim(),
+        };
+    });
+};
+

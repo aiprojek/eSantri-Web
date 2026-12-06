@@ -1,5 +1,5 @@
 
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react';
 import { useLiveQuery } from "dexie-react-hooks";
 import { Tagihan, Pembayaran, SaldoSantri, TransaksiSaldo, TransaksiKas, ChartOfAccount } from '../types';
 import { db } from '../db';
@@ -7,6 +7,13 @@ import { generateTagihanBulanan, generateTagihanAwal } from '../services/finance
 import { useSettingsContext } from './SettingsContext';
 import { generateSyncSafeId } from '../utils/idGenerator';
 import { logActivity } from '../services/logService';
+
+const EMPTY_TAGIHAN: Tagihan[] = [];
+const EMPTY_PEMBAYARAN: Pembayaran[] = [];
+const EMPTY_SALDO_SANTRI: SaldoSantri[] = [];
+const EMPTY_TRANSAKSI_SALDO: TransaksiSaldo[] = [];
+const EMPTY_TRANSAKSI_KAS: TransaksiKas[] = [];
+const EMPTY_COA: ChartOfAccount[] = [];
 
 const DEFAULT_PESANTREN_COA: Array<Omit<ChartOfAccount, 'id'>> = [
   { kode: '401', nama: 'Syahriah / SPP Santri', kategori: 'Pendapatan' },
@@ -36,6 +43,7 @@ interface FinanceContextType {
   transaksiSaldoList: TransaksiSaldo[];
   transaksiKasList: TransaksiKas[];
   coaList: ChartOfAccount[];
+  retainFinanceData: () => () => void;
   onGenerateTagihanBulanan: (tahun: number, bulan: number) => Promise<{ generated: number; skipped: number }>;
   onGenerateTagihanAwal: () => Promise<{ generated: number; skipped: number }>;
   onAddPembayaran: (data: Omit<Pembayaran, 'id'>, partialAmounts?: Record<number, number>) => Promise<Pembayaran>;
@@ -57,18 +65,45 @@ interface FinanceContextType {
 
 const FinanceContext = createContext<FinanceContextType | null>(null);
 
+const addTimestamp = (data: any) => ({ ...data, lastModified: Date.now() });
+const generateUniqueId = () => generateSyncSafeId();
+
 export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { settings } = useSettingsContext();
+  const [financeSubCount, setFinanceSubCount] = useState(0);
+  const isFinanceActive = financeSubCount > 0;
 
-  const tagihanList = useLiveQuery(() => db.tagihan.filter((t: Tagihan) => !t.deleted).toArray(), []) || [];
-  const pembayaranList = useLiveQuery(() => db.pembayaran.filter((p: Pembayaran) => !p.deleted).toArray(), []) || [];
-  const saldoSantriList = useLiveQuery(() => db.saldoSantri.filter((s: any) => !s.deleted).toArray(), []) || [];
-  const transaksiSaldoList = useLiveQuery(() => db.transaksiSaldo.filter((t: any) => !t.deleted).toArray(), []) || [];
-  const transaksiKasList = useLiveQuery(() => db.transaksiKas.filter((t: TransaksiKas) => !t.deleted).toArray(), []) || [];
-  const coaList = useLiveQuery(() => db.chartOfAccounts.filter((c: ChartOfAccount) => !c.deleted).toArray(), []) || [];
+  const retainFinanceData = useCallback(() => {
+    setFinanceSubCount((c) => c + 1);
+    return () => {
+      setFinanceSubCount((c) => Math.max(0, c - 1));
+    };
+  }, []);
 
-  const addTimestamp = (data: any) => ({ ...data, lastModified: Date.now() });
-  const generateUniqueId = () => generateSyncSafeId();
+  const tagihanList = useLiveQuery(
+    () => (isFinanceActive ? db.tagihan.filter((t: Tagihan) => !t.deleted).toArray() : Promise.resolve(EMPTY_TAGIHAN)),
+    [isFinanceActive]
+  ) ?? EMPTY_TAGIHAN;
+  const pembayaranList = useLiveQuery(
+    () => (isFinanceActive ? db.pembayaran.filter((p: Pembayaran) => !p.deleted).toArray() : Promise.resolve(EMPTY_PEMBAYARAN)),
+    [isFinanceActive]
+  ) ?? EMPTY_PEMBAYARAN;
+  const saldoSantriList = useLiveQuery(
+    () => (isFinanceActive ? db.saldoSantri.filter((s: any) => !s.deleted).toArray() : Promise.resolve(EMPTY_SALDO_SANTRI)),
+    [isFinanceActive]
+  ) ?? EMPTY_SALDO_SANTRI;
+  const transaksiSaldoList = useLiveQuery(
+    () => (isFinanceActive ? db.transaksiSaldo.filter((t: any) => !t.deleted).toArray() : Promise.resolve(EMPTY_TRANSAKSI_SALDO)),
+    [isFinanceActive]
+  ) ?? EMPTY_TRANSAKSI_SALDO;
+  const transaksiKasList = useLiveQuery(
+    () => (isFinanceActive ? db.transaksiKas.filter((t: TransaksiKas) => !t.deleted).toArray() : Promise.resolve(EMPTY_TRANSAKSI_KAS)),
+    [isFinanceActive]
+  ) ?? EMPTY_TRANSAKSI_KAS;
+  const coaList = useLiveQuery(
+    () => (isFinanceActive ? db.chartOfAccounts.filter((c: ChartOfAccount) => !c.deleted).toArray() : Promise.resolve(EMPTY_COA)),
+    [isFinanceActive]
+  ) ?? EMPTY_COA;
 
   const calculateActiveKasSaldo = async (upToDateIso?: string, excludeId?: number): Promise<number> => {
     const allActive = await db.transaksiKas.filter((t: TransaksiKas) => !t.deleted && t.id !== excludeId).toArray();
@@ -94,7 +129,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return 200000 + Math.abs(hash % 800000);
   };
 
-  const onGenerateTagihanBulanan = async (tahun: number, bulan: number) => {
+  const onGenerateTagihanBulanan = useCallback(async (tahun: number, bulan: number) => {
     const santriList = await db.santri.filter((s: any) => !s.deleted).toArray();
     const { result, newTagihan } = await generateTagihanBulanan(db, settings, santriList, tahun, bulan);
     const withTs = newTagihan.map(t => addTimestamp({ ...t, id: generateUniqueId(), deleted: false }));
@@ -103,9 +138,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await logActivity('INSERT', 'tagihan', `bulanan-${tahun}-${bulan}`, null, { tahun, bulan, generated: result.generated });
     }
     return result;
-  };
+  }, [settings]);
 
-  const onGenerateTagihanAwal = async () => {
+  const onGenerateTagihanAwal = useCallback(async () => {
     const santriList = await db.santri.filter((s: any) => !s.deleted).toArray();
     const { result, newTagihan } = await generateTagihanAwal(db, settings, santriList);
     const withTs = newTagihan.map(t => addTimestamp({ ...t, id: generateUniqueId(), deleted: false }));
@@ -114,9 +149,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await logActivity('INSERT', 'tagihan', `awal-${Date.now()}`, null, { generated: result.generated });
     }
     return result;
-  };
+  }, [settings]);
 
-  const onAddPembayaran = async (data: Omit<Pembayaran, 'id'>, partialAmounts?: Record<number, number>): Promise<Pembayaran> => {
+  const onAddPembayaran = useCallback(async (data: Omit<Pembayaran, 'id'>, partialAmounts?: Record<number, number>): Promise<Pembayaran> => {
     const id = generateUniqueId();
     const savedPembayaran = addTimestamp({ ...data, id, deleted: false }) as Pembayaran;
 
@@ -222,9 +257,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     await logActivity('INSERT', 'pembayaran', id, null, savedPembayaran);
     return savedPembayaran;
-  };
+  }, []);
 
-  const onVoidPembayaran = async (pembayaranId: number, alasan: string, operator: string = 'Bendahara') => {
+  const onVoidPembayaran = useCallback(async (pembayaranId: number, alasan: string, operator: string = 'Bendahara') => {
     const cleanReason = alasan.trim();
     if (!cleanReason) {
       throw new Error('Alasan pembatalan pembayaran wajib diisi.');
@@ -361,9 +396,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (oldPembayaran) {
       await logActivity('DELETE', 'pembayaran', pembayaranId, oldPembayaran, { alasan: cleanReason, operator }, operator);
     }
-  };
+  }, []);
 
-  const onDeleteTagihan = async (tagihanId: number, alasan?: string) => {
+  const onDeleteTagihan = useCallback(async (tagihanId: number, alasan?: string) => {
     const existing = await db.tagihan.get(tagihanId);
     if (!existing || existing.deleted) return;
     if (existing.status === 'Lunas') {
@@ -376,9 +411,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     await db.tagihan.put(deletedRecord);
     await logActivity('DELETE', 'tagihan', tagihanId, existing, { alasan: alasan || 'Hapus tagihan belum lunas' });
-  };
+  }, []);
 
-  const onDiscountTagihan = async (tagihanId: number, potonganNominal: number, keterangan: string) => {
+  const onDiscountTagihan = useCallback(async (tagihanId: number, potonganNominal: number, keterangan: string) => {
     const existing = await db.tagihan.get(tagihanId);
     if (!existing || existing.deleted) {
       throw new Error('Tagihan tidak ditemukan.');
@@ -415,9 +450,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     await db.tagihan.put(updatedRecord);
     await logActivity('UPDATE', 'tagihan', tagihanId, existing, updatedRecord);
-  };
+  }, []);
 
-  const onMarkPembayaranSettled = async (pembayaranIds: number[], catatan?: string) => {
+  const onMarkPembayaranSettled = useCallback(async (pembayaranIds: number[], catatan?: string) => {
     const nowTs = Date.now();
     await (db as any).transaction('rw', db.pembayaran, async () => {
       for (const pid of pembayaranIds) {
@@ -435,9 +470,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (pembayaranIds.length > 0) {
       await logActivity('UPDATE', 'pembayaran', `settle-${pembayaranIds[0]}`, null, { count: pembayaranIds.length, catatan });
     }
-  };
+  }, []);
 
-  const onAddTransaksiSaldo = async (
+  const onAddTransaksiSaldo = useCallback(async (
     data: Omit<TransaksiSaldo, 'id' | 'saldoSetelah' | 'tanggal'>,
     options?: TransaksiSaldoOptions
   ) => {
@@ -501,9 +536,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (createdTx) {
       await logActivity('INSERT', 'transaksiSaldo', txId, null, createdTx);
     }
-  };
+  }, []);
 
-  const onUpdateLimitHarian = async (santriId: number, limitHarian: number) => {
+  const onUpdateLimitHarian = useCallback(async (santriId: number, limitHarian: number) => {
       const existing = await db.saldoSantri.get(santriId);
       await db.saldoSantri.put({
           ...(existing || {}),
@@ -513,9 +548,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           deleted: false,
           lastModified: Date.now()
       });
-  };
+  }, []);
 
-  const onAddTransaksiKas = async (data: Omit<TransaksiKas, 'id' | 'saldoSetelah' | 'tanggal'> & { tanggal?: string }) => {
+  const onAddTransaksiKas = useCallback(async (data: Omit<TransaksiKas, 'id' | 'saldoSetelah' | 'tanggal'> & { tanggal?: string }) => {
       const createdId = generateUniqueId();
       let createdRecord: TransaksiKas | null = null;
       await (db as any).transaction('rw', db.transaksiKas, async () => {
@@ -539,9 +574,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (createdRecord) {
           await logActivity('INSERT', 'transaksiKas', createdId, null, createdRecord);
       }
-  };
+  }, []);
 
-  const onUpdateTransaksiKas = async (id: number, data: Partial<Omit<TransaksiKas, 'id'>>) => {
+  const onUpdateTransaksiKas = useCallback(async (id: number, data: Partial<Omit<TransaksiKas, 'id'>>) => {
       let oldRecord: TransaksiKas | undefined;
       let newRecord: TransaksiKas | null = null;
       await (db as any).transaction('rw', db.transaksiKas, async () => {
@@ -567,9 +602,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (newRecord) {
           await logActivity('UPDATE', 'transaksiKas', id, oldRecord || null, newRecord);
       }
-  };
+  }, []);
 
-  const onDeleteTransaksiKas = async (id: number) => {
+  const onDeleteTransaksiKas = useCallback(async (id: number) => {
       let oldRecord: TransaksiKas | undefined;
       let deletedRecord: TransaksiKas | null = null;
       await (db as any).transaction('rw', db.transaksiKas, async () => {
@@ -587,9 +622,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (deletedRecord) {
           await logActivity('DELETE', 'transaksiKas', id, oldRecord || null, deletedRecord);
       }
-  };
+  }, []);
 
-  const onMutasiKas = async (fromRekening: string, toRekening: string, jumlah: number, deskripsi: string, pj: string, tanggal?: string) => {
+  const onMutasiKas = useCallback(async (fromRekening: string, toRekening: string, jumlah: number, deskripsi: string, pj: string, tanggal?: string) => {
       await (db as any).transaction('rw', db.transaksiKas, async () => {
           const baseDate = tanggal ? new Date(tanggal) : new Date();
           const nowIso = baseDate.toISOString();
@@ -627,9 +662,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           } as TransaksiKas);
       });
       await logActivity('INSERT', 'transaksiKas', `mutasi-${Date.now()}`, null, { fromRekening, toRekening, jumlah, deskripsi }, pj);
-  };
+  }, []);
 
-  const onSetorKeKas = async (pembayaranIds: number[], total: number, tanggal: string, pj: string, catatan: string, rekeningTujuan: string = 'Kas Tunai Bendahara') => {
+  const onSetorKeKas = useCallback(async (pembayaranIds: number[], total: number, tanggal: string, pj: string, catatan: string, rekeningTujuan: string = 'Kas Tunai Bendahara') => {
       const kasId = generateUniqueId();
       await (db as any).transaction('rw', db.pembayaran, db.transaksiKas, async () => {
           const nowTs = Date.now();
@@ -665,9 +700,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           } as TransaksiKas);
       });
       await logActivity('INSERT', 'transaksiKas', kasId, null, { pembayaranIds, total, rekeningTujuan, catatan }, pj);
-  };
+  }, []);
 
-  const onSaveCoa = async (coa: Omit<ChartOfAccount, 'id'> & { id?: number }) => {
+  const onSaveCoa = useCallback(async (coa: Omit<ChartOfAccount, 'id'> & { id?: number }) => {
       const normalizedKode = coa.kode.trim();
       const existingByKode = await db.chartOfAccounts
           .where('kode')
@@ -686,9 +721,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           deleted: false,
           lastModified: Date.now()
       });
-  };
+  }, []);
 
-  const onDeleteCoa = async (id: number) => {
+  const onDeleteCoa = useCallback(async (id: number) => {
       await (db as any).transaction('rw', db.chartOfAccounts, async () => {
           const existing = await db.chartOfAccounts.get(id);
           if (!existing) return;
@@ -699,9 +734,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               lastModified: Date.now()
           });
       });
-  };
+  }, []);
 
-  const onSeedDefaultCoa = async (): Promise<number> => {
+  const onSeedDefaultCoa = useCallback(async (): Promise<number> => {
       const existing = await db.chartOfAccounts.toArray();
       const existingByKode = new Map<string, ChartOfAccount>(existing.map((c: ChartOfAccount) => [c.kode.trim(), c]));
       const toInsert: ChartOfAccount[] = [];
@@ -724,16 +759,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           await db.chartOfAccounts.bulkPut(toInsert);
       }
       return toInsert.length;
-  };
+  }, []);
 
-  return (
-    <FinanceContext.Provider value={{
+  const value = useMemo<FinanceContextType>(() => ({
       tagihanList,
       pembayaranList,
       saldoSantriList,
       transaksiSaldoList,
       transaksiKasList,
       coaList,
+      retainFinanceData,
       onGenerateTagihanBulanan,
       onGenerateTagihanAwal,
       onAddPembayaran,
@@ -750,8 +785,36 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSetorKeKas,
       onSaveCoa,
       onDeleteCoa,
-      onSeedDefaultCoa
-    }}>
+      onSeedDefaultCoa,
+  }), [
+      tagihanList,
+      pembayaranList,
+      saldoSantriList,
+      transaksiSaldoList,
+      transaksiKasList,
+      coaList,
+      retainFinanceData,
+      onGenerateTagihanBulanan,
+      onGenerateTagihanAwal,
+      onAddPembayaran,
+      onVoidPembayaran,
+      onDeleteTagihan,
+      onDiscountTagihan,
+      onMarkPembayaranSettled,
+      onAddTransaksiSaldo,
+      onUpdateLimitHarian,
+      onAddTransaksiKas,
+      onUpdateTransaksiKas,
+      onDeleteTransaksiKas,
+      onMutasiKas,
+      onSetorKeKas,
+      onSaveCoa,
+      onDeleteCoa,
+      onSeedDefaultCoa,
+  ]);
+
+  return (
+    <FinanceContext.Provider value={value}>
       {children}
     </FinanceContext.Provider>
   );
@@ -761,4 +824,10 @@ export const useFinanceContext = () => {
   const context = useContext(FinanceContext);
   if (!context) throw new Error('useFinanceContext must be used within FinanceProvider');
   return context;
+};
+
+export const useFinanceData = () => {
+  const ctx = useFinanceContext();
+  useEffect(() => ctx.retainFinanceData(), [ctx.retainFinanceData]);
+  return ctx;
 };

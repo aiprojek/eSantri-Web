@@ -2127,6 +2127,7 @@ const SuratMenyurat: React.FC = () => {
     const { 
         suratTemplates, 
         arsipSuratList, 
+        retainSuratData,
         onSaveSuratTemplate, 
         onDeleteSuratTemplate, 
         onDeleteArsipSurat, 
@@ -2136,6 +2137,8 @@ const SuratMenyurat: React.FC = () => {
         settings
     } = useAppContext();
     const { santriList } = useSantriContext();
+
+    useEffect(() => retainSuratData(), [retainSuratData]);
 
     const [activeTab, setActiveTab] = useState<'templates' | 'buat' | 'arsip'>('templates');
     const canWrite = currentUser?.role === 'admin' || currentUser?.permissions?.surat === 'write';

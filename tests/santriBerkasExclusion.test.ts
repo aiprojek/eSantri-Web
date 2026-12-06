@@ -47,7 +47,7 @@ describe('santriBerkas Schema & Exclusion Guardrails (Butir 3.1)', () => {
 
     it('cascades onDeleteSampleData by santriId without clearing entire santriBerkas table', () => {
         const appCtxSrc = readRepoFile('AppContext.tsx');
-        const deleteSampleMatch = appCtxSrc.match(/const onDeleteSampleData\s*=\s*async[\s\S]*?const onResetToSampleData/);
+        const deleteSampleMatch = appCtxSrc.match(/const onDeleteSampleData\s*=\s*(?:useCallback\(\s*)?async[\s\S]*?const onResetToSampleData/);
         expect(deleteSampleMatch).toBeTruthy();
         expect(deleteSampleMatch![0]).toContain("db.santriBerkas.where('santriId').anyOf(deletedSantriIds).delete()");
         expect(deleteSampleMatch![0]).not.toContain('db.santriBerkas.clear()');

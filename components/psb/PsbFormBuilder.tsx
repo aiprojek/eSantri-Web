@@ -3,7 +3,17 @@ import { useAppContext } from '../../AppContext';
 import { PsbConfig, PondokSettings, PsbDesignStyle, PsbFormTemplate, PsbSubmissionMethod, PsbCloudProvider } from '../../types';
 import { CustomFieldEditor } from './common/CustomFieldEditor';
 import { getStandaloneDocumentStylesSync } from '../../utils/standaloneStyles';
-import { PSB_STANDARD_FIELD_GROUPS, PSB_DEFAULT_FIELD_HINTS, extractDriveFolderId, isPhoneFieldKey, getPsbAcademicYearOptions } from './utils/psbUtils';
+import {
+    PSB_STANDARD_FIELD_GROUPS,
+    PSB_DEFAULT_FIELD_HINTS,
+    extractDriveFolderId,
+    isPhoneFieldKey,
+    getPsbAcademicYearOptions,
+    formatPsbWaNumber,
+    escapePsbHtml,
+    applyPsbTemplateToConfig,
+    syncActivePsbTemplateInConfig,
+} from './utils/psbUtils';
 import {
     buildPsbGasScriptV31,
     buildPsbStandaloneCloudHelperJs,
@@ -55,6 +65,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         setLocalConfig(prev => ({
             ...prev,
             tahunAjaranAktif: config.tahunAjaranAktif || prev.tahunAjaranAktif,
+            nomorHpAdmin: config.nomorHpAdmin ?? prev.nomorHpAdmin,
             namaAdminPsb: config.namaAdminPsb ?? prev.namaAdminPsb,
             jabatanAdminPsb: config.jabatanAdminPsb ?? prev.jabatanAdminPsb,
             namaPimpinanPsb: config.namaPimpinanPsb ?? prev.namaPimpinanPsb,
@@ -294,11 +305,22 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         return true;
     };
 
+    const resolvedAdminWa = useMemo(
+        () => formatPsbWaNumber(localConfig.nomorHpAdmin, settings.telepon),
+        [localConfig.nomorHpAdmin, settings.telepon]
+    );
+
     // Save Logic wrapper to include new fields
     const handleFinalSave = () => {
         if (!validateCloudFields()) return;
-        const configToSave: PsbConfig = {
+        if ((submissionMethod === 'whatsapp' || submissionMethod === 'hybrid') && !resolvedAdminWa) {
+            showToast('Nomor WhatsApp Admin PSB wajib diisi (minimal 9 digit) untuk metode WhatsApp / Hybrid.', 'error');
+            return;
+        }
+        const draftConfig: PsbConfig = {
             ...localConfig,
+            nomorHpAdmin: (localConfig.nomorHpAdmin || '').trim(),
+            registrationDeadline: (localConfig.registrationDeadline || '').trim(),
             submissionMethod: normalizeSubmissionMethod(submissionMethod),
             backendProvider,
             googleScriptUrl: googleScriptUrl.trim(),
@@ -311,9 +333,14 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 ? effectivePinnedFingerprint
                 : localConfig.pinnedE2eeFingerprint,
         };
+        const configToSave: PsbConfig = {
+            ...draftConfig,
+            templates: syncActivePsbTemplateInConfig(draftConfig, activeTemplateId),
+        };
         clearPsbGasProbeCache(googleScriptUrl.trim() || undefined);
         clearPsbWorkerProbeCache(googleScriptUrl.trim() || undefined);
         clearPsbSupabaseProbeCache(googleScriptUrl.trim() || undefined);
+        setLocalConfig(configToSave);
         onSave(configToSave);
     };
 
@@ -323,8 +350,14 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             return;
         }
         if (!validateCloudFields()) return;
+        if ((submissionMethod === 'whatsapp' || submissionMethod === 'hybrid') && !resolvedAdminWa) {
+            showToast('Nomor WhatsApp Admin PSB wajib diisi (minimal 9 digit) untuk metode WhatsApp / Hybrid.', 'error');
+            return;
+        }
 
         const isNew = !activeTemplateId;
+        const cleanDeadline = (localConfig.registrationDeadline || '').trim();
+        const cleanWa = (localConfig.nomorHpAdmin || '').trim();
         const newTemplate: PsbFormTemplate = {
             id: activeTemplateId || 'tpl_' + Date.now(),
             name: templateName.trim(),
@@ -346,7 +379,9 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             pinnedE2eeFingerprint: e2eePsbActive
                 ? effectivePinnedFingerprint
                 : localConfig.pinnedE2eeFingerprint,
-            fieldHints: localConfig.fieldHints ? { ...localConfig.fieldHints } : {}
+            fieldHints: localConfig.fieldHints ? { ...localConfig.fieldHints } : {},
+            registrationDeadline: cleanDeadline,
+            nomorHpAdmin: cleanWa,
         };
 
         let updatedTemplates;
@@ -359,6 +394,8 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
         const newConfig = {
             ...localConfig,
+            nomorHpAdmin: cleanWa,
+            registrationDeadline: cleanDeadline,
             pinnedE2eeFingerprint: e2eePsbActive ? effectivePinnedFingerprint : localConfig.pinnedE2eeFingerprint,
             templates: updatedTemplates,
         };
@@ -366,7 +403,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         clearPsbGasProbeCache(googleScriptUrl.trim() || undefined);
         clearPsbWorkerProbeCache(googleScriptUrl.trim() || undefined);
         clearPsbSupabaseProbeCache(googleScriptUrl.trim() || undefined);
-        onSave(newConfig); 
+        onSave(newConfig);
         showToast(isNew ? 'Template baru disimpan.' : 'Perubahan template disimpan.', 'success');
     };
 
@@ -374,19 +411,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         const tpl = localConfig.templates?.find(t => t.id === templateId);
         if (tpl) {
             showConfirmation('Muat Formulir?', `Konfigurasi saat ini akan ditimpa dengan data dari "${tpl.name}".`, () => {
-                setLocalConfig(prev => ({
-                    ...prev,
-                    tahunAjaranAktif: tpl.tahunAjaranAktif || prev.tahunAjaranAktif,
-                    targetJenjangId: tpl.targetJenjangId,
-                    designStyle: tpl.designStyle || prev.designStyle,
-                    activeFields: [...tpl.activeFields],
-                    requiredStandardFields: tpl.requiredStandardFields ? [...tpl.requiredStandardFields] : [...tpl.activeFields],
-                    requiredDocuments: [...tpl.requiredDocuments],
-                    customFields: [...(tpl.customFields || [])],
-                    fieldHints: tpl.fieldHints ? { ...tpl.fieldHints } : prev.fieldHints,
-                    pinnedE2eeFingerprint: tpl.pinnedE2eeFingerprint || prev.pinnedE2eeFingerprint,
-                    templates: prev.templates
-                }));
+                setLocalConfig(prev => applyPsbTemplateToConfig(prev, tpl));
                 const nextProv = tpl.backendProvider || localConfig.backendProvider || 'gas';
                 const nextPub =
                     (tpl.cloudPublicKey || '').trim() ||
@@ -432,7 +457,8 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
     const handleResetSelection = () => {
         setActiveTemplateId(null);
         setTemplateName('');
-        showToast('Mode template baru. Silakan beri nama baru untuk menyimpan sebagai salinan.', 'info');
+        setLocalConfig(prev => ({ ...prev, registrationDeadline: '' }));
+        showToast('Mode formulir baru. Deadline direset agar tidak terbawa dari formulir sebelumnya.', 'info');
     };
 
     const handleTestCloudConnection = async () => {
@@ -659,14 +685,17 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             if (field.type === 'number') return renderInput(field.label, `custom_${field.id}`, 'number', '', field.required, hint);
             
             if (field.type === 'select') {
-                const opts = field.options?.filter(o => o.trim() !== '') || [];
-                const optionsHtml = opts.map(opt => `<option value="${opt}">${opt}</option>`).join('');
+                const opts = field.options?.map(o => o.trim()).filter(Boolean) || [];
+                const optionsHtml = opts.map(opt => {
+                    const safeOpt = escapePsbHtml(opt);
+                    return `<option value="${safeOpt}">${safeOpt}</option>`;
+                }).join('');
                 return `
                 <div class="mb-4 break-inside-avoid">
-                    <label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${field.label} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>
+                    <label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${escapePsbHtml(field.label)} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>
                     ${hintHtml}
                     <select name="custom_${field.id}" ${field.required ? 'required' : ''} class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 outline-none print:border-black ${style === 'classic' ? 'bg-transparent border-b-2 rounded-none border-gray-300 focus:border-[#1B4D3E] font-serif' : ''}">
-                        <option value="">-- Pilih ${field.label} --</option>
+                        <option value="">-- Pilih ${escapePsbHtml(field.label)} --</option>
                         ${optionsHtml}
                     </select>
                 </div>`;
@@ -697,12 +726,15 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
             if (field.type === 'paragraph') return `<div class="mb-4 break-inside-avoid"><label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${field.label} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>${hintHtml}<textarea name="custom_${field.id}" rows="3" ${field.required ? 'required' : ''} class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 outline-none print:bg-white print:border-black ${style === 'classic' ? 'bg-transparent border-b-2 rounded-none border-gray-300 focus:border-[#1B4D3E] font-serif' : ''}"></textarea></div>`;
             if (field.type === 'radio' || field.type === 'checkbox') {
-                const opts = field.options?.filter(o => o.trim() !== '') || [];
-                const optionsHtml = opts.map(opt => `<label class="flex items-center gap-2 cursor-pointer p-1"><input type="${field.type}" name="custom_${field.id}${field.type==='checkbox'?'[]':''}" value="${opt}" class="w-4 h-4 text-teal-600" ${field.required && field.type === 'radio' ? 'required' : ''}> <span class="text-sm">${opt}</span></label>`).join('');
+                const opts = field.options?.map(o => o.trim()).filter(Boolean) || [];
+                const optionsHtml = opts.map(opt => {
+                    const safeOpt = escapePsbHtml(opt);
+                    return `<label class="flex items-center gap-2 cursor-pointer p-1"><input type="${field.type}" name="custom_${field.id}${field.type==='checkbox'?'[]':''}" value="${safeOpt}" class="w-4 h-4 text-teal-600" ${field.required && field.type === 'radio' ? 'required' : ''}> <span class="text-sm">${safeOpt}</span></label>`;
+                }).join('');
                 const cbReqAttrs = field.type === 'checkbox' && field.required && opts.length > 0
-                    ? `data-required-checkbox-group="true" data-group-label="${field.label.replace(/"/g, '&quot;')}"`
+                    ? `data-required-checkbox-group="true" data-group-label="${escapePsbHtml(field.label)}"`
                     : '';
-                return `<div class="mb-4 break-inside-avoid"><label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${field.label} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>${hintHtml}<div ${cbReqAttrs} class="space-y-1 mt-1 ${style === 'classic' ? 'font-serif' : ''}">${optionsHtml}</div></div>`;
+                return `<div class="mb-4 break-inside-avoid"><label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${escapePsbHtml(field.label)} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>${hintHtml}<div ${cbReqAttrs} class="space-y-1 mt-1 ${style === 'classic' ? 'font-serif' : ''}">${optionsHtml}</div></div>`;
             }
             return '';
         }).join('') || '';
@@ -792,7 +824,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             buttonColor = 'bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-2xl shadow-md shadow-orange-300';
         }
         
-        const adminPhone = localConfig.nomorHpAdmin.replace(/^0/, '62');
+        const adminPhone = formatPsbWaNumber(localConfig.nomorHpAdmin, settings.telepon);
         const fieldLabelMapObj: Record<string, string> = {
             'docs[]': 'Checklist Berkas Persyaratan',
             'docs': 'Checklist Berkas Persyaratan'
@@ -1607,6 +1639,10 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                 return;
             }
         }
+        if ((submissionMethod === 'whatsapp' || submissionMethod === 'hybrid') && !resolvedAdminWa) {
+            showToast('Isi Nomor WhatsApp Admin PSB terlebih dahulu sebelum mengunduh HTML formulir.', 'error');
+            return;
+        }
         const html = generateHtml();
         const blob = new Blob([html], { type: 'text/html' });
         const url = URL.createObjectURL(blob);
@@ -1744,16 +1780,39 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                             </select>
                         </div>
                          
-                         {/* DEADLINE CONFIG */}
-                         <div className="bg-red-50 p-2 rounded border border-red-100">
-                            <label className="block text-xs font-bold text-red-700 mb-1">Masa Berlaku Formulir (Deadline)</label>
-                            <input 
-                                type="date" 
-                                value={localConfig.registrationDeadline || ''} 
-                                onChange={e => setLocalConfig({...localConfig, registrationDeadline: e.target.value})} 
-                                className="w-full border border-red-300 rounded p-2 text-sm bg-white" 
-                            />
-                            <p className="text-[10px] text-red-600 mt-1">Kosongkan jika berlaku selamanya. Jika diisi, formulir akan otomatis tertutup setelah tanggal ini.</p>
+                         {/* DEADLINE CONFIG PER FORMULIR */}
+                         <div className="bg-red-50 p-2.5 rounded-lg border border-red-200 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <label className="block text-xs font-bold text-red-700">
+                                    Masa Berlaku Formulir Ini (Deadline)
+                                </label>
+                                {templateName.trim() && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-red-200 text-red-700 truncate max-w-[130px]">
+                                        {templateName.trim()}
+                                    </span>
+                                )}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <input 
+                                    type="date" 
+                                    value={localConfig.registrationDeadline || ''} 
+                                    onChange={e => setLocalConfig({...localConfig, registrationDeadline: e.target.value})} 
+                                    className="flex-1 border border-red-300 rounded p-2 text-sm bg-white" 
+                                />
+                                {localConfig.registrationDeadline && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setLocalConfig({ ...localConfig, registrationDeadline: '' })}
+                                        className="px-2 py-2 rounded border border-red-200 bg-white text-red-600 hover:bg-red-100 text-xs font-semibold cursor-pointer"
+                                        title="Hapus batas waktu formulir ini"
+                                    >
+                                        <i className="bi bi-x-lg"></i>
+                                    </button>
+                                )}
+                            </div>
+                            <p className="text-[10px] text-red-700 leading-snug">
+                                Terikat khusus pada formulir/template ini (tidak mengubah deadline formulir lain). Kosongkan jika dibuka tanpa batas waktu.
+                            </p>
                         </div>
 
                         {/* PENGESAHAN & TANDA TANGAN DOKUMEN PSB */}
@@ -1815,6 +1874,55 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                 <option value="hybrid">Hybrid (Cloud Backend + WA Backup)</option>
                             </select>
                             <p className="mt-1 text-[10px] text-gray-500">Gunakan <strong>Hybrid</strong> agar formulir HTML menyimpan data &amp; berkas ke Cloud sekaligus mengirim konfirmasi WA Admin.</p>
+                        </div>
+
+                        {/* NOMOR WHATSAPP ADMIN PSB */}
+                        <div className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                            submissionMethod === 'whatsapp' || submissionMethod === 'hybrid'
+                                ? 'bg-green-50/70 border-green-200'
+                                : 'bg-gray-50 border-gray-200'
+                        }`}>
+                            <div className="flex items-center justify-between gap-2">
+                                <label className="font-bold text-gray-800 flex items-center gap-1.5">
+                                    <i className="bi bi-whatsapp text-green-600"></i>
+                                    <span>Nomor WhatsApp Admin PSB</span>
+                                </label>
+                                {settings.telepon?.trim() && settings.telepon.trim() !== (localConfig.nomorHpAdmin || '').trim() && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setLocalConfig({ ...localConfig, nomorHpAdmin: settings.telepon.trim() })}
+                                        className="text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-green-300 text-green-800 hover:bg-green-100 cursor-pointer"
+                                        title={`Gunakan nomor telepon pondok (${settings.telepon})`}
+                                    >
+                                        Gunakan No. Pondok
+                                    </button>
+                                )}
+                            </div>
+                            <input
+                                type="tel"
+                                inputMode="tel"
+                                value={localConfig.nomorHpAdmin || ''}
+                                onChange={e => setLocalConfig({ ...localConfig, nomorHpAdmin: e.target.value })}
+                                placeholder="Contoh: 081234567890 atau +6281234567890"
+                                className="w-full border border-gray-300 rounded-lg p-2 text-sm bg-white font-mono focus:border-green-500 focus:ring-1 focus:ring-green-500 outline-none"
+                            />
+                            {resolvedAdminWa ? (
+                                <p className="text-[10px] text-green-800">
+                                    Tujuan WA formulir: <code className="bg-white px-1 py-0.5 rounded border border-green-200 font-mono">wa.me/{resolvedAdminWa}</code>
+                                    {!localConfig.nomorHpAdmin?.trim() && settings.telepon?.trim() ? ' (mengikuti No. Pondok)' : ''}
+                                </p>
+                            ) : (
+                                <p className="text-[10px] text-red-700 font-semibold">
+                                    Nomor WA belum valid (min. 9 digit). Wajib diisi bila memakai metode WhatsApp / Hybrid.
+                                </p>
+                            )}
+                            {(submissionMethod === 'whatsapp' || submissionMethod === 'hybrid') &&
+                                (localConfig.nomorHpAdmin || '').trim() === '08123456789' && (
+                                <p className="text-[10px] text-amber-800 bg-amber-100/80 border border-amber-200 rounded p-1.5 leading-snug">
+                                    <i className="bi bi-exclamation-triangle-fill mr-1 text-amber-600"></i>
+                                    Masih menggunakan nomor contoh bawaan (<code>08123456789</code>). Segera ganti dengan nomor WhatsApp resmi panitia PSB.
+                                </p>
+                            )}
                         </div>
 
                         {e2eePsbActive && (
@@ -2218,10 +2326,28 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                              {activeTemplateId && <button onClick={() => handleDeleteTemplate(activeTemplateId)} className="bg-red-100 text-red-600 px-3 rounded text-xs font-bold hover:bg-red-200"><i className="bi bi-trash"></i></button>}
                         </div>
                         {localConfig.templates && localConfig.templates.length > 0 && (
-                             <div className="border rounded max-h-32 overflow-y-auto mt-2">
+                             <div className="border rounded max-h-40 overflow-y-auto mt-2">
                                  {localConfig.templates.map(t => (
-                                     <div key={t.id} onClick={() => handleLoadTemplate(t.id)} className={`p-2 hover:bg-gray-100 cursor-pointer text-xs border-b last:border-0 flex justify-between ${activeTemplateId === t.id ? 'bg-blue-50 font-semibold' : ''}`}>
-                                         <span>{t.name}</span> <span className="text-gray-400">{settings.jenjang.find(j=>j.id===t.targetJenjangId)?.nama}</span>
+                                     <div
+                                         key={t.id}
+                                         onClick={() => handleLoadTemplate(t.id)}
+                                         className={`p-2 hover:bg-gray-100 cursor-pointer text-xs border-b last:border-0 flex items-center justify-between gap-2 ${activeTemplateId === t.id ? 'bg-blue-50 font-semibold' : ''}`}
+                                     >
+                                         <span className="truncate">{t.name}</span>
+                                         <span className="flex items-center gap-1.5 shrink-0">
+                                             {t.registrationDeadline ? (
+                                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 font-medium">
+                                                     s/d {t.registrationDeadline}
+                                                 </span>
+                                             ) : (
+                                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">
+                                                     Tanpa batas
+                                                 </span>
+                                             )}
+                                             <span className="text-gray-400">
+                                                 {settings.jenjang.find(j=>j.id===t.targetJenjangId)?.nama}
+                                             </span>
+                                         </span>
                                      </div>
                                  ))}
                              </div>

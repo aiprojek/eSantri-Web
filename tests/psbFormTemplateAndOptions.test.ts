@@ -1,0 +1,126 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { initialSettings } from '../data/mock';
+import {
+    applyPsbTemplateToConfig,
+    escapePsbHtml,
+    formatPsbWaNumber,
+    syncActivePsbTemplateInConfig,
+} from '../components/psb/utils/psbUtils';
+import { CustomFieldEditor } from '../components/psb/common/CustomFieldEditor';
+import { sanitizePsbTemplateForPublic } from '../utils/secretSanitizer';
+import type { PsbConfig, PsbCustomField, PsbFormTemplate } from '../types';
+
+describe('PSB Form Builder: per-template deadline, admin WA, and choice options', () => {
+    const templateA: PsbFormTemplate = {
+        id: 'tpl-gel-1',
+        name: 'Gelombang 1 MTs',
+        tahunAjaranAktif: '2026/2027',
+        targetJenjangId: 1,
+        activeFields: ['namaLengkap', 'nik'],
+        requiredStandardFields: ['namaLengkap'],
+        requiredDocuments: ['Kartu Keluarga'],
+        customFields: [],
+        submissionMethod: 'hybrid',
+        registrationDeadline: '2026-06-30',
+        nomorHpAdmin: '081111111111',
+        cloudApiKey: 'SECRET_API_KEY',
+        cloudAdminKey: 'SECRET_ADMIN_KEY_12345678901234567890123456789012',
+    };
+
+    const templateBNoDeadline: PsbFormTemplate = {
+        id: 'tpl-gel-2',
+        name: 'Gelombang 2 MA',
+        tahunAjaranAktif: '2026/2027',
+        targetJenjangId: 2,
+        activeFields: ['namaLengkap'],
+        requiredStandardFields: ['namaLengkap'],
+        requiredDocuments: [],
+        customFields: [],
+        submissionMethod: 'whatsapp',
+    };
+
+    it('applyPsbTemplateToConfig isolates registrationDeadline per template and avoids leaking previous deadline', () => {
+        const baseConfig: PsbConfig = {
+            ...initialSettings.psbConfig,
+            registrationDeadline: '2026-05-01',
+            nomorHpAdmin: '08123456789',
+            templates: [templateA, templateBNoDeadline],
+        };
+
+        const loadedA = applyPsbTemplateToConfig(baseConfig, templateA);
+        expect(loadedA.registrationDeadline).toBe('2026-06-30');
+        expect(loadedA.nomorHpAdmin).toBe('081111111111');
+
+        // Switching to template without a deadline MUST clear previous deadline (not inherit '2026-06-30')
+        const loadedB = applyPsbTemplateToConfig(loadedA, templateBNoDeadline);
+        expect(loadedB.registrationDeadline).toBe('');
+        // Legacy template with undefined nomorHpAdmin keeps existing nomorHpAdmin safely
+        expect(loadedB.nomorHpAdmin).toBe('081111111111');
+    });
+
+    it('syncActivePsbTemplateInConfig updates only the active template deadline & WA without mutating other templates', () => {
+        const currentConfig: PsbConfig = {
+            ...initialSettings.psbConfig,
+            registrationDeadline: '2026-07-15',
+            nomorHpAdmin: '+62 822-3344-5566',
+            templates: [templateA, templateBNoDeadline],
+        };
+
+        const synced = syncActivePsbTemplateInConfig(currentConfig, templateBNoDeadline.id);
+        expect(synced).toBeDefined();
+        expect(synced![0].registrationDeadline).toBe('2026-06-30');
+        expect(synced![0].nomorHpAdmin).toBe('081111111111');
+        expect(synced![1].registrationDeadline).toBe('2026-07-15');
+        expect(synced![1].nomorHpAdmin).toBe('+62 822-3344-5566');
+    });
+
+    it('sanitizePsbTemplateForPublic preserves registrationDeadline and nomorHpAdmin while stripping private keys', () => {
+        const sanitized = sanitizePsbTemplateForPublic(templateA);
+        expect(sanitized.registrationDeadline).toBe('2026-06-30');
+        expect(sanitized.nomorHpAdmin).toBe('081111111111');
+        expect((sanitized as any).cloudApiKey).toBeUndefined();
+        expect((sanitized as any).cloudAdminKey).toBeUndefined();
+    });
+
+    it('formatPsbWaNumber normalizes Indonesian phone variants and falls back to pondok phone', () => {
+        expect(formatPsbWaNumber('0812-3456-7890')).toBe('6281234567890');
+        expect(formatPsbWaNumber('+62 812 3456 7890')).toBe('6281234567890');
+        expect(formatPsbWaNumber('81234567890')).toBe('6281234567890');
+        expect(formatPsbWaNumber('', '085611122233')).toBe('6285611122233');
+        expect(formatPsbWaNumber('123', '')).toBe('');
+    });
+
+    it('escapePsbHtml escapes special characters in option strings containing commas and quotes', () => {
+        expect(escapePsbHtml('Program A, Kelas "Unggulan" & Tahfizh')).toBe(
+            'Program A, Kelas &quot;Unggulan&quot; &amp; Tahfizh'
+        );
+    });
+
+    it('CustomFieldEditor renders per-option add/remove controls and preserves commas within a single option', () => {
+        const fields: PsbCustomField[] = [
+            {
+                id: 'field_program',
+                type: 'select',
+                label: 'Pilih Program',
+                required: true,
+                options: ['Tahfizh 30 Juz, Gratis Asrama', 'Reguler, Non-Asrama'],
+            },
+        ];
+
+        const html = renderToStaticMarkup(
+            React.createElement(CustomFieldEditor, {
+                fields,
+                onChange: () => {},
+            })
+        );
+
+        expect(html).toContain('Tambah Opsi');
+        expect(html).toContain('Hapus opsi 1');
+        expect(html).toContain('Hapus opsi 2');
+        expect(html).toContain('value="Tahfizh 30 Juz, Gratis Asrama"');
+        expect(html).toContain('value="Reguler, Non-Asrama"');
+        expect(html).not.toContain('pisahkan dengan tanda koma');
+    });
+});

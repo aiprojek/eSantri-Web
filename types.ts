@@ -560,6 +560,8 @@ export interface PsbFormTemplate {
     biayaPendaftaran?: number;
     infoRekening?: string;
     pesanSukses?: string;
+    registrationDeadline?: string;
+    nomorHpAdmin?: string;
 }
 
 export interface PsbPosterTemplate {

@@ -125,6 +125,8 @@ export const sanitizePsbTemplateForPublic = (tpl: PsbFormTemplate): Omit<PsbForm
         biayaPendaftaran: tpl.biayaPendaftaran,
         infoRekening: tpl.infoRekening,
         pesanSukses: tpl.pesanSukses,
+        registrationDeadline: tpl.registrationDeadline,
+        nomorHpAdmin: tpl.nomorHpAdmin,
     });
 
 /**

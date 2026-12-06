@@ -1,4 +1,4 @@
-import { getFirestore, Firestore, doc, setDoc, getDoc, updateDoc, deleteDoc, collection, query, where, onSnapshot, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { getFirestore, Firestore, doc, setDoc, getDoc, updateDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { activeFirebaseConfig, isFirebaseClientConfigReady, getFirebaseApp } from './firebaseApp';
 import { handleFirestoreError, OperationType } from './firebaseErrors';
 import { auth } from './firebaseAuth';
@@ -25,5 +25,5 @@ export const db: Firestore = new Proxy({} as Firestore, {
 });
 
 // Export common firestore functions for easier use
-export { doc, setDoc, getDoc, updateDoc, deleteDoc, collection, query, where, onSnapshot, getDocs, writeBatch, serverTimestamp };
+export { doc, setDoc, getDoc, updateDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, getDocs, writeBatch, serverTimestamp };
 export { handleFirestoreError, OperationType, isFirebaseClientConfigReady, auth };

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { useAppContext } from '../AppContext';
-import { useFinanceContext } from '../contexts/FinanceContext';
+import { useFinanceData } from '../contexts/FinanceContext';
 import { TransaksiKas, ChartOfAccount } from '../types';
 import { formatRupiah } from '../utils/formatters';
 import { db } from '../db';
@@ -625,7 +625,7 @@ const BukuKas: React.FC = () => {
         onSaveCoa,
         onDeleteCoa,
         onSeedDefaultCoa,
-    } = useFinanceContext();
+    } = useFinanceData();
 
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingTx, setEditingTx] = useState<TransaksiKas | null>(null);

@@ -1,7 +1,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLiveQuery } from "dexie-react-hooks";
-import { SuratTemplate, ArsipSurat, AuditLog, PondokSettings } from './types';
+import { SuratTemplate, ArsipSurat, PondokSettings, ConfirmationState, AlertState, ToastData, User } from './types';
 import { db } from './db';
 import { logActivity as logActivityHelper, setupGlobalAuditHooks } from './services/logService';
 import { initialSantri, initialSettings } from './data/mock';
@@ -10,14 +10,22 @@ import { generateSyncSafeId } from './utils/idGenerator';
 import { openExternalLinkSafe } from './services/waService';
 
 // Import New Contexts
-import { useUIContext } from './contexts/UIContext';
-import { useAuthContext } from './contexts/AuthContext';
+import { useUIActions } from './contexts/UIContext';
+import { useAuthContext, LoginOptions } from './contexts/AuthContext';
 import { useSettingsContext } from './contexts/SettingsContext';
 import { useSantriContext } from './contexts/SantriContext';
 
 // Legacy Types Re-export (for compatibility)
 export type { ToastData, ConfirmationState, AlertState, SyncStatus } from './types';
 import { SyncStatus } from './types'; // Need specific import for value
+
+const EMPTY_TOASTS: ToastData[] = [];
+const STATIC_CONFIRMATION: ConfirmationState = { isOpen: false, title: '', message: '', onConfirm: () => {} };
+const STATIC_ALERT: AlertState = { isOpen: false, title: '', message: '' };
+const EMPTY_SURAT_TEMPLATES: SuratTemplate[] = [];
+const EMPTY_ARSIP_SURAT: ArsipSurat[] = [];
+
+const isHubSpokeProvider = (provider?: string) => provider === 'dropbox' || provider === 'webdav';
 
 interface AppContextType {
   // From SettingsContext
@@ -31,15 +39,15 @@ interface AppContextType {
   closeBackupModal: () => void;
   
   // From AuthContext
-  currentUser: any;
+  currentUser: User | null;
   isAuthReady: boolean;
-  login: (user: any) => void;
+  login: (user: User, options?: LoginOptions) => void;
   logout: () => void;
 
-  // From UIContext
-  toasts: any[];
-  confirmation: any;
-  alertModal: any;
+  // From UIContext (actions always live; volatile state kept static here so toasts/modals never cascade)
+  toasts: ToastData[];
+  confirmation: ConfirmationState;
+  alertModal: AlertState;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   removeToast: (id: number) => void;
   showAlert: (title: string, message: string) => void;
@@ -54,6 +62,7 @@ interface AppContextType {
   // Local/Legacy (Surat & Sync)
   suratTemplates: SuratTemplate[];
   arsipSuratList: ArsipSurat[];
+  retainSuratData: () => () => void;
   syncStatus: SyncStatus;
   
   onSaveSuratTemplate: (template: SuratTemplate) => Promise<void>;
@@ -69,35 +78,84 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | null>(null);
 
+const generateUniqueId = (): number => generateSyncSafeId();
+const addTimestamp = (data: any) => ({ ...data, lastModified: Date.now() });
+
+const normalizeWhatsAppTarget = (value?: string) => {
+    if (!value) return '';
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length >= 8) return digits;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    return '';
+};
+
+const normalizeTelegramTarget = (value?: string) => {
+    if (!value) return '';
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    const username = trimmed.replace(/^@/, '');
+    return username ? `https://t.me/${username}` : '';
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     // Consume sub-contexts
-    const ui = useUIContext();
+    const uiActions = useUIActions();
     const auth = useAuthContext();
     const sets = useSettingsContext();
     const santriCtx = useSantriContext();
 
-    // Local State for Surat & Sync
-    const suratTemplates = useLiveQuery(() => db.suratTemplates.filter((t: SuratTemplate) => !t.deleted).toArray(), []) || [];
-    const arsipSuratList = useLiveQuery(() => db.arsipSurat.filter((a: ArsipSurat) => !a.deleted).toArray(), []) || [];
+    // Demand-activated State for Surat
+    const [suratSubCount, setSuratSubCount] = useState(0);
+    const isSuratActive = suratSubCount > 0;
+    const retainSuratData = useCallback(() => {
+        setSuratSubCount((c) => c + 1);
+        return () => {
+            setSuratSubCount((c) => Math.max(0, c - 1));
+        };
+    }, []);
+
+    const suratTemplates = useLiveQuery(
+        () => (isSuratActive ? db.suratTemplates.filter((t: SuratTemplate) => !t.deleted).toArray() : Promise.resolve(EMPTY_SURAT_TEMPLATES)),
+        [isSuratActive]
+    ) ?? EMPTY_SURAT_TEMPLATES;
+    const arsipSuratList = useLiveQuery(
+        () => (isSuratActive ? db.arsipSurat.filter((a: ArsipSurat) => !a.deleted).toArray() : Promise.resolve(EMPTY_ARSIP_SURAT)),
+        [isSuratActive]
+    ) ?? EMPTY_ARSIP_SURAT;
+
     const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
     const [pendingChanges, setPendingChanges] = useState(0);
     const autoSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const pullSyncIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+    const cloudSyncConfig = sets.settings.cloudSyncConfig;
+    const syncProvider = cloudSyncConfig?.provider;
+
     useEffect(() => {
+        if (!isHubSpokeProvider(syncProvider)) {
+            setPendingChanges(0);
+            return;
+        }
+        let cancelled = false;
         const checkPending = async () => {
-            if (sets.settings.cloudSyncConfig?.provider !== 'none') {
-                const { getPendingChangesCount } = await loadSyncService();
-                const count = await getPendingChangesCount(sets.settings.cloudSyncConfig);
+            const { getPendingChangesCount } = await loadSyncService();
+            const count = await getPendingChangesCount(cloudSyncConfig!);
+            if (!cancelled) {
                 setPendingChanges(count);
             }
         };
-        checkPending();
-        const interval = setInterval(checkPending, 30000); // Check every 30s
-        return () => clearInterval(interval);
-    }, [sets.settings.cloudSyncConfig, syncStatus]);
-
-    const generateUniqueId = (): number => generateSyncSafeId();
+        void checkPending();
+        const interval = setInterval(() => {
+            void checkPending();
+        }, 30000);
+        return () => {
+            cancelled = true;
+            clearInterval(interval);
+        };
+    }, [cloudSyncConfig, syncProvider, syncStatus]);
 
     // Helper Log
     const logActivity = useCallback(async (tableName: string, operation: 'INSERT' | 'UPDATE' | 'DELETE', recordId: string, oldData?: any, newData?: any) => {
@@ -105,28 +163,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await logActivityHelper(operation, tableName, recordId, oldData, newData, username);
     }, [auth.currentUser]);
 
-    const addTimestamp = (data: any) => ({ ...data, lastModified: Date.now() });
-
-    const normalizeWhatsAppTarget = (value?: string) => {
-        if (!value) return '';
-        const trimmed = value.trim();
-        if (!trimmed) return '';
-        const digits = trimmed.replace(/\D/g, '');
-        if (digits.length >= 8) return digits;
-        if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
-        return '';
-    };
-
-    const normalizeTelegramTarget = (value?: string) => {
-        if (!value) return '';
-        const trimmed = value.trim();
-        if (!trimmed) return '';
-        if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
-        const username = trimmed.replace(/^@/, '');
-        return username ? `https://t.me/${username}` : '';
-    };
-
-    const triggerAdminNotifyPrompt = (syncResult: any, actorName?: string) => {
+    const triggerAdminNotifyPrompt = useCallback((syncResult: any, actorName?: string) => {
         const config = sets.settings.cloudSyncConfig || {};
         const waTarget = normalizeWhatsAppTarget(config.adminNotifyWhatsapp);
         const tgTarget = normalizeTelegramTarget(config.adminNotifyTelegram);
@@ -145,7 +182,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             `${topChanges ? `Rincian: ${topChanges}` : ''}\n` +
             `Mohon cek sinkronisasi di perangkat admin inti.`;
 
-        ui.showConfirmation(
+        uiActions.showConfirmation(
             'Notifikasi ke Admin Inti',
             'Setor data berhasil. Kirim notifikasi sekarang ke admin inti?',
             async () => {
@@ -158,7 +195,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                         : `https://wa.me/${waTarget}?text=${encodeURIComponent(message)}`;
                     openExternalLinkSafe(waUrl);
                     if (tgTarget) {
-                        ui.showToast('Pesan disalin. Jika perlu, kirim juga ke Telegram admin.', 'info');
+                        uiActions.showToast('Pesan disalin. Jika perlu, kirim juga ke Telegram admin.', 'info');
                     }
                     return;
                 }
@@ -170,27 +207,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 }
             }
         );
-    };
-
-    // Sync Logic
-    // Effect for Auto-Pull on Login (First login in session)
-    useEffect(() => {
-        if (auth.currentUser && auth.currentUser.id !== 0 && sets.settings.cloudSyncConfig?.provider !== 'none') {
-            // Trigger pull to ensure staff has latest data from admin
-            console.log("Auto-pulling data on login...");
-            triggerManualSync('down', true); // Use silent: true to avoid reload and logout
-        }
-    }, [auth.currentUser?.id]); 
-
-    useEffect(() => {
-        if (sets.settings.cloudSyncConfig?.autoSync && sets.settings.cloudSyncConfig.provider !== 'none') {
-            if (pullSyncIntervalRef.current) clearInterval(pullSyncIntervalRef.current);
-            pullSyncIntervalRef.current = setInterval(() => {
-                triggerManualSync('down', true);
-            }, 300000); 
-        }
-        return () => { if (pullSyncIntervalRef.current) clearInterval(pullSyncIntervalRef.current); }
-    }, [sets.settings.cloudSyncConfig]);
+    }, [sets.settings.cloudSyncConfig, auth.currentUser, uiActions]);
 
     const triggerAutoSync = useCallback(() => {
         if (!sets.settings.cloudSyncConfig?.autoSync || sets.settings.cloudSyncConfig.provider === 'none') return;
@@ -231,12 +248,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 setSyncStatus('error');
             }
         }, 5000); 
-    }, [sets.settings, auth.currentUser]);
+    }, [sets.settings, auth.currentUser, triggerAdminNotifyPrompt]);
 
     // Global Dexie listener for reactive pendingChanges badge & Hub-and-Spoke Auto-Sync
     useEffect(() => {
         setupGlobalAuditHooks();
     }, []);
+
+    const cloudSyncConfigRef = useRef(sets.settings.cloudSyncConfig);
+    const triggerAutoSyncRef = useRef(triggerAutoSync);
+    useEffect(() => {
+        cloudSyncConfigRef.current = sets.settings.cloudSyncConfig;
+    }, [sets.settings.cloudSyncConfig]);
+    useEffect(() => {
+        triggerAutoSyncRef.current = triggerAutoSync;
+    }, [triggerAutoSync]);
 
     useEffect(() => {
         const watchedTables = [
@@ -246,20 +272,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             'jurnalMengajar', 'tahfizh', 'buku', 'sirkulasi', 'obat', 'kesehatanRecords', 'bkSessions',
             'bukuTamu', 'inventaris', 'calendarEvents', 'jadwalPelajaran', 'arsipJadwal', 'jadwalUjian',
             'piketSchedules', 'pendingOrders', 'diskon', 'suppliers', 'pembayaranHutang', 'warehouses',
-            'stockTransfers', 'digitalAssets', 'auditLogs'
+            'stockTransfers', 'digitalAssets'
         ];
         let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
         const notifyLocalMutation = () => {
+            const cfg = cloudSyncConfigRef.current;
+            if (!cfg || !isHubSpokeProvider(cfg.provider)) return;
             if (debounceTimer) clearTimeout(debounceTimer);
             debounceTimer = setTimeout(async () => {
-                if (sets.settings.cloudSyncConfig?.provider && sets.settings.cloudSyncConfig.provider !== 'none') {
+                const latestCfg = cloudSyncConfigRef.current;
+                if (latestCfg && isHubSpokeProvider(latestCfg.provider)) {
                     try {
                         const { getPendingChangesCount } = await loadSyncService();
-                        const count = await getPendingChangesCount(sets.settings.cloudSyncConfig);
+                        const count = await getPendingChangesCount(latestCfg);
                         setPendingChanges(count);
                     } catch {}
-                    triggerAutoSync();
+                    triggerAutoSyncRef.current();
                 }
             }, 800);
         };
@@ -282,9 +311,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (debounceTimer) clearTimeout(debounceTimer);
             unsubs.forEach(fn => fn());
         };
-    }, [sets.settings.cloudSyncConfig, triggerAutoSync]);
+    }, []);
 
-    const triggerManualSync = async (action: 'up' | 'down' | 'admin_publish', silent: boolean = false) => {
+    const triggerManualSync = useCallback(async (action: 'up' | 'down' | 'admin_publish', silent: boolean = false) => {
         const config = sets.settings.cloudSyncConfig;
         if (!config || config.provider === 'none') return;
 
@@ -293,11 +322,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             try {
                 const { loadFirebaseRealtimeRuntime } = await import('./utils/lazyFirebaseRuntimes');
                 const { pushAllToFirebase, downloadAllFromFirebase, syncPsbWithFirebaseHub } = await loadFirebaseRealtimeRuntime();
-                const { auth } = await import('./firebaseAuth');
-                const activeTenantId = config.firebasePairedTenantId || auth.currentUser?.uid;
+                const { auth: fbAuth } = await import('./firebaseAuth');
+                const activeTenantId = config.firebasePairedTenantId || fbAuth.currentUser?.uid;
 
                 if (!activeTenantId) {
-                    if (!silent) ui.showToast('Koneksi Firebase belum aktif atau belum login Google.', 'error');
+                    if (!silent) uiActions.showToast('Koneksi Firebase belum aktif atau belum login Google.', 'error');
                     setSyncStatus('idle');
                     return;
                 }
@@ -305,14 +334,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 const nowIso = new Date().toISOString();
                 if (action === 'up' || action === 'admin_publish') {
                     await pushAllToFirebase(activeTenantId);
-                    if (!silent) ui.showToast('Semua data berhasil diunggah ke Firebase Hub.', 'success');
+                    if (!silent) uiActions.showToast('Semua data berhasil diunggah ke Firebase Hub.', 'success');
                     await db.settings.update(sets.settings.id!, {
                         cloudSyncConfig: { ...config, lastSync: nowIso, lastPushAt: nowIso }
                     });
                 } else {
                     await downloadAllFromFirebase(activeTenantId);
                     await syncPsbWithFirebaseHub(activeTenantId);
-                    if (!silent) ui.showToast('Semua data berhasil disinkronkan dari Firebase Hub.', 'success');
+                    if (!silent) uiActions.showToast('Semua data berhasil disinkronkan dari Firebase Hub.', 'success');
                     await db.settings.update(sets.settings.id!, {
                         cloudSyncConfig: { ...config, lastSync: nowIso, lastPullAt: nowIso }
                     });
@@ -325,12 +354,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 if (msg.includes('E2EE_LOCKED')) {
                     setSyncStatus('idle');
                     if (!silent) {
-                        ui.showToast('Perangkat E2EE masih terkunci. Klik tombol "Buka Kunci E2EE" pada banner kuning di atas aplikasi lalu ulangi sync.', 'error');
+                        uiActions.showToast('Perangkat E2EE masih terkunci. Klik tombol "Buka Kunci E2EE" pada banner kuning di atas aplikasi lalu ulangi sync.', 'error');
                     }
                     return;
                 }
                 setSyncStatus('error');
-                if (!silent) ui.showToast(`Gagal sinkronisasi Firebase: ${msg}`, 'error');
+                if (!silent) uiActions.showToast(`Gagal sinkronisasi Firebase: ${msg}`, 'error');
             }
             return;
         }
@@ -355,7 +384,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 });
                 setPendingChanges(0);
                 
-                if (!silent) ui.showToast('Data Master berhasil dipublikasikan.', 'success');
+                if (!silent) uiActions.showToast('Data Master berhasil dipublikasikan.', 'success');
             } else if (action === 'up') {
                 const username = auth.currentUser?.username || 'user';
                 const result = await uploadStaffChanges(config, username);
@@ -370,10 +399,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                         } 
                     });
                     setPendingChanges(0);
-                    if (!silent) ui.showToast('Perubahan lokal berhasil dikirim ke Cloud.', 'success');
+                    if (!silent) uiActions.showToast('Perubahan lokal berhasil dikirim ke Cloud.', 'success');
                     triggerAdminNotifyPrompt(result, auth.currentUser?.fullName || auth.currentUser?.username);
                 } else {
-                    if (!silent) ui.showToast('Tidak ada perubahan baru untuk dikirim.', 'info');
+                    if (!silent) uiActions.showToast('Tidak ada perubahan baru untuk dikirim.', 'info');
                 }
             } else {
                 const result = await downloadAndMergeMaster(config);
@@ -396,17 +425,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                         const extraNote = remainingPending > 0
                             ? ` (${remainingPending} data lokal Anda yang belum disetor tetap aman dan siap dikirim).`
                             : '';
-                        ui.showToast(`Data terbaru dari Admin berhasil digabungkan.${extraNote}`, 'success');
+                        uiActions.showToast(`Data terbaru dari Admin berhasil digabungkan.${extraNote}`, 'success');
                         setTimeout(() => window.location.reload(), 1500);
                     } else if (remainingPending > 0) {
-                        ui.showToast(
+                        uiActions.showToast(
                             `Master Data terbaru telah diunduh. Anda masih memiliki ${remainingPending} perubahan data lokal yang belum disetor ke Cloud — silakan klik tombol Cloud Sync untuk mengirimnya.`,
                             'info'
                         );
                     }
                 } else if (result.status === 'no_master') {
                     try { sessionStorage.removeItem('esantri_sync_plaintext_master_rejected'); } catch {}
-                    if (!silent) ui.showToast('Belum ada Master Data dari Admin di Cloud.', 'info');
+                    if (!silent) uiActions.showToast('Belum ada Master Data dari Admin di Cloud.', 'info');
                 }
             }
             setSyncStatus('success');
@@ -416,7 +445,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (msg.includes('E2EE_LOCKED')) {
                 setSyncStatus('idle');
                 if (!silent) {
-                    ui.showToast('Perangkat E2EE masih terkunci. Klik tombol "Buka Kunci E2EE" pada banner kuning di atas aplikasi lalu ulangi sync.', 'error');
+                    uiActions.showToast('Perangkat E2EE masih terkunci. Klik tombol "Buka Kunci E2EE" pada banner kuning di atas aplikasi lalu ulangi sync.', 'error');
                 }
                 return;
             }
@@ -427,14 +456,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 } catch {}
                 setSyncStatus('error');
                 if (!silent) {
-                    ui.showToast('Data Master Cloud masih berbentuk plaintext padahal E2EE modul Sync aktif (tidak ditimpa/dihapus). Buka Pusat Sinkronisasi Cloud untuk "Terima & enkripsi ulang" bila sumber tepercaya.', 'error');
+                    uiActions.showToast('Data Master Cloud masih berbentuk plaintext padahal E2EE modul Sync aktif (tidak ditimpa/dihapus). Buka Pusat Sinkronisasi Cloud untuk "Terima & enkripsi ulang" bila sumber tepercaya.', 'error');
                 }
                 return;
             }
             setSyncStatus('error');
-            if (!silent) ui.showToast(`Gagal Sync: ${msg}`, 'error');
+            if (!silent) uiActions.showToast(`Gagal Sync: ${msg}`, 'error');
         }
-    };
+    }, [sets.settings.cloudSyncConfig, sets.settings.id, auth.currentUser, uiActions, triggerAdminNotifyPrompt]);
+
+    // Sync Logic: Auto-Pull on Login (First login in session)
+    useEffect(() => {
+        if (auth.currentUser && auth.currentUser.id !== 0 && sets.settings.cloudSyncConfig?.provider !== 'none') {
+            triggerManualSync('down', true);
+        }
+    }, [auth.currentUser?.id]); 
+
+    useEffect(() => {
+        if (sets.settings.cloudSyncConfig?.autoSync && sets.settings.cloudSyncConfig.provider !== 'none') {
+            if (pullSyncIntervalRef.current) clearInterval(pullSyncIntervalRef.current);
+            pullSyncIntervalRef.current = setInterval(() => {
+                triggerManualSync('down', true);
+            }, 300000); 
+        }
+        return () => { if (pullSyncIntervalRef.current) clearInterval(pullSyncIntervalRef.current); };
+    }, [sets.settings.cloudSyncConfig, triggerManualSync]);
 
     const onSaveSettingsWithSync = useCallback(async (newSettings: PondokSettings) => {
         const oldSettings = sets.settings ? JSON.parse(JSON.stringify(sets.settings)) : null;
@@ -444,10 +490,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, [sets.onSaveSettings, sets.settings, logActivity, triggerAutoSync]);
 
     // Surat Actions
-    const onSaveSuratTemplate = async (template: SuratTemplate) => {
+    const onSaveSuratTemplate = useCallback(async (template: SuratTemplate) => {
         const withTs = addTimestamp({ ...template, deleted: false });
-        if (template.id && suratTemplates.some(t => t.id === template.id)) {
-            const existing = suratTemplates.find(t => t.id === template.id) || null;
+        const existing = template.id ? await db.suratTemplates.get(template.id) : undefined;
+        if (template.id && existing) {
             await db.suratTemplates.put(withTs);
             await logActivity('suratTemplates', 'UPDATE', template.id.toString(), existing, withTs);
         } else {
@@ -457,31 +503,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             await logActivity('suratTemplates', 'INSERT', newId.toString(), null, newItem);
         }
         triggerAutoSync();
-    };
-    const onDeleteSuratTemplate = async (id: number) => {
-        const item = suratTemplates.find(t => t.id === id);
+    }, [logActivity, triggerAutoSync]);
+
+    const onDeleteSuratTemplate = useCallback(async (id: number) => {
+        const item = await db.suratTemplates.get(id);
         if (!item) return;
         const deletedItem = { ...item, deleted: true, lastModified: Date.now() };
         await db.suratTemplates.put(deletedItem);
         await logActivity('suratTemplates', 'DELETE', id.toString(), item, null);
         triggerAutoSync();
-    };
-    const onSaveArsipSurat = async (surat: Omit<ArsipSurat, 'id'> & { id?: number }): Promise<ArsipSurat> => {
+    }, [logActivity, triggerAutoSync]);
+
+    const onSaveArsipSurat = useCallback(async (surat: Omit<ArsipSurat, 'id'> & { id?: number }): Promise<ArsipSurat> => {
         const id = surat.id || generateUniqueId();
         const withTs = addTimestamp({ ...surat, id, deleted: false }) as ArsipSurat;
         await db.arsipSurat.put(withTs);
         await logActivity('arsipSurat', 'INSERT', id.toString(), null, withTs);
         triggerAutoSync();
         return withTs;
-    };
-    const onDeleteArsipSurat = async (id: number) => {
-        const item = arsipSuratList.find(a => a.id === id);
+    }, [logActivity, triggerAutoSync]);
+
+    const onDeleteArsipSurat = useCallback(async (id: number) => {
+        const item = await db.arsipSurat.get(id);
         if (!item) return;
         const deletedItem = { ...item, deleted: true, lastModified: Date.now() };
         await db.arsipSurat.put(deletedItem);
         await logActivity('arsipSurat', 'DELETE', id.toString(), item, null);
         triggerAutoSync();
-    };
+    }, [logActivity, triggerAutoSync]);
 
     // Sample Data Detection & Reset
     const isSampleDataDetected = useMemo(() => {
@@ -496,7 +545,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return Boolean(hasSampleSantri || hasDefaultPonpes);
     }, [santriCtx.santriList, sets.settings?.namaPonpes]);
 
-    const onDeleteSampleData = async () => { 
+    const onDeleteSampleData = useCallback(async () => { 
         await (db as any).transaction('rw', db.santri, db.santriBerkas, db.tagihan, db.pembayaran, db.saldoSantri, db.transaksiSaldo, db.transaksiKas, db.chartOfAccounts, db.auditLogs, db.absensi, db.tahfizh, db.kesehatanRecords, db.bkSessions, db.bukuTamu, db.buku, db.sirkulasi, db.inventaris, db.calendarEvents, db.jadwalPelajaran, db.arsipJadwal, db.jadwalUjian, db.jurnalMengajar, db.pendaftar, db.raporRecords, db.users, db.payrollRecords, db.piketSchedules, db.produkKoperasi, db.transaksiKoperasi, db.riwayatStok, db.keuanganKoperasi, db.pendingOrders, db.pembayaranHutang, db.diskon, db.suppliers, db.warehouses, db.stockTransfers, db.arsipSurat, async () => { 
             const deletedSantriIds = (await db.santri.toArray()).map((s) => s.id).filter((id): id is number => typeof id === 'number');
             if (deletedSantriIds.length > 0) {
@@ -532,9 +581,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (k.startsWith('psb_signature_')) localStorage.removeItem(k);
         });
         triggerAutoSync(); 
-    };
+    }, [triggerAutoSync]);
 
-    const onResetToSampleData = async () => {
+    const onResetToSampleData = useCallback(async () => {
         await (db as any).transaction('rw', db.settings, db.santri, db.santriBerkas, db.tagihan, db.pembayaran, db.saldoSantri, db.transaksiSaldo, db.transaksiKas, db.chartOfAccounts, db.auditLogs, db.absensi, db.tahfizh, db.kesehatanRecords, db.bkSessions, db.bukuTamu, db.buku, db.sirkulasi, db.inventaris, db.calendarEvents, db.jadwalPelajaran, db.arsipJadwal, db.jadwalUjian, db.jurnalMengajar, db.pendaftar, db.raporRecords, db.users, db.payrollRecords, db.piketSchedules, db.produkKoperasi, db.transaksiKoperasi, db.riwayatStok, db.keuanganKoperasi, db.pendingOrders, db.pembayaranHutang, db.diskon, db.suppliers, db.warehouses, db.stockTransfers, db.arsipSurat, async () => {
             // Bersihkan semua tabel
             await db.santriBerkas.clear();
@@ -566,24 +615,86 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (k.startsWith('psb_signature_')) localStorage.removeItem(k);
         });
         triggerAutoSync();
-    };
+    }, [triggerAutoSync]);
+
+    const value = useMemo<AppContextType>(() => ({
+        // SettingsContext
+        isLoading: sets.isLoading,
+        settings: sets.settings,
+        backupModal: sets.backupModal,
+        downloadBackup: sets.downloadBackup,
+        triggerBackupCheck: sets.triggerBackupCheck,
+        closeBackupModal: sets.closeBackupModal,
+        onSaveSettings: onSaveSettingsWithSync,
+        onUpdateSettings: onSaveSettingsWithSync,
+
+        // AuthContext
+        currentUser: auth.currentUser,
+        isAuthReady: auth.isAuthReady,
+        login: auth.login,
+        logout: auth.logout,
+
+        // UIContext (stable actions + static placeholders so volatile UI never invalidates consumers)
+        toasts: EMPTY_TOASTS,
+        confirmation: STATIC_CONFIRMATION,
+        alertModal: STATIC_ALERT,
+        showToast: uiActions.showToast,
+        removeToast: uiActions.removeToast,
+        showAlert: uiActions.showAlert,
+        hideAlert: uiActions.hideAlert,
+        showConfirmation: uiActions.showConfirmation,
+        hideConfirmation: uiActions.hideConfirmation,
+
+        // SantriContext
+        santriFilters: santriCtx.santriFilters,
+        setSantriFilters: santriCtx.setSantriFilters,
+
+        // Local
+        suratTemplates,
+        arsipSuratList,
+        retainSuratData,
+        syncStatus,
+        pendingChanges,
+        onSaveSuratTemplate,
+        onDeleteSuratTemplate,
+        onSaveArsipSurat,
+        onDeleteArsipSurat,
+        onDeleteSampleData,
+        onResetToSampleData,
+        isSampleDataDetected,
+        triggerManualSync,
+    }), [
+        sets.isLoading,
+        sets.settings,
+        sets.backupModal,
+        sets.downloadBackup,
+        sets.triggerBackupCheck,
+        sets.closeBackupModal,
+        onSaveSettingsWithSync,
+        auth.currentUser,
+        auth.isAuthReady,
+        auth.login,
+        auth.logout,
+        uiActions,
+        santriCtx.santriFilters,
+        santriCtx.setSantriFilters,
+        suratTemplates,
+        arsipSuratList,
+        retainSuratData,
+        syncStatus,
+        pendingChanges,
+        onSaveSuratTemplate,
+        onDeleteSuratTemplate,
+        onSaveArsipSurat,
+        onDeleteArsipSurat,
+        onDeleteSampleData,
+        onResetToSampleData,
+        isSampleDataDetected,
+        triggerManualSync,
+    ]);
 
     return (
-        <AppContext.Provider value={{
-            // Spread sub-contexts
-            ...ui,
-            ...auth,
-            ...sets,
-            onSaveSettings: onSaveSettingsWithSync,
-            onUpdateSettings: onSaveSettingsWithSync,
-            santriFilters: santriCtx.santriFilters,
-            setSantriFilters: santriCtx.setSantriFilters,
-
-            // Local
-            suratTemplates, arsipSuratList, syncStatus, pendingChanges,
-            onSaveSuratTemplate, onDeleteSuratTemplate, onSaveArsipSurat, onDeleteArsipSurat,
-            onDeleteSampleData, onResetToSampleData, isSampleDataDetected, triggerManualSync
-        }}>
+        <AppContext.Provider value={value}>
             {children}
         </AppContext.Provider>
     );

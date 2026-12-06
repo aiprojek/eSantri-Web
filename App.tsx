@@ -3,7 +3,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import { AppProvider, useAppContext, ToastData } from './AppContext';
 import { SantriProvider } from './contexts/SantriContext';
 import { FinanceProvider } from './contexts/FinanceContext';
-import { UIProvider } from './contexts/UIContext';
+import { UIProvider, useUIToasts, useUIModals, useUIActions } from './contexts/UIContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { SettingsProvider } from './contexts/SettingsContext';
 import { FirebaseProvider } from './contexts/FirebaseContext';
@@ -173,6 +173,36 @@ const ToastContainer: React.FC<ToastContainerProps> = ({ toasts = [], onClose })
   );
 };
 
+const ToastViewport: React.FC = () => {
+  const toasts = useUIToasts();
+  const { removeToast } = useUIActions();
+  return <ToastContainer toasts={toasts} onClose={removeToast} />;
+};
+
+const GlobalModalViewport: React.FC = () => {
+  const { alertModal, confirmation } = useUIModals();
+  const { hideAlert, hideConfirmation } = useUIActions();
+  return (
+    <>
+      <AlertModal
+        isOpen={alertModal.isOpen}
+        title={alertModal.title}
+        message={alertModal.message}
+        onClose={hideAlert}
+      />
+      <ConfirmModal
+        isOpen={confirmation.isOpen}
+        title={confirmation.title}
+        message={confirmation.message}
+        onConfirm={confirmation.onConfirm}
+        onCancel={hideConfirmation}
+        confirmText={confirmation.confirmText}
+        confirmColor={confirmation.confirmColor}
+      />
+    </>
+  );
+};
+
 // --- Access Denied Component ---
 const AccessDenied: React.FC = () => (
     <div className="app-panel flex h-full min-h-[60vh] flex-col items-center justify-center rounded-panel p-6 text-center animate-fade-in">
@@ -262,12 +292,6 @@ const QUICK_HELP_SLIDES: QuickHelpSlide[] = [
 const AppContent: React.FC = () => {
     const { 
         isLoading, 
-        toasts, 
-        removeToast,
-        alertModal,
-        hideAlert,
-        confirmation,
-        hideConfirmation,
         setSantriFilters,
         backupModal,
         closeBackupModal,
@@ -768,7 +792,8 @@ const AppContent: React.FC = () => {
     if (settings.multiUserMode && !currentUser) {
         return (
             <ErrorBoundary>
-                <ToastContainer toasts={toasts} onClose={removeToast} />
+                <ToastViewport />
+                <GlobalModalViewport />
                 <LoginScreen />
             </ErrorBoundary>
         );
@@ -782,13 +807,8 @@ const AppContent: React.FC = () => {
                 onGoToGuide={handleGoToGuide}
             />
             {(waitingWorker || hasNewVersion) && <UpdateNotification onUpdate={handleUpdate} />}
-            <ToastContainer toasts={toasts} onClose={removeToast} />
-            <AlertModal 
-                isOpen={alertModal.isOpen}
-                title={alertModal.title}
-                message={alertModal.message}
-                onClose={hideAlert}
-            />
+            <ToastViewport />
+            <GlobalModalViewport />
             <BackupReminderModal 
                 isOpen={backupModal.isOpen} 
                 onClose={closeBackupModal} 
@@ -1154,16 +1174,6 @@ const AppContent: React.FC = () => {
                     </div>
                 </div>
             )}
-            
-            <ConfirmModal 
-                isOpen={confirmation.isOpen}
-                title={confirmation.title}
-                message={confirmation.message}
-                onConfirm={confirmation.onConfirm}
-                onCancel={hideConfirmation}
-                confirmText={confirmation.confirmText}
-                confirmColor={confirmation.confirmColor}
-            />
         </div>
     );
 };

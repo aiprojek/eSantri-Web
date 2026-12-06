@@ -32,6 +32,7 @@ import {
     type FirebaseEffectiveRole,
     type FirebaseWriteOp,
 } from './firebaseRolePolicy';
+import * as fbExports from '../firebase';
 import {
   auth,
   db as fdb,
@@ -46,6 +47,33 @@ import {
   getDocs,
   deleteDoc
 } from '../firebase';
+
+const AUDIT_LOGS_SYNC_LIMIT = 500;
+
+const safeClone = <T>(val: T): T => {
+    if (val === null || val === undefined || typeof val !== 'object') return val;
+    if (typeof structuredClone === 'function') {
+        try {
+            return structuredClone(val);
+        } catch {
+            // Fallback for objects containing non-cloneable members
+        }
+    }
+    return JSON.parse(JSON.stringify(val));
+};
+
+const buildBoundedCollectionTarget = (path: string, tableName: string) => {
+    const colRef = collection(fdb, path);
+    if (tableName !== 'auditLogs') {
+        return query(colRef);
+    }
+    const orderByFn = (fbExports as Record<string, any>).orderBy;
+    const limitFn = (fbExports as Record<string, any>).limit;
+    if (typeof orderByFn === 'function' && typeof limitFn === 'function') {
+        return query(colRef, orderByFn('created_at', 'desc'), limitFn(AUDIT_LOGS_SYNC_LIMIT));
+    }
+    return query(colRef);
+};
 
 const TABLES_TO_SYNC = [
     'santri', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo', 'transaksiKas', 'chartOfAccounts',
@@ -483,7 +511,7 @@ const syncLockedE2eeMetaToLocal = async (meta?: E2eeConfig) => {
 };
 
 const applyDexieMods = (baseObj: any, mods: Record<string, any>) => {
-    const cloned = baseObj ? JSON.parse(JSON.stringify(baseObj)) : {};
+    const cloned = baseObj ? safeClone(baseObj) : {};
     if (!mods || typeof mods !== 'object') return cloned;
     for (const [keyPath, value] of Object.entries(mods)) {
         if (!keyPath.includes('.')) {
@@ -758,7 +786,7 @@ export const startFirebaseSync = (tenantId: string) => {
 
             const path = `tenants/${actualId}/${tableName}`;
             const isSettings = tableName === 'settings';
-            const target = isSettings ? doc(fdb, path, 'main') : query(collection(fdb, path));
+            const target = isSettings ? doc(fdb, path, 'main') : buildBoundedCollectionTarget(path, tableName);
 
             let tableUnsub: (() => void) | null = null;
             const unsub = onSnapshot(
@@ -1072,7 +1100,10 @@ export const downloadAllFromFirebase = async (tenantId: string) => {
             const path = `tenants/${tenantId}/${tableName}`;
             let snapshot: any;
             try {
-                snapshot = await getDocs(collection(fdb, path));
+                const readTarget = tableName === 'auditLogs'
+                    ? buildBoundedCollectionTarget(path, tableName)
+                    : collection(fdb, path);
+                snapshot = await getDocs(readTarget as never);
             } catch (tableErr) {
                 if (isFirestorePermissionDenied(tableErr)) {
                     recordFirebaseSyncNotice(

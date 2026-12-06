@@ -1111,15 +1111,14 @@ export const getPendingChangesCount = async (config: CloudSyncConfig) => {
         'warehouses', 'stockTransfers', 'digitalAssets', 'users', 'settings'
     ];
 
-    let total = 0;
-    for (const tableName of tablesToSync) {
-        const table = (db as any)[tableName];
-        if (table) {
-            const count = await table.where('lastModified').above(lastSyncTime).count();
-            total += count;
-        }
-    }
-    return total;
+    const counts = await Promise.all(
+        tablesToSync.map(async (tableName) => {
+            const table = (db as any)[tableName];
+            if (!table) return 0;
+            return table.where('lastModified').above(lastSyncTime).count();
+        })
+    );
+    return counts.reduce((sum, c) => sum + c, 0);
 };
 
 export const publishMasterData = async (config: CloudSyncConfig) => {

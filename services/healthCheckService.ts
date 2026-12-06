@@ -14,14 +14,15 @@ export interface HealthCheckResult {
 export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
     const results: HealthCheckResult[] = [];
 
-    // Master Santri IDs
-    const santriList = await db.santri.toArray();
+    // Master Santri IDs (active only)
+    const santriList = (await db.santri.toArray()).filter(s => !s.deleted);
     const allSantriIds = new Set(santriList.map(s => s.id));
     const settings = (await db.settings.toArray())[0];
 
     // 1. Data Integrity: Santri & Saldo (1-to-1)
-    const saldoCount = await db.saldoSantri.count();
-    const existingSaldoIds = new Set(await db.saldoSantri.toCollection().primaryKeys());
+    const activeSaldos = (await db.saldoSantri.toArray()).filter(s => !s.deleted);
+    const saldoCount = activeSaldos.length;
+    const existingSaldoIds = new Set(activeSaldos.map(s => s.santriId));
     const missingSaldoIds = santriList.filter(s => !existingSaldoIds.has(s.id)).map(s => s.id);
 
     if (missingSaldoIds.length > 0) {
@@ -36,9 +37,10 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
                 const newSaldos = missingSaldoIds.map(id => ({
                     santriId: id,
                     saldo: 0,
+                    deleted: false,
                     lastModified: now
                 }));
-                await db.saldoSantri.bulkAdd(newSaldos);
+                await db.saldoSantri.bulkPut(newSaldos);
             }
         });
     } else {
@@ -50,7 +52,7 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
     }
 
     // 2. Data Integrity: Tagihan Tanpa Santri (Orphaned Tagihan)
-    const tagihanList = await db.tagihan.toArray();
+    const tagihanList = (await db.tagihan.toArray()).filter(t => !t.deleted);
     const orphanedTagihan = tagihanList.filter(t => !allSantriIds.has(t.santriId));
     if (orphanedTagihan.length > 0) {
         results.push({
@@ -60,8 +62,8 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
             details: `Tagihan tanpa induk santri dapat merusak rekapitulasi tunggakan dan laporan kas masuk.`,
             actionLabel: 'Bersihkan Tagihan Yatim',
             action: async () => {
-                const ids = orphanedTagihan.map(t => t.id).filter((id): id is number => typeof id === 'number');
-                await db.tagihan.bulkDelete(ids);
+                const now = Date.now();
+                await db.tagihan.bulkPut(orphanedTagihan.map(t => ({ ...t, deleted: true, lastModified: now })));
             }
         });
     } else {
@@ -73,7 +75,7 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
     }
 
     // 3. Data Integrity: Pembayaran Tanpa Santri
-    const pembayaranList = await db.pembayaran.toArray();
+    const pembayaranList = (await db.pembayaran.toArray()).filter(p => !p.deleted);
     const orphanedPembayaran = pembayaranList.filter(p => !allSantriIds.has(p.santriId));
     if (orphanedPembayaran.length > 0) {
         results.push({
@@ -83,8 +85,8 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
             details: `Catatan pembayaran ini merujuk ke ID santri yang sudah tidak ada.`,
             actionLabel: 'Bersihkan Pembayaran Yatim',
             action: async () => {
-                const ids = orphanedPembayaran.map(p => p.id).filter((id): id is number => typeof id === 'number');
-                await db.pembayaran.bulkDelete(ids);
+                const now = Date.now();
+                await db.pembayaran.bulkPut(orphanedPembayaran.map(p => ({ ...p, deleted: true, lastModified: now })));
             }
         });
     } else {
@@ -96,7 +98,7 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
     }
 
     // 4. Data Integrity: Transaksi Saldo Tabungan Tanpa Santri
-    const transaksiSantri = await db.transaksiSaldo.toArray();
+    const transaksiSantri = (await db.transaksiSaldo.toArray()).filter(t => !t.deleted);
     const orphanedTransaksi = transaksiSantri.filter(t => !allSantriIds.has(t.santriId));
     if (orphanedTransaksi.length > 0) {
         results.push({
@@ -106,8 +108,8 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
             details: `Data riwayat tabungan tidak bertuan dapat menyebabkan selisih saldo agregat.`,
             actionLabel: 'Bersihkan Mutasi Yatim',
             action: async () => {
-                const ids = orphanedTransaksi.map(t => t.id).filter((id): id is number => typeof id === 'number');
-                await db.transaksiSaldo.bulkDelete(ids);
+                const now = Date.now();
+                await db.transaksiSaldo.bulkPut(orphanedTransaksi.map(t => ({ ...t, deleted: true, lastModified: now })));
             }
         });
     } else {
@@ -119,7 +121,7 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
     }
 
     // 5. Data Integrity: Akademik & Catatan Harian (Absensi, Tahfizh, Kesehatan, BK, Rapor)
-    const [absensiList, tahfizhList, kesehatanList, bkList, sirkulasiList] = await Promise.all([
+    const [rawAbsensi, rawTahfizh, rawKesehatan, rawBk, rawSirkulasi] = await Promise.all([
         db.absensi.toArray(),
         db.tahfizh.toArray(),
         db.kesehatanRecords.toArray(),
@@ -127,11 +129,23 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
         db.sirkulasi.toArray()
     ]);
 
-    const orphanAbsensi = absensiList.filter(a => !allSantriIds.has(a.santriId)).length;
-    const orphanTahfizh = tahfizhList.filter(t => !allSantriIds.has(t.santriId)).length;
-    const orphanKesehatan = kesehatanList.filter(k => !allSantriIds.has(k.santriId)).length;
-    const orphanBk = bkList.filter(b => !allSantriIds.has(b.santriId)).length;
-    const orphanSirkulasi = sirkulasiList.filter(s => !allSantriIds.has(s.santriId)).length;
+    const absensiList = rawAbsensi.filter(a => !a.deleted);
+    const tahfizhList = rawTahfizh.filter(t => !t.deleted);
+    const kesehatanList = rawKesehatan.filter(k => !k.deleted);
+    const bkList = rawBk.filter(b => !b.deleted);
+    const sirkulasiList = rawSirkulasi.filter(s => !s.deleted);
+
+    const orphanAbsensiRows = absensiList.filter(a => !allSantriIds.has(a.santriId));
+    const orphanTahfizhRows = tahfizhList.filter(t => !allSantriIds.has(t.santriId));
+    const orphanKesehatanRows = kesehatanList.filter(k => !allSantriIds.has(k.santriId));
+    const orphanBkRows = bkList.filter(b => !allSantriIds.has(b.santriId));
+    const orphanSirkulasiRows = sirkulasiList.filter(s => !allSantriIds.has(s.santriId));
+
+    const orphanAbsensi = orphanAbsensiRows.length;
+    const orphanTahfizh = orphanTahfizhRows.length;
+    const orphanKesehatan = orphanKesehatanRows.length;
+    const orphanBk = orphanBkRows.length;
+    const orphanSirkulasi = orphanSirkulasiRows.length;
     const totalAcademicOrphans = orphanAbsensi + orphanTahfizh + orphanKesehatan + orphanBk + orphanSirkulasi;
 
     if (totalAcademicOrphans > 0) {
@@ -142,25 +156,21 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
             details: `Rincian: Absensi (${orphanAbsensi}), Tahfizh (${orphanTahfizh}), Kesehatan (${orphanKesehatan}), BK (${orphanBk}), Sirkulasi Buku (${orphanSirkulasi}).`,
             actionLabel: 'Bersihkan Catatan Yatim',
             action: async () => {
+                const now = Date.now();
                 if (orphanAbsensi > 0) {
-                    const ids = absensiList.filter(a => !allSantriIds.has(a.santriId)).map(a => a.id).filter((id): id is number => typeof id === 'number');
-                    await db.absensi.bulkDelete(ids);
+                    await db.absensi.bulkPut(orphanAbsensiRows.map(a => ({ ...a, deleted: true, lastModified: now })));
                 }
                 if (orphanTahfizh > 0) {
-                    const ids = tahfizhList.filter(t => !allSantriIds.has(t.santriId)).map(t => t.id).filter((id): id is number => typeof id === 'number');
-                    await db.tahfizh.bulkDelete(ids);
+                    await db.tahfizh.bulkPut(orphanTahfizhRows.map(t => ({ ...t, deleted: true, lastModified: now })));
                 }
                 if (orphanKesehatan > 0) {
-                    const ids = kesehatanList.filter(k => !allSantriIds.has(k.santriId)).map(k => k.id).filter((id): id is number => typeof id === 'number');
-                    await db.kesehatanRecords.bulkDelete(ids);
+                    await db.kesehatanRecords.bulkPut(orphanKesehatanRows.map(k => ({ ...k, deleted: true, lastModified: now })));
                 }
                 if (orphanBk > 0) {
-                    const ids = bkList.filter(b => !allSantriIds.has(b.santriId)).map(b => b.id).filter((id): id is number => typeof id === 'number');
-                    await db.bkSessions.bulkDelete(ids);
+                    await db.bkSessions.bulkPut(orphanBkRows.map(b => ({ ...b, deleted: true, lastModified: now })));
                 }
                 if (orphanSirkulasi > 0) {
-                    const ids = sirkulasiList.filter(s => !allSantriIds.has(s.santriId)).map(s => s.id).filter((id): id is number => typeof id === 'number');
-                    await db.sirkulasi.bulkDelete(ids);
+                    await db.sirkulasi.bulkPut(orphanSirkulasiRows.map(s => ({ ...s, deleted: true, lastModified: now })));
                 }
             }
         });
@@ -201,8 +211,8 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
     }
 
     // 7. Jadwal Piket Ibadah & Kalender
-    const piketList = await db.piketSchedules.toArray();
-    const calendarList = await db.calendarEvents.toArray();
+    const piketList = (await db.piketSchedules.toArray()).filter(p => !p.deleted);
+    const calendarList = (await db.calendarEvents.toArray()).filter(c => !c.deleted);
     const invalidPiketCount = piketList.filter(p => {
         if (!p.tanggal || !p.sholat) return true;
         const muadzinValid = !p.muadzinSantriId || allSantriIds.has(p.muadzinSantriId);

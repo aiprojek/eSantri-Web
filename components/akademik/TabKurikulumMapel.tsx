@@ -86,7 +86,7 @@ export const TabKurikulumMapel: React.FC = () => {
                     const result = await executeMergeMapelDuplicates(
                         groupsToMerge,
                         settings,
-                        currentUser?.nama || currentUser?.username || 'Admin'
+                        currentUser?.fullName || currentUser?.username || 'Admin'
                     );
 
                     onSaveSettings(result.updatedSettings);

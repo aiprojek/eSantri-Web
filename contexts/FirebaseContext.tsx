@@ -199,7 +199,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
     }, [fbUser, initializeAuthState, settings.cloudSyncConfig?.provider, settings.cloudSyncConfig?.firebasePairedTenantId]);
 
-    const login = async () => {
+    const login = React.useCallback(async () => {
         try {
             if (!isFirebaseClientConfigReady) {
                 throw new Error('Konfigurasi Firebase belum valid. Isi API Key, Project ID, Auth Domain, dan App ID terlebih dahulu.');
@@ -212,9 +212,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             console.error("Firebase Login Error:", error);
             throw error;
         }
-    };
+    }, [initializeAuthState]);
 
-    const logout = async () => {
+    const logout = React.useCallback(async () => {
         const { logout: firebaseLogout } = await import('../firebaseAuth');
         await firebaseLogout();
         localStorage.removeItem(FIREBASE_AUTH_HINT_KEY);
@@ -222,35 +222,35 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         stopFirebaseSync();
         setCurrentMemberRole(null);
         setMemberRoleDetails(null);
-    };
+    }, []);
 
-    const createTenantInvite = async (role: TenantMemberRole = 'admin') => {
+    const createTenantInvite = React.useCallback(async (role: TenantMemberRole = 'admin') => {
         if (!fbUser) throw new Error("User must be logged in to join a tenant");
         const pairingRuntime = await loadFirebasePairingRuntime();
         return pairingRuntime.createTenantInvite(role);
-    };
+    }, [fbUser]);
 
-    const joinTenant = async (inviteId: string) => {
+    const joinTenant = React.useCallback(async (inviteId: string) => {
         if (!fbUser) throw new Error("User must be logged in to join a tenant");
         const pairingRuntime = await loadFirebasePairingRuntime();
         const tid = await pairingRuntime.joinTenant(inviteId);
         await refreshMemberRole();
         return tid;
-    };
+    }, [fbUser, refreshMemberRole]);
 
-    const cleanupTenantInvites = async (targetPairedTenantId?: string | null) => {
+    const cleanupTenantInvites = React.useCallback(async (targetPairedTenantId?: string | null) => {
         if (!fbUser) return { deletedCount: 0, skippedActiveCount: 0 };
         const pairingRuntime = await loadFirebasePairingRuntime();
         return pairingRuntime.cleanupTenantInvites({ pairedTenantId: targetPairedTenantId });
-    };
+    }, [fbUser]);
 
-    const listTenantMembers = async (targetPairedTenantId?: string | null) => {
+    const listTenantMembers = React.useCallback(async (targetPairedTenantId?: string | null) => {
         if (!fbUser) return [];
         const pairingRuntime = await loadFirebasePairingRuntime();
         return pairingRuntime.listTenantMembers(targetPairedTenantId);
-    };
+    }, [fbUser]);
 
-    const updateTenantMemberRole = async (
+    const updateTenantMemberRole = React.useCallback(async (
         targetUid: string,
         newRole: TenantMemberRole,
         targetPairedTenantId?: string | null
@@ -258,32 +258,50 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (!fbUser) throw new Error("User must be logged in");
         const pairingRuntime = await loadFirebasePairingRuntime();
         return pairingRuntime.updateTenantMemberRole(targetUid, newRole, targetPairedTenantId);
-    };
+    }, [fbUser]);
 
-    const revokeTenantMemberAccess = async (targetUid: string, targetPairedTenantId?: string | null) => {
+    const revokeTenantMemberAccess = React.useCallback(async (targetUid: string, targetPairedTenantId?: string | null) => {
         if (!fbUser) throw new Error("User must be logged in");
         const pairingRuntime = await loadFirebasePairingRuntime();
         return pairingRuntime.revokeTenantMemberAccess(targetUid, targetPairedTenantId);
-    };
+    }, [fbUser]);
+
+    const value = React.useMemo<FirebaseContextType>(() => ({
+        fbUser,
+        isFbLoading,
+        currentMemberRole,
+        memberRoleDetails,
+        isLoadingMemberRole,
+        refreshMemberRole,
+        initializeAuthState,
+        login,
+        logout,
+        createTenantInvite,
+        joinTenant,
+        cleanupTenantInvites,
+        listTenantMembers,
+        updateTenantMemberRole,
+        revokeTenantMemberAccess,
+    }), [
+        fbUser,
+        isFbLoading,
+        currentMemberRole,
+        memberRoleDetails,
+        isLoadingMemberRole,
+        refreshMemberRole,
+        initializeAuthState,
+        login,
+        logout,
+        createTenantInvite,
+        joinTenant,
+        cleanupTenantInvites,
+        listTenantMembers,
+        updateTenantMemberRole,
+        revokeTenantMemberAccess,
+    ]);
 
     return (
-        <FirebaseContext.Provider value={{
-            fbUser,
-            isFbLoading,
-            currentMemberRole,
-            memberRoleDetails,
-            isLoadingMemberRole,
-            refreshMemberRole,
-            initializeAuthState,
-            login,
-            logout,
-            createTenantInvite,
-            joinTenant,
-            cleanupTenantInvites,
-            listTenantMembers,
-            updateTenantMemberRole,
-            revokeTenantMemberAccess,
-        }}>
+        <FirebaseContext.Provider value={value}>
             {children}
         </FirebaseContext.Provider>
     );

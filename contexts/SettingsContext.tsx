@@ -151,13 +151,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
     }, [isLoading]);
 
-    const logActivity = async (tableName: string, operation: 'INSERT' | 'UPDATE' | 'DELETE', recordId: string, oldData?: any, newData?: any) => {
+    const logActivity = useCallback(async (tableName: string, operation: 'INSERT' | 'UPDATE' | 'DELETE', recordId: string, oldData?: any, newData?: any) => {
         // Assume context is passed or default to System if unknown. 
         // Real user info is usually injected at the AppContext level or passed here.
         await logActivityHelper(operation, tableName, recordId, oldData, newData, 'Admin/System');
-    };
+    }, []);
 
-    const onSaveSettings = async (newSettings: PondokSettings) => {
+    const onSaveSettings = useCallback(async (newSettings: PondokSettings) => {
         const id = settings.id;
         const settingsWithId = { ...newSettings, id, lastModified: Date.now() };
         await db.settings.put(settingsWithId);
@@ -177,11 +177,11 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         await logActivity('settings', 'UPDATE', id?.toString() || '1', null, newSettings);
-    };
+    }, [settings.id, logActivity]);
 
     const onUpdateSettings = onSaveSettings;
 
-    const downloadBackup = async (options?: { password?: string }) => {
+    const downloadBackup = useCallback(async (options?: { password?: string }) => {
         const data = {
             settings: await db.settings.toArray(), 
             santri: await db.santri.toArray(), 
@@ -247,7 +247,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         
         const newSettings = { ...settings, backupConfig: { ...settings.backupConfig, lastBackup: new Date().toISOString() } };
         onSaveSettings(newSettings);
-    };
+    }, [settings, onSaveSettings]);
 
     const triggerBackupCheck = useCallback((forceAction: boolean = false) => {
         if (forceAction) { setBackupModal({ isOpen: true, reason: 'action' }); return; }
@@ -259,13 +259,22 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if ((frequency === 'daily' && diffDays >= 1) || (frequency === 'weekly' && diffDays >= 7)) { setBackupModal({ isOpen: true, reason: 'periodic' }); hasCheckedBackupRef.current = true; }
     }, [settings.backupConfig]);
 
-    const closeBackupModal = () => setBackupModal(prev => ({ ...prev, isOpen: false }));
+    const closeBackupModal = useCallback(() => setBackupModal(prev => ({ ...prev, isOpen: false })), []);
+
+    const value = useMemo<SettingsContextType>(() => ({
+        settings,
+        isLoading,
+        backupModal,
+        onSaveSettings,
+        onUpdateSettings,
+        downloadBackup,
+        triggerBackupCheck,
+        closeBackupModal,
+        logActivity,
+    }), [settings, isLoading, backupModal, onSaveSettings, onUpdateSettings, downloadBackup, triggerBackupCheck, closeBackupModal, logActivity]);
 
     return (
-        <SettingsContext.Provider value={{
-            settings, isLoading, backupModal,
-            onSaveSettings, onUpdateSettings, downloadBackup, triggerBackupCheck, closeBackupModal, logActivity
-        }}>
+        <SettingsContext.Provider value={value}>
             {children}
         </SettingsContext.Provider>
     );

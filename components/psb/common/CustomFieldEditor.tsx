@@ -1,8 +1,9 @@
-
 import React from 'react';
 import { PsbCustomField, PsbFieldType } from '../../../types';
 
-export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[], onChange: (fields: PsbCustomField[]) => void }> = ({ fields, onChange }) => {
+const OPTION_FIELD_TYPES: ReadonlySet<PsbFieldType> = new Set(['radio', 'checkbox', 'select']);
+
+export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[]; onChange: (fields: PsbCustomField[]) => void }> = ({ fields, onChange }) => {
     const addField = () => {
         const newField: PsbCustomField = {
             id: 'field_' + Date.now(),
@@ -19,8 +20,29 @@ export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[], onChange: (
         onChange(updated);
     };
 
-    const removeField = (index: number) => {
-        onChange(fields.filter((_, i) => i !== index));
+    const handleTypeChange = (index: number, nextType: PsbFieldType) => {
+        const current = fields[index];
+        if (OPTION_FIELD_TYPES.has(nextType) && (!current.options || current.options.length === 0)) {
+            updateField(index, { type: nextType, options: ['Opsi 1', 'Opsi 2'] });
+            return;
+        }
+        updateField(index, { type: nextType });
+    };
+
+    const addOption = (fieldIndex: number) => {
+        const currentOptions = fields[fieldIndex].options || [];
+        updateField(fieldIndex, { options: [...currentOptions, ''] });
+    };
+
+    const updateOption = (fieldIndex: number, optionIndex: number, value: string) => {
+        const currentOptions = [...(fields[fieldIndex].options || [])];
+        currentOptions[optionIndex] = value;
+        updateField(fieldIndex, { options: currentOptions });
+    };
+
+    const removeOption = (fieldIndex: number, optionIndex: number) => {
+        const currentOptions = fields[fieldIndex].options || [];
+        updateField(fieldIndex, { options: currentOptions.filter((_, idx) => idx !== optionIndex) });
     };
 
     const moveField = (index: number, direction: 'up' | 'down') => {
@@ -31,22 +53,26 @@ export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[], onChange: (
         onChange(updated);
     };
 
+    const removeField = (index: number) => {
+        onChange(fields.filter((_, i) => i !== index));
+    };
+
     return (
         <div className="space-y-4">
             {fields.map((field, index) => (
                 <div key={field.id} className="border rounded-lg p-3 bg-gray-50 relative group">
-                    <div className="absolute right-2 top-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button onClick={() => moveField(index, 'up')} className="p-1 text-gray-500 hover:text-gray-700" title="Geser Naik"><i className="bi bi-arrow-up"></i></button>
-                        <button onClick={() => moveField(index, 'down')} className="p-1 text-gray-500 hover:text-gray-700" title="Geser Turun"><i className="bi bi-arrow-down"></i></button>
-                        <button onClick={() => removeField(index)} className="p-1 text-red-500 hover:text-red-700" title="Hapus"><i className="bi bi-trash"></i></button>
+                    <div className="absolute right-2 top-2 flex gap-1 opacity-75 group-hover:opacity-100 transition-opacity">
+                        <button type="button" onClick={() => moveField(index, 'up')} className="p-1 text-gray-500 hover:text-gray-700" title="Geser Naik"><i className="bi bi-arrow-up"></i></button>
+                        <button type="button" onClick={() => moveField(index, 'down')} className="p-1 text-gray-500 hover:text-gray-700" title="Geser Turun"><i className="bi bi-arrow-down"></i></button>
+                        <button type="button" onClick={() => removeField(index)} className="p-1 text-red-500 hover:text-red-700" title="Hapus"><i className="bi bi-trash"></i></button>
                     </div>
-                    
+
                     <div className="grid grid-cols-1 gap-3 mb-2 pr-20">
                         <div>
                             <label className="block text-xs font-medium text-gray-500 mb-1">Tipe Field</label>
-                            <select 
-                                value={field.type} 
-                                onChange={(e) => updateField(index, { type: e.target.value as PsbFieldType })}
+                            <select
+                                value={field.type}
+                                onChange={(e) => handleTypeChange(index, e.target.value as PsbFieldType)}
                                 className="w-full border rounded p-1.5 text-sm bg-white"
                             >
                                 <option value="text">Teks Singkat</option>
@@ -64,11 +90,11 @@ export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[], onChange: (
                         </div>
                         <div>
                             <label className="block text-xs font-medium text-gray-500 mb-1">Label / Pertanyaan</label>
-                            <input 
-                                type="text" 
-                                value={field.label} 
+                            <input
+                                type="text"
+                                value={field.label}
                                 onChange={(e) => updateField(index, { label: e.target.value })}
-                                className="w-full border rounded p-1.5 text-sm"
+                                className="w-full border rounded p-1.5 text-sm bg-white"
                             />
                         </div>
                         {field.type !== 'section' && field.type !== 'statement' && (
@@ -77,9 +103,9 @@ export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[], onChange: (
                                     <i className="bi bi-info-circle"></i>
                                     <span>Petunjuk / Hint (Tampil di bawah pertanyaan)</span>
                                 </label>
-                                <input 
-                                    type="text" 
-                                    value={field.hint || ''} 
+                                <input
+                                    type="text"
+                                    value={field.hint || ''}
                                     onChange={(e) => updateField(index, { hint: e.target.value })}
                                     className="w-full border rounded p-1.5 text-sm placeholder-gray-400 bg-white"
                                     placeholder="Contoh: Format jawaban, petunjuk khusus, atau batas maksimal"
@@ -103,24 +129,70 @@ export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[], onChange: (
                     )}
 
                     {(field.type === 'radio' || field.type === 'checkbox' || field.type === 'select') && (
-                        <div className="mb-2">
-                            <label className="block text-xs font-medium text-gray-500 mb-1">
-                                Opsi Pilihan (pisahkan dengan tanda koma)
-                            </label>
-                            <input 
-                                type="text" 
-                                value={field.options?.join(', ') || ''} 
-                                onChange={(e) => updateField(index, { options: e.target.value.split(',').map(s => s.trim()) })}
-                                className="w-full border rounded p-1.5 text-sm bg-white"
-                                placeholder={field.type === 'select' ? 'Contoh: Pilihan A, Pilihan B, Pilihan C' : 'Contoh: Ya, Tidak, Mungkin'}
-                            />
+                        <div className="mb-3 bg-white border border-gray-200 rounded-lg p-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                                <label className="block text-xs font-semibold text-gray-700">
+                                    Opsi Pilihan ({(field.options || []).length})
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={() => addOption(index)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                                    title="Tambah opsi baru"
+                                >
+                                    <i className="bi bi-plus-lg"></i>
+                                    <span>Tambah Opsi</span>
+                                </button>
+                            </div>
+
+                            {(field.options && field.options.length > 0) ? (
+                                <div className="space-y-1.5">
+                                    {field.options.map((opt, optIdx) => (
+                                        <div key={`${field.id}-opt-${optIdx}`} className="flex items-center gap-1.5">
+                                            <span className="w-5 text-[11px] font-mono text-gray-400 text-right shrink-0">
+                                                {optIdx + 1}.
+                                            </span>
+                                            <input
+                                                type="text"
+                                                value={opt}
+                                                onChange={(e) => updateOption(index, optIdx, e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') {
+                                                        e.preventDefault();
+                                                        addOption(index);
+                                                    }
+                                                }}
+                                                className="flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-xs bg-white focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none"
+                                                placeholder={`Tulis opsi ${optIdx + 1} (boleh pakai tanda koma)`}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => removeOption(index, optIdx)}
+                                                className="shrink-0 w-7 h-7 flex items-center justify-center rounded border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition-colors cursor-pointer"
+                                                title="Kurangi / Hapus opsi ini"
+                                                aria-label={`Hapus opsi ${optIdx + 1}`}
+                                            >
+                                                <i className="bi bi-dash-lg"></i>
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className="text-[11px] text-gray-400 italic py-1">
+                                    Belum ada opsi. Klik <strong>+ Tambah Opsi</strong> untuk menambahkan pilihan.
+                                </p>
+                            )}
+
+                            <p className="text-[10px] text-gray-500 leading-snug">
+                                Gunakan tombol <strong>+ Tambah Opsi</strong> / <strong>-</strong>. Teks opsi bebas menggunakan tanda koma tanpa terpecah.
+                            </p>
                         </div>
                     )}
 
                     {field.type !== 'section' && field.type !== 'statement' && (
                         <div className="flex items-center gap-2">
-                            <input 
-                                type="checkbox" 
+                            <input
+                                type="checkbox"
                                 id={`req-${field.id}`}
                                 checked={field.required}
                                 onChange={(e) => updateField(index, { required: e.target.checked })}
@@ -131,7 +203,7 @@ export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[], onChange: (
                     )}
                 </div>
             ))}
-            <button onClick={addField} className="w-full py-2 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 hover:border-teal-500 hover:text-teal-600 text-sm font-medium transition-colors">
+            <button type="button" onClick={addField} className="w-full py-2 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 hover:border-teal-500 hover:text-teal-600 text-sm font-medium transition-colors cursor-pointer">
                 + Tambah Pertanyaan Lain
             </button>
         </div>

@@ -36,6 +36,42 @@ export const resolveActiveUsername = (providedUsername?: string): string => {
     return providedUsername || 'Admin';
 };
 
+const safeClone = <T>(val: T): T => {
+    if (val === null || val === undefined || typeof val !== 'object') return val;
+    if (typeof structuredClone === 'function') {
+        try {
+            return structuredClone(val);
+        } catch {
+            // Fallback for objects with non-cloneable values
+        }
+    }
+    return JSON.parse(JSON.stringify(val));
+};
+
+const buildCandidateSnapshot = (obj: any, mods: Record<string, any>) => {
+    if (!obj) return safeClone(mods);
+    const next: Record<string, any> = { ...obj };
+    if (!mods || typeof mods !== 'object') return next;
+    for (const [keyPath, value] of Object.entries(mods)) {
+        if (!keyPath.includes('.')) {
+            if (value === undefined) delete next[keyPath];
+            else next[keyPath] = value;
+        } else {
+            const parts = keyPath.split('.');
+            let cur: any = next;
+            for (let i = 0; i < parts.length - 1; i++) {
+                const p = parts[i];
+                cur[p] = cur[p] && typeof cur[p] === 'object' ? { ...cur[p] } : {};
+                cur = cur[p];
+            }
+            const lastKey = parts[parts.length - 1];
+            if (value === undefined) delete cur[lastKey];
+            else cur[lastKey] = value;
+        }
+    }
+    return next;
+};
+
 /**
  * Sanitizes large binary/base64 strings from audit snapshots to keep IndexedDB & Cloud sync lightweight.
  */
@@ -141,6 +177,106 @@ export const logActivity = async (
     }
 };
 
+export interface PruneAuditLogsOptions {
+    maxAgeDays?: number;
+    maxRecords?: number;
+}
+
+/**
+ * Removes auditLogs older than maxAgeDays and caps total non-WhatsApp audit logs to maxRecords
+ * so IndexedDB and cloud sync payloads stay bounded over long-running deployments.
+ */
+export const pruneOldAuditLogs = async (options: PruneAuditLogsOptions = {}): Promise<number> => {
+    const maxAgeDays = options.maxAgeDays ?? 90;
+    const maxRecords = options.maxRecords ?? 5000;
+    try {
+        const cutoffIso = new Date(Date.now() - maxAgeDays * 86400000).toISOString();
+        const deleteIds = new Set<string>();
+
+        const oldLogs = await db.auditLogs.where('created_at').below(cutoffIso).toArray();
+        for (const log of oldLogs) {
+            if (log.table_name !== 'whatsapp_logs' && log.id) {
+                deleteIds.add(log.id);
+            }
+        }
+
+        const totalCount = await db.auditLogs.count();
+        if (totalCount - deleteIds.size > maxRecords) {
+            const ordered = await db.auditLogs.orderBy('created_at').reverse().toArray();
+            let keptNonWa = 0;
+            for (const log of ordered) {
+                if (!log.id || deleteIds.has(log.id)) continue;
+                if (log.table_name === 'whatsapp_logs') continue;
+                keptNonWa += 1;
+                if (keptNonWa > maxRecords) {
+                    deleteIds.add(log.id);
+                }
+            }
+        }
+
+        if (deleteIds.size === 0) return 0;
+        await db.auditLogs.bulkDelete(Array.from(deleteIds));
+        return deleteIds.size;
+    } catch (error) {
+        console.warn('pruneOldAuditLogs failed:', error);
+        return 0;
+    }
+};
+
+interface PendingAutoAuditItem {
+    operation: 'INSERT' | 'UPDATE' | 'DELETE';
+    tableName: string;
+    resolveRecordId: () => string;
+    oldData: any | null;
+    newData: any | null;
+}
+
+const pendingAutoAuditBuffer: PendingAutoAuditItem[] = [];
+let autoAuditFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+const enqueueAutoAuditLog = (item: PendingAutoAuditItem) => {
+    if (isSyncingMuted || item.tableName === 'auditLogs') return;
+    pendingAutoAuditBuffer.push(item);
+    if (autoAuditFlushTimer) return;
+
+    autoAuditFlushTimer = setTimeout(() => {
+        autoAuditFlushTimer = null;
+        if (isSyncingMuted || pendingAutoAuditBuffer.length === 0) {
+            pendingAutoAuditBuffer.length = 0;
+            return;
+        }
+        const items = pendingAutoAuditBuffer.splice(0, pendingAutoAuditBuffer.length);
+        const resolvedUser = resolveActiveUsername();
+        const nowIso = new Date().toISOString();
+        const nowTs = Date.now();
+        const batch: AuditLog[] = [];
+
+        for (const entry of items) {
+            const recIdStr = entry.resolveRecordId();
+            if (!recIdStr) continue;
+            if (markAndCheckDuplicate(entry.tableName, recIdStr, entry.operation)) continue;
+            batch.push({
+                id: uuidv4(),
+                table_name: entry.tableName,
+                operation: entry.operation,
+                record_id: recIdStr,
+                old_data: sanitizeSnapshot(entry.oldData),
+                new_data: sanitizeSnapshot(entry.newData),
+                changed_by: resolvedUser,
+                username: resolvedUser,
+                created_at: nowIso,
+                lastModified: nowTs,
+            });
+        }
+
+        if (batch.length > 0) {
+            db.auditLogs.bulkPut(batch).catch((error) => {
+                console.error('Failed to flush batched audit logs:', error);
+            });
+        }
+    }, 90);
+};
+
 const AUDITED_TABLES = [
     'santri', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo',
     'transaksiKas', 'chartOfAccounts', 'payrollRecords', 'users', 'raporRecords',
@@ -164,54 +300,75 @@ export const setupGlobalAuditHooks = () => {
         const table = (db as any)[tableName];
         if (!table || !table.hook) return;
 
-        table.hook('creating', function (primKey: any, obj: any) {
+        table.hook('creating', function (this: any, primKey: any, obj: any) {
             if (isSyncingMuted) return;
-            const snapshot = obj ? JSON.parse(JSON.stringify(obj)) : null;
-            const resolvedKey = primKey ?? obj?.id ?? obj?.santriId;
-            setTimeout(() => {
-                if (isSyncingMuted) return;
-                const finalId = resolvedKey ?? snapshot?.id ?? snapshot?.santriId;
-                if (finalId === undefined || finalId === null) return;
-                logActivity('INSERT', tableName, String(finalId), null, snapshot);
-            }, 90);
+            const snapshot = obj ? safeClone(obj) : null;
+            let resolvedKey = primKey ?? obj?.id ?? obj?.santriId;
+            if ((resolvedKey === undefined || resolvedKey === null) && this && typeof this === 'object') {
+                const prevOnSuccess = this.onsuccess;
+                this.onsuccess = (pk: any) => {
+                    resolvedKey = pk;
+                    if (typeof prevOnSuccess === 'function') prevOnSuccess(pk);
+                };
+            }
+            enqueueAutoAuditLog({
+                operation: 'INSERT',
+                tableName,
+                resolveRecordId: () => {
+                    const finalId = resolvedKey ?? obj?.id ?? obj?.santriId ?? snapshot?.id ?? snapshot?.santriId;
+                    return finalId !== undefined && finalId !== null ? String(finalId) : '';
+                },
+                oldData: null,
+                newData: snapshot,
+            });
         });
 
         table.hook('updating', function (mods: any, primKey: any, obj: any) {
             if (isSyncingMuted) return;
-            const oldSnapshot = obj ? JSON.parse(JSON.stringify(obj)) : null;
-            const newSnapshot = oldSnapshot ? { ...oldSnapshot, ...mods } : mods;
-            const resolvedKey = primKey ?? obj?.id ?? obj?.santriId;
+            const candidateNew = buildCandidateSnapshot(obj, mods);
 
-            // Check if there are meaningful changes (excluding lastModified)
-            const diff = computeDiff(oldSnapshot, newSnapshot);
+            // Check meaningful changes BEFORE cloning old/new snapshots
+            const diff = computeDiff(obj, candidateNew);
             if (!diff) return;
 
-            // Detect soft-delete
-            const isSoftDelete = Boolean(newSnapshot?.deleted && !oldSnapshot?.deleted);
-            const op: 'UPDATE' | 'DELETE' = isSoftDelete ? 'DELETE' : 'UPDATE';
+            const resolvedKey = primKey ?? obj?.id ?? obj?.santriId;
+            if (resolvedKey === undefined || resolvedKey === null) return;
 
-            setTimeout(() => {
-                if (isSyncingMuted) return;
-                if (resolvedKey === undefined || resolvedKey === null) return;
-                logActivity(
-                    op,
-                    tableName,
-                    String(resolvedKey),
-                    oldSnapshot,
-                    isSoftDelete ? null : newSnapshot
-                );
-            }, 90);
+            const isSoftDelete = Boolean(candidateNew?.deleted && !obj?.deleted);
+            const op: 'UPDATE' | 'DELETE' = isSoftDelete ? 'DELETE' : 'UPDATE';
+            const oldSnapshot = obj ? safeClone(obj) : null;
+            const newSnapshot = isSoftDelete ? null : safeClone(candidateNew);
+
+            enqueueAutoAuditLog({
+                operation: op,
+                tableName,
+                resolveRecordId: () => String(resolvedKey),
+                oldData: oldSnapshot,
+                newData: newSnapshot,
+            });
         });
 
         table.hook('deleting', function (primKey: any, obj: any) {
             if (isSyncingMuted) return;
-            const oldSnapshot = obj ? JSON.parse(JSON.stringify(obj)) : null;
             const resolvedKey = primKey ?? obj?.id ?? obj?.santriId;
-            setTimeout(() => {
-                if (isSyncingMuted) return;
-                if (resolvedKey === undefined || resolvedKey === null) return;
-                logActivity('DELETE', tableName, String(resolvedKey), oldSnapshot, null);
-            }, 90);
+            if (resolvedKey === undefined || resolvedKey === null) return;
+            const oldSnapshot = obj ? safeClone(obj) : null;
+            enqueueAutoAuditLog({
+                operation: 'DELETE',
+                tableName,
+                resolveRecordId: () => String(resolvedKey),
+                oldData: oldSnapshot,
+                newData: null,
+            });
         });
     });
+
+    if (typeof window !== 'undefined' && (import.meta as any)?.env?.MODE !== 'test') {
+        const pruneTimer = setTimeout(() => {
+            void pruneOldAuditLogs();
+        }, 8000);
+        if (typeof (pruneTimer as any)?.unref === 'function') {
+            (pruneTimer as any).unref();
+        }
+    }
 };

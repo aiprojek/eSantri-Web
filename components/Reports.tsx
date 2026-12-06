@@ -2,8 +2,8 @@
 import React, { Suspense, lazy, useState, useMemo, useRef, useEffect } from 'react';
 import { ReportType, Santri } from '../types';
 import { useAppContext } from '../AppContext';
-import { useSantriContext } from '../contexts/SantriContext';
-import { useFinanceContext } from '../contexts/FinanceContext';
+import { useSantriExtendedData } from '../contexts/SantriContext';
+import { useFinanceData } from '../contexts/FinanceContext';
 import { useReportGenerator } from '../hooks/useReportGenerator';
 import { useReportConfig } from '../hooks/useReportConfig';
 import { PageHeader } from './common/PageHeader';
@@ -28,8 +28,8 @@ const ReportsPanelFallback = () => (
 
 const Reports: React.FC = () => {
   const { settings, showToast, currentUser } = useAppContext();
-  const { santriList, pendaftarList, absensiList, jurnalMengajarList, tahfizhList, kesehatanRecords, bkSessions } = useSantriContext();
-  const { tagihanList, pembayaranList, transaksiSaldoList, transaksiKasList } = useFinanceContext();
+  const { santriList, pendaftarList, absensiList, jurnalMengajarList, tahfizhList, kesehatanRecords, bkSessions } = useSantriExtendedData();
+  const { tagihanList, pembayaranList, transaksiSaldoList, transaksiKasList } = useFinanceData();
   
   // -- Nav & UI State --
   const [currentView, setCurrentView] = useState<'home' | 'detail'>('home');

@@ -5,6 +5,7 @@ import { db } from '../db';
 import { hashSecret, verifySecret } from '../services/authService';
 import { User } from '../types';
 import { useFirebase } from '../contexts/FirebaseContext';
+import { buildFirebaseRoleUser } from '../services/firebaseRoleUser';
 import { loadSyncService } from '../utils/lazyCloudServices';
 import { isFirebaseClientConfigReady } from '../firebaseApp';
 
@@ -37,7 +38,9 @@ export const LoginScreen: React.FC = () => {
             const email = result.user.email;
             
             // Match user by email in local database
-            const user = await db.users.where('email').equals(email).filter(u => !u.deleted).first();
+            const user = email
+                ? await db.users.where('email').equals(email).filter(u => !u.deleted).first()
+                : undefined;
             if (user) {
                 await db.users.update(user.id, { lastLogin: new Date().toISOString() });
                 login(user);
@@ -52,46 +55,17 @@ export const LoginScreen: React.FC = () => {
                 const { resolveCurrentMemberRoleDetails } = await loadFirebasePairingRuntime();
                 const roleDetails = await resolveCurrentMemberRoleDetails(pairedTenantId);
                 if (!roleDetails.readFailed && !roleDetails.isRevoked) {
-                    const isViewer = roleDetails.role === 'viewer';
-                    const isOwnerOrAdmin = roleDetails.role === 'owner' || roleDetails.role === 'admin';
-                    const opLevel: 'read' | 'write' = isViewer ? 'read' : 'write';
-                    const fallbackUser: User = {
-                        id: -Math.abs(result.user.uid.split('').reduce((acc: number, ch: string) => ((acc * 31 + ch.charCodeAt(0)) | 0), 17)) || -1,
-                        username: email || result.user.uid,
-                        passwordHash: '',
-                        fullName: result.user.displayName || email || `Anggota (${roleDetails.role})`,
-                        email: email || undefined,
-                        role: isOwnerOrAdmin ? 'admin' : 'staff',
-                        permissions: {
-                            santri: opLevel,
-                            psb: opLevel,
-                            whatsapp: opLevel,
-                            akademik: opLevel,
-                            sertifikat: opLevel,
-                            absensi: opLevel,
-                            tahfizh: opLevel,
-                            sarpras: opLevel,
-                            kalender: opLevel,
-                            perpustakaan: opLevel,
-                            kesehatan: opLevel,
-                            bk: opLevel,
-                            bukutamu: opLevel,
-                            datamaster: isOwnerOrAdmin ? 'write' : 'read',
-                            keuangan: opLevel,
-                            keasramaan: opLevel,
-                            bukukas: opLevel,
-                            surat: opLevel,
-                            laporan: 'read',
-                            auditlog: isOwnerOrAdmin ? 'read' : 'none',
-                            pengaturan: isOwnerOrAdmin ? 'write' : 'none',
-                            portalwali: opLevel,
-                            koperasi: opLevel,
-                            koperasi_manajer: isOwnerOrAdmin ? 'write' : (isViewer ? 'read' : 'none'),
-                            syncAdmin: isOwnerOrAdmin,
-                        },
-                        lastLogin: new Date().toISOString(),
-                    };
-                    login(fallbackUser);
+                    const fallbackUser = buildFirebaseRoleUser({
+                        uid: result.user.uid,
+                        email: result.user.email,
+                        displayName: result.user.displayName,
+                        role: roleDetails.role,
+                    });
+                    login(fallbackUser, {
+                        authSource: 'firebase_role',
+                        firebaseUid: result.user.uid,
+                        firebaseRole: roleDetails.role,
+                    });
                     showToast(
                         `Masuk via akun Google Firebase (role: ${roleDetails.role}).`,
                         'success'

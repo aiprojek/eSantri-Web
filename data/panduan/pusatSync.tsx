@@ -53,6 +53,7 @@ export const pusatSyncPanduan: PanduanSectionData = {
                             </p>
                             <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-600 leading-relaxed">
                                 <li><strong>Sinkronisasi Otomatis Seketika:</strong> Tidak perlu lagi menggabungkan file inbox manual karena setiap perubahan langsung mengalir antar perangkat via jaringan data.</li>
+                                <li><strong>Log Audit Hemat Kuota (Bundel Terjadwal):</strong> Aktivitas staf tetap terekam penuh di <em>Log Audit</em> dan dikirim dalam satu bundel setiap <strong>15 menit</strong> (dapat diubah menjadi 10 menit, 30 menit, atau langsung di <em>Pengaturan &gt; Sync Cloud</em>), serta otomatis terdorong saat tutup tab, logout, atau klik sinkronkan. Hanya Owner/Admin yang dapat membaca bundel audit.</li>
                                 <li><strong>Pusat Kontrol &amp; Diagnostik:</strong> Halaman ini berfungsi memantau status koneksi, jumlah entri aktif, serta menjalankan <strong>Tarik Paksa / Unggah Paksa Data Master</strong>.</li>
                             </ul>
                         </div>
@@ -102,7 +103,7 @@ export const pusatSyncPanduan: PanduanSectionData = {
                         <div className="p-2.5 bg-teal-50/80 border border-teal-200 rounded-lg text-[11px] text-teal-950 flex items-start gap-2">
                             <i className="bi bi-shield-lock-fill text-teal-700 shrink-0 mt-0.5"></i>
                             <span>
-                                <strong>E2EE Sync &amp; Karantina Plaintext:</strong> Bila E2EE modul Sync diaktifkan, paket GZIP Hub-and-Spoke dan dokumen koleksi Firebase otomatis dienkripsi AES-256-GCM sebelum diunggah. Jika ditemukan paket/dokumen cloud yang masih berstatus <em>plaintext</em>, sistem menolaknya secara <em>fail-closed</em> (tidak langsung digabung &amp; tidak dihapus) lalu memasukkannya ke panel <strong>Karantina</strong> di Pusat Sync agar Admin dapat meninjau dan mengeklik <em>Terima &amp; enkripsi ulang</em> bila sumbernya sah. Pembatasan peran akun (seperti izin <code>syncAdmin</code>) bekerja sebagai batas antarmuka &amp; layanan di sisi klien, sedangkan kerahasiaan data di cloud dijaga secara kriptografis oleh E2EE.
+                                <strong>E2EE Sync &amp; Karantina Plaintext:</strong> Bila E2EE modul Sync diaktifkan, paket GZIP Hub-and-Spoke (R2/Dropbox/WebDAV), dokumen koleksi <strong>Firebase</strong>, maupun setiap rekaman tabel pada mesin <em>Record-Store</em> (<strong>Cloudflare D1 &amp; Supabase</strong>) otomatis dienkripsi AES-256-GCM sebelum diunggah—server hanya melihat metadata (tabel, ID, urutan <code>serverSeq</code>, waktu) sementara isi data tersimpan sebagai amplop buram. Perangkat yang E2EE-nya masih terkunci akan menolak sinkronisasi (<code>E2EE_LOCKED</code>). Jika ditemukan paket/dokumen cloud yang masih berstatus <em>plaintext</em>, sistem menolaknya secara <em>fail-closed</em> (tidak langsung digabung &amp; tidak dihapus) lalu memasukkannya ke panel <strong>Karantina</strong> di Pusat Sync agar Admin dapat meninjau dan mengeklik <strong>&quot;Terima &amp; enkripsi ulang&quot;</strong> bila sumbernya sah.
                             </span>
                         </div>
                     </div>
@@ -283,39 +284,95 @@ export const pusatSyncPanduan: PanduanSectionData = {
             )
         },
         {
-            title: '6. Panel Kontrol Cepat Mode Firebase Realtime (Tarik, Unggah & Sync PSB)',
+            title: '6. Panel Kontrol Mode Real-Time: Firebase, Supabase & Cloudflare D1',
             color: 'green',
             content: (
-                <div className="space-y-3 text-sm text-gray-700">
+                <div className="space-y-3.5 text-sm text-gray-700">
                     <p className="leading-relaxed text-xs">
-                        Apabila Anda menggunakan <strong>Firebase Realtime</strong>, halaman <strong>Status Firebase</strong> menyediakan 3 panel kontrol penyelarasan manual serta indikator ringkasan dokumen aktif:
+                        Saat pesantren menggunakan salah satu penyedia <strong>Mode Real-Time</strong>, menu sidebar berubah menjadi panel pemantauan &amp; kontrol langsung sesuai penyedia aktif:
                     </p>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                        <div className="bg-white p-3.5 rounded-xl border border-blue-200 shadow-2xs space-y-1.5">
-                            <strong className="text-blue-900 flex items-center gap-1.5 font-bold">
-                                <i className="bi bi-cloud-arrow-down-fill text-blue-600"></i> Tarik Semua dari Cloud
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div className="bg-teal-50/60 p-3.5 rounded-xl border border-teal-200 space-y-2">
+                            <strong className="text-teal-950 flex items-center gap-1.5 font-bold">
+                                <i className="bi bi-fire text-amber-500"></i> A. Status &amp; Kontrol Firebase Cloud
+                            </strong>
+                            <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
+                                <li><strong>Tarik &amp; Segarkan dari Firebase:</strong> Mengunduh ulang seluruh koleksi dari Firebase Hub ke perangkat lokal (wajib dijalankan lebih dulu saat laptop baru selesai pairing).</li>
+                                <li><strong>Unggah Semua ke Firebase:</strong> Mendorong seluruh isi database lokal ke Firebase Hub (dipakai saat migrasi awal atau pasca <em>Restore Backup JSON</em>).</li>
+                                <li><strong>Sinkronkan Pendaftar PSB:</strong> Menyelaraskan dua arah khusus data pendaftar santri baru di meja posko PSB.</li>
+                            </ul>
+                        </div>
+
+                        <div className="bg-cyan-50/60 p-3.5 rounded-xl border border-cyan-200 space-y-2">
+                            <strong className="text-cyan-950 flex items-center gap-1.5 font-bold">
+                                <i className="bi bi-hdd-stack-fill text-cyan-700"></i> B. Status &amp; Kontrol Cloudflare D1 / Supabase
                             </strong>
                             <p className="text-[11px] text-gray-600 leading-relaxed">
-                                Mengunduh ulang dan menyegarkan seluruh koleksi data dari Firebase Cloud Hub ke database lokal perangkat Anda. Sangat berguna saat laptop baru selesai di-pairing.
+                                Menampilkan lencana peran (<code>OWNER</code>/<code>ADMIN</code>/<code>STAFF</code>/<code>VIEWER</code>), <strong>Cursor <code>serverSeq #N</code></strong>, dan jumlah <strong>Antrean Offline</strong> beserta 3 tombol kendali:
+                            </p>
+                            <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
+                                <li><strong>Tarik Perubahan Baru:</strong> Menarik rekaman terbaru sejak kursor <code>#serverSeq</code> terakhir, lalu mendorong antrean perangkat ini.</li>
+                                <li><strong>Kirim Antrean (N):</strong> Mengirim perubahan lokal yang sempat tertunda saat perangkat offline dalam batch aman.</li>
+                                <li><strong>Unggah Semua ke D1 / Supabase:</strong> Mendorong penuh seluruh tabel lokal ke server untuk inisialisasi pertama kali atau setelah <em>Restore Backup</em>.</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            )
+        },
+        {
+            title: '7. Panel Status Sinkronisasi Seragam, Proteksi Perangkat Kosong & Pindah Penyedia Aman',
+            color: 'blue',
+            content: (
+                <div className="space-y-3 text-sm text-gray-700">
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2 text-xs">
+                        <strong className="text-slate-900 font-bold flex items-center gap-1.5">
+                            <i className="bi bi-activity text-teal-600"></i> 5 Metrik Wajib pada Panel Status Sinkronisasi Seragam (Semua 6 Penyedia)
+                        </strong>
+                        <p className="text-[11px] text-gray-600 leading-relaxed">
+                            Baik di mode Hub &amp; Spoke maupun Real-Time, bagian atas halaman Pusat Sync menampilkan 5 kotak diagnosa seragam:
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-[11px]">
+                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                                <strong className="text-slate-800 block">1. Terakhir Sinkron</strong>
+                                <span className="text-gray-600">Waktu sinkron terakhir beserta detail waktu <em>Tarik</em> dan <em>Kirim</em> secara terpisah.</span>
+                            </div>
+                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                                <strong className="text-slate-800 block">2. Antrean Tertunda</strong>
+                                <span className="text-gray-600">Jumlah perubahan offline yang menunggu dikirim ke Cloud (atau status otomatis SDK di Firebase).</span>
+                            </div>
+                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                                <strong className="text-slate-800 block">3. Pembatasan Role</strong>
+                                <span className="text-gray-600">Menampilkan tabel yang dilewati/ditolak karena batas peran (<code>staff</code>/<code>viewer</code>) atau akses dicabut. Klik <em>Rincian</em> untuk daftar tabelnya.</span>
+                            </div>
+                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                                <strong className="text-slate-800 block">4. Selisih Jam</strong>
+                                <span className="text-gray-600">Mengukur selisih jam laptop terhadap jam server. Muncul peringatan bila melenceng <code>&gt; 2 menit</code> (segera aktifkan jam otomatis di OS).</span>
+                            </div>
+                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                                <strong className="text-slate-800 block">5. Audit Saldo &amp; Stok</strong>
+                                <span className="text-gray-600">Mendeteksi selisih saldo uang saku &amp; stok koperasi pasca-sync, dilengkapi tombol <strong>Perbaiki</strong> saldo dari riwayat.</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50/70 space-y-1.5">
+                            <strong className="text-rose-950 font-bold flex items-center gap-1.5">
+                                <i className="bi bi-database-exclamation text-rose-600"></i> Proteksi Perangkat Baru Kosong
+                            </strong>
+                            <p className="text-[11px] text-rose-900 leading-relaxed">
+                                Jika database lokal perangkat ini masih <strong>0 catatan inti</strong> (perangkat baru atau habis hapus cache), sistem mencegah Anda menimpa cloud secara tidak sengaja: menekan <strong>Publikasikan Master</strong> atau <strong>Unggah Semua</strong> akan memunculkan dialog merah <em>&quot;Peringatan Perangkat Kosong&quot;</em>. Tekan <strong>Batal</strong>, lalu jalankan <strong>Tarik Data / Ambil Master</strong> terlebih dahulu.
                             </p>
                         </div>
 
-                        <div className="bg-white p-3.5 rounded-xl border border-teal-200 shadow-2xs space-y-1.5">
-                            <strong className="text-teal-900 flex items-center gap-1.5 font-bold">
-                                <i className="bi bi-cloud-arrow-up-fill text-teal-600"></i> Unggah Paksa Database Lokal
+                        <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 space-y-1.5">
+                            <strong className="text-amber-950 font-bold flex items-center gap-1.5">
+                                <i className="bi bi-arrow-left-right text-amber-600"></i> Pindah Penyedia Tanpa Hilang Data
                             </strong>
-                            <p className="text-[11px] text-gray-600 leading-relaxed">
-                                Mendorong seluruh isi database lokal komputer ini ke Firebase Cloud Hub. Gunakan fitur ini sesudah Anda melakukan <em>Restore Backup JSON</em> atau import data Excel massal.
-                            </p>
-                        </div>
-
-                        <div className="bg-white p-3.5 rounded-xl border border-purple-200 shadow-2xs space-y-1.5">
-                            <strong className="text-purple-900 flex items-center gap-1.5 font-bold">
-                                <i className="bi bi-person-plus-fill text-purple-600"></i> Sinkronkan Pendaftar PSB
-                            </strong>
-                            <p className="text-[11px] text-gray-600 leading-relaxed">
-                                Menyelaraskan dua arah (tarik &amp; unggah) khusus untuk tabel <strong>Pendaftar Santri Baru (PSB)</strong> antara meja posko pendaftaran dan Firebase Cloud Hub.
+                            <p className="text-[11px] text-amber-900 leading-relaxed">
+                                Saat mengganti penyedia di <em>Pengaturan &gt; Sync Cloud</em> (misal Dropbox &rarr; R2 atau Firebase &rarr; Supabase/D1), modal <strong>Konfirmasi Pindah Penyedia Sinkronisasi</strong> mengecek apakah masih ada antrean tertunda di penyedia lama. Data santri/keuangan lokal tetap utuh 100%, kredensial lama tidak dihapus, dan kursor/ETag lama diisolasi otomatis.
                             </p>
                         </div>
                     </div>

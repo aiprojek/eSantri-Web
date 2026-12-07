@@ -8,15 +8,15 @@ export const pengaturanPanduan: PanduanSectionData = {
     title: 'Pengaturan Sistem, Generator NIS, Aset Digital & Diagnosa',
     steps: [
         {
-            title: '1. SOP Kerja Multi-Admin Pengaturan Sistem: Real-Time Sync (Firebase) vs Hub-and-Spoke',
+            title: '1. SOP Kerja Multi-Admin Pengaturan Sistem: Real-Time (Firebase/Supabase/D1) vs Hub-and-Spoke',
             color: 'teal',
             content: (
                 <div className="space-y-3.5 text-sm text-gray-700">
                     <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-950 text-xs flex items-start gap-2.5">
                         <i className="bi bi-shield-lock-fill text-amber-600 shrink-0 text-base mt-0.5"></i>
                         <div>
-                            <strong className="font-bold text-amber-900 block mb-0.5">Otoritas Terpusat Konfigurasi Lembaga (Super Admin Only):</strong>
-                            Menu <strong>Pengaturan Sistem</strong> mengendalikan fondasi utama aplikasi (Identitas Pondok, Hak Akses Staf, Pola Nomor Induk Santri/NIS, Aset Stempel/TTD, Koneksi Cloud, hingga Pemeliharaan Database). Di lingkungan multi-admin, perubahan pada menu ini <strong>WAJIB dieksekusi hanya oleh Administrator Utama (Super Admin)</strong> agar konfigurasi lembaga tidak berubah-ubah atau saling menimpa.
+                            <strong className="font-bold text-amber-900 block mb-0.5">Otoritas Terpusat Konfigurasi Lembaga (Super Admin / Owner):</strong>
+                            Menu <strong>Pengaturan Sistem</strong> mengendalikan fondasi utama aplikasi (Identitas Pondok, Hak Akses Staf, Pola Nomor Induk Santri/NIS, Aset Stempel/TTD, Koneksi Cloud, hingga Pemeliharaan Database). Di lingkungan multi-admin, perubahan pada menu ini <strong>WAJIB dieksekusi hanya oleh Administrator Utama (Super Admin / Owner)</strong>—pada penyedia Real-Time (Firebase, Supabase, Cloudflare D1), penulisan ke tabel <code>settings</code> dan <code>users</code> oleh peran <code>staff</code>/<code>viewer</code> otomatis dibatasi.
                         </div>
                     </div>
 
@@ -25,28 +25,28 @@ export const pengaturanPanduan: PanduanSectionData = {
                         <div className="flex items-center justify-between border-b border-teal-200/70 pb-1.5">
                             <h5 className="font-bold text-teal-900 flex items-center gap-1.5 text-xs">
                                 <span className="w-5 h-5 rounded-full bg-teal-600 text-white flex items-center justify-center text-[10px] font-black">A</span>
-                                Model A: Cloud Real-Time (Firebase Firestore)
+                                Model A: Cloud Real-Time (Firebase / Supabase / Cloudflare D1)
                             </h5>
                             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase">Distribusi Instan</span>
                         </div>
                         <p className="text-xs text-gray-600 leading-relaxed">
-                            Saat Super Admin menyimpan perubahan di menu Pengaturan pada mode Firebase Realtime:
+                            Saat Super Admin / Owner menyimpan perubahan di menu Pengaturan pada mode Real-Time (Firestore, Supabase WebSocket, atau Worker D1):
                         </p>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
                             <div className="p-2.5 bg-white rounded-lg border border-teal-100 shadow-2xs space-y-1">
                                 <strong className="text-teal-950 block font-semibold">
-                                    <i className="bi bi-broadcast text-teal-600 mr-1"></i> Sinkronisasi Detik Itu Juga
+                                    <i className="bi bi-broadcast text-teal-600 mr-1"></i> Sinkronisasi Otomatis Terarah
                                 </strong>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Perubahan profil pondok, logo, daftar akun staf, rumus NIS, maupun API Key AI langsung disinkronkan ke seluruh perangkat staf yang sedang aktif tanpa perlu reload halaman.
+                                    Perubahan profil pondok, logo, daftar akun staf, rumus NIS, maupun API Key AI langsung mengalir ke seluruh perangkat staf (seketika di Firebase/Supabase, atau 5–45 detik di Cloudflare D1). Kredensial rahasia penyedia tetap disaring dari sinkronisasi eksternal.
                                 </p>
                             </div>
                             <div className="p-2.5 bg-white rounded-lg border border-teal-100 shadow-2xs space-y-1">
                                 <strong className="text-teal-950 block font-semibold">
-                                    <i className="bi bi-person-fill-lock text-teal-600 mr-1"></i> Pencabutan Akses Real-Time
+                                    <i className="bi bi-person-fill-lock text-teal-600 mr-1"></i> Pencabutan Akses Per Perangkat
                                 </strong>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Jika Super Admin mengubah izin modul atau mereset password akun staf di tab <em>User &amp; Keamanan</em>, wewenang pada perangkat staf tersebut langsung diperbarui seketika.
+                                    Pada Firebase, Supabase, dan D1, Owner dapat mengubah peran anggota (<code>admin</code>/<code>staff</code>/<code>viewer</code>) atau menekan tombol <strong>Cabut</strong> langsung dari tab <em>Pengaturan &gt; Sync Cloud</em> untuk menghentikan akses perangkat terkait seketika.
                                 </p>
                             </div>
                             <div className="p-2.5 bg-white rounded-lg border border-teal-100 shadow-2xs space-y-1">
@@ -54,7 +54,7 @@ export const pengaturanPanduan: PanduanSectionData = {
                                     <i className="bi bi-image-fill text-teal-600 mr-1"></i> Sinkronisasi Aset Digital Cloud
                                 </strong>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Stempel pondok dan tanda tangan digital (TTD) yang diunggah di tab <em>Aset Digital</em> otomatis tersimpan di koleksi <code>digitalAssets</code> Cloud sehingga siap dipakai mencetak surat/rapor dari laptop mana pun.
+                                    Stempel pondok dan tanda tangan digital (TTD) di tab <em>Aset Digital</em> ikut tersinkron di tabel <code>digitalAssets</code> Cloud sehingga siap dipakai mencetak surat/rapor dari laptop mana pun.
                                 </p>
                             </div>
                         </div>
@@ -65,27 +65,30 @@ export const pengaturanPanduan: PanduanSectionData = {
                         <div className="flex items-center justify-between border-b border-indigo-200/70 pb-1.5">
                             <h5 className="font-bold text-indigo-900 flex items-center gap-1.5 text-xs">
                                 <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px] font-black">B</span>
-                                Model B: Hub-and-Spoke (Dropbox / Nextcloud / WebDAV / Offline)
+                                Model B: Hub-and-Spoke (Cloudflare R2 / Dropbox / WebDAV / Offline)
                             </h5>
                             <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase">Terpusat di Komputer HUB</span>
                         </div>
                         <p className="text-xs text-gray-600 leading-relaxed">
-                            Pada arsitektur Hub-and-Spoke, <strong>Komputer Admin Pusat (HUB) adalah satu-satunya sumber pengaturan induk</strong>:
+                            Pada arsitektur Hub-and-Spoke, <strong>Komputer Admin Pusat (HUB) adalah satu-satunya sumber pengaturan induk</strong> (pada Cloudflare R2 hanya perangkat yang memegang <em>Admin Key</em> yang dapat menerbitkan Master):
                         </p>
                         <div className="space-y-2 pt-1 text-xs">
                             <div className="p-2.5 bg-white rounded-lg border border-indigo-100">
                                 <strong className="text-indigo-950 block mb-1">Urutan SOP Perubahan Pengaturan di Mode Hub-and-Spoke:</strong>
                                 <ol className="list-decimal pl-4 space-y-1 text-[11px] text-gray-600 leading-relaxed">
                                     <li>
-                                        <strong>Ubah di Komputer Pusat (Hub):</strong> Super Admin melakukan perubahan pengaturan (misal menambah akun guru baru, memperbarui format NIS, atau mengunggah TTD kepala madrasah) di Komputer Pusat, lalu klik <strong>&quot;Simpan Pengaturan&quot;</strong> pada bar bawah yang melayang.
+                                        <strong>Ubah di Komputer Pusat (Hub):</strong> Super Admin melakukan perubahan pengaturan (misal menambah akun guru baru, memperbarui format NIS, atau mengunggah TTD kepala madrasah) di Komputer Pusat, lalu klik <strong>&quot;Simpan Perubahan&quot;</strong>.
                                     </li>
                                     <li>
-                                        <strong>Publikasikan Master ke Cloud:</strong> Buka menu <em>Pusat Sinkronisasi</em> &rarr; klik tombol biru <strong>&quot;Publikasikan Master&quot;</strong> agar pengaturan terbaru dikemas ke dalam berkas induk <code>master_data.json</code> di Cloud.
+                                        <strong>Publikasikan Master ke Cloud:</strong> Buka menu <em>Pusat Sync</em> &rarr; klik tombol <strong>&quot;Publikasikan Master&quot;</strong> agar pengaturan terbaru dikemas ke dalam berkas induk <code>master_data.json</code> di Cloud (R2/Dropbox/WebDAV).
                                     </li>
                                     <li>
                                         <strong>Penarikan Otomatis di Perangkat Staf (Spoke):</strong> Saat staf login di laptop masing-masing (atau menekan tombol <em>&quot;Update Data Akun dari Cloud&quot;</em> di layar login jika ada perubahan password/akun baru), pengaturan terbaru otomatis diterapkan.
                                     </li>
                                 </ol>
+                            </div>
+                            <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-950">
+                                <strong>Pindah Penyedia Tanpa Hilang Data:</strong> Jika lembaga berpindah penyedia di tab <em>Sync Cloud</em> (misal Dropbox &rarr; R2 atau R2 &rarr; Supabase/D1), pastikan seluruh antrean tertunda di penyedia lama dikirim dulu sebelum mengonfirmasi dialog <strong>Konfirmasi Pindah Penyedia Sinkronisasi</strong>. Data lokal tetap aman dan kredensial lama tetap tersimpan secara terpisah.
                             </div>
                         </div>
                     </div>

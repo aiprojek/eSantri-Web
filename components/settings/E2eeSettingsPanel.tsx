@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { E2eeConfig, E2eeModuleToggles, PondokSettings } from '../../types';
 import { db } from '../../db';
 import { useAppContext } from '../../AppContext';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 import {
     buildEmergencyKeyFileText,
     changeMasterPassword,
@@ -186,14 +187,7 @@ export const E2eeSettingsPanel: React.FC<E2eeSettingsPanelProps> = ({
     const handleDownloadEmergencyFile = (keyToDownload: string, cfg: E2eeConfig) => {
         const text = buildEmergencyKeyFileText(localSettings.namaPonpes || 'eSantri Web', cfg, keyToDownload);
         const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `kunci-darurat-e2ee-${cfg.keyId}.txt`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, `kunci-darurat-e2ee-${cfg.keyId}.txt`);
         setHasSavedRecoveryKey(true);
         showToast('File Kunci Darurat (.txt) berhasil diunduh.', 'success');
     };

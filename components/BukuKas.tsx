@@ -9,6 +9,7 @@ import { loadXLSX } from '../utils/lazyClientLibs';
 import { buildStandardExportFileName } from '../utils/exportFileName';
 import { printExportFacade } from '../utils/printExportFacade';
 import { printToPdfNative } from '../utils/pdfGenerator';
+import { triggerBlobDownload } from '../utils/blobDownload';
 import { Pagination } from './common/Pagination';
 import { PageHeader } from './common/PageHeader';
 import { SectionCard } from './common/SectionCard';
@@ -876,12 +877,7 @@ const BukuKas: React.FC = () => {
         ].join('\n');
 
         const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = buildFileName('csv');
-        link.click();
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, buildFileName('csv'));
         showToast('Ekspor CSV berhasil.', 'success');
         setIsExporting(false);
     };

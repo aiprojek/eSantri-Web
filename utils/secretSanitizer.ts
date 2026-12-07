@@ -258,7 +258,12 @@ export const sanitizeSettingsForPlainBackup = <T extends Record<string, any>>(se
     }
     if (cloned.cloudSyncConfig && typeof cloned.cloudSyncConfig === 'object') {
         const {
+            supabaseAnonKey: _sbAnon,
+            d1OwnerKey: _d1Own,
+            d1MemberKey: _d1Mem,
             d1ApiToken: _d1,
+            r2StaffKey: _r2stf,
+            r2AdminKey: _r2adm,
             r2AccessKeyId: _r2Id,
             r2SecretAccessKey: _r2Sec,
             ...restSync
@@ -295,8 +300,32 @@ export const mergeSettingsPreservingLocalSecrets = <T extends Record<string, any
                       provider: locSync.provider || incSync.provider || 'firebase',
                   }
                 : {}),
+            ...(pickNonEmpty(incSync.supabaseAnonKey, locSync.supabaseAnonKey) !== undefined
+                ? { supabaseAnonKey: pickNonEmpty(incSync.supabaseAnonKey, locSync.supabaseAnonKey) }
+                : {}),
+            ...(pickNonEmpty(incSync.supabasePairedTenantId, locSync.supabasePairedTenantId) !== undefined
+                ? { supabasePairedTenantId: pickNonEmpty(incSync.supabasePairedTenantId, locSync.supabasePairedTenantId) }
+                : {}),
+            ...(pickNonEmpty(incSync.supabaseMemberRole, locSync.supabaseMemberRole) !== undefined
+                ? { supabaseMemberRole: pickNonEmpty(incSync.supabaseMemberRole, locSync.supabaseMemberRole) }
+                : {}),
+            ...(pickNonEmpty(incSync.supabaseMemberLabel, locSync.supabaseMemberLabel) !== undefined
+                ? { supabaseMemberLabel: pickNonEmpty(incSync.supabaseMemberLabel, locSync.supabaseMemberLabel) }
+                : {}),
+            ...(pickNonEmpty(incSync.d1OwnerKey, locSync.d1OwnerKey) !== undefined
+                ? { d1OwnerKey: pickNonEmpty(incSync.d1OwnerKey, locSync.d1OwnerKey) }
+                : {}),
+            ...(pickNonEmpty(incSync.d1MemberKey, locSync.d1MemberKey) !== undefined
+                ? { d1MemberKey: pickNonEmpty(incSync.d1MemberKey, locSync.d1MemberKey) }
+                : {}),
             ...(pickNonEmpty(incSync.d1ApiToken, locSync.d1ApiToken) !== undefined
                 ? { d1ApiToken: pickNonEmpty(incSync.d1ApiToken, locSync.d1ApiToken) }
+                : {}),
+            ...(pickNonEmpty(incSync.r2StaffKey, locSync.r2StaffKey) !== undefined
+                ? { r2StaffKey: pickNonEmpty(incSync.r2StaffKey, locSync.r2StaffKey) }
+                : {}),
+            ...(pickNonEmpty(incSync.r2AdminKey, locSync.r2AdminKey) !== undefined
+                ? { r2AdminKey: pickNonEmpty(incSync.r2AdminKey, locSync.r2AdminKey) }
                 : {}),
             ...(pickNonEmpty(incSync.r2AccessKeyId, locSync.r2AccessKeyId) !== undefined
                 ? { r2AccessKeyId: pickNonEmpty(incSync.r2AccessKeyId, locSync.r2AccessKeyId) }
@@ -408,7 +437,12 @@ const AUDIT_SECRET_KEY_NAMES = new Set([
     'cloudApiKey',
     'gasAdminKey',
     'cloudflareApiKey',
+    'supabaseAnonKey',
+    'd1OwnerKey',
+    'd1MemberKey',
     'd1ApiToken',
+    'r2StaffKey',
+    'r2AdminKey',
     'r2AccessKeyId',
     'r2SecretAccessKey',
     'dropboxAppKey',

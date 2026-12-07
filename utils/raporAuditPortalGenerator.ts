@@ -2969,7 +2969,7 @@ export const generateRaporAuditPortalHtml = (options: GenerateRaporAuditPortalOp
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            setTimeout(function() { URL.revokeObjectURL(url); }, 1500);
             showPortalToast('File CSV/Excel berhasil diunduh.', 'success');
         };
 

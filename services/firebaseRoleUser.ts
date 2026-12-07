@@ -7,6 +7,7 @@ export interface BuildFirebaseRoleUserParams {
     displayName?: string | null;
     role: FirebaseEffectiveRole;
     lastLogin?: string;
+    username?: string;
 }
 
 export const computeDeterministicNegativeUserId = (uid: string): number => {
@@ -16,12 +17,30 @@ export const computeDeterministicNegativeUserId = (uid: string): number => {
     return Number.isSafeInteger(abs) ? -abs : -1;
 };
 
+export const formatRemoteRoleUsername = (
+    provider: 'firebase' | 'cloudflare_d1' | 'supabase',
+    label?: string | null,
+    memberId?: string | null
+): string => {
+    const cleanLabel = String(label || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+    if (cleanLabel) return cleanLabel;
+    const cleanMember = String(memberId || '').trim() || 'member';
+    if (provider === 'cloudflare_d1') return `d1_${cleanMember}`;
+    if (provider === 'supabase') return `sb_${cleanMember}`;
+    return cleanMember;
+};
+
 export const buildFirebaseRoleUser = ({
     uid,
     email,
     displayName,
     role,
     lastLogin,
+    username,
 }: BuildFirebaseRoleUserParams): User => {
     const isViewer = role === 'viewer';
     const isOwnerOrAdmin = role === 'owner' || role === 'admin';
@@ -29,7 +48,7 @@ export const buildFirebaseRoleUser = ({
 
     return {
         id: computeDeterministicNegativeUserId(uid),
-        username: email || uid,
+        username: username || email || uid,
         passwordHash: '',
         fullName: displayName || email || `Anggota (${role})`,
         email: email || undefined,
@@ -64,3 +83,6 @@ export const buildFirebaseRoleUser = ({
         lastLogin: lastLogin || new Date().toISOString(),
     };
 };
+
+export const buildRemoteRoleUser = buildFirebaseRoleUser;
+

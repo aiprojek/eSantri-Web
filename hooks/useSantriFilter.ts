@@ -59,16 +59,12 @@ export const useSantriFilter = (santriList: Santri[], filters: Filters, setFilte
   }, [santriList, filters]);
   
   const getAvailableOptions = (settings: PondokSettings) => {
-      const availableKelas = useMemo(() => {
-        if (!filters.jenjang) return [];
-        return settings.kelas.filter(k => k.jenjangId === parseInt(filters.jenjang));
-      }, [filters.jenjang, settings.kelas]);
-
-      const availableRombel = useMemo(() => {
-        if (!filters.kelas) return [];
-        return settings.rombel.filter(r => r.kelasId === parseInt(filters.kelas));
-      }, [filters.kelas, settings.rombel]);
-
+      const availableKelas = filters.jenjang
+        ? settings.kelas.filter(k => k.jenjangId === parseInt(filters.jenjang, 10))
+        : [];
+      const availableRombel = filters.kelas
+        ? settings.rombel.filter(r => r.kelasId === parseInt(filters.kelas, 10))
+        : [];
       return { availableKelas, availableRombel };
   };
 

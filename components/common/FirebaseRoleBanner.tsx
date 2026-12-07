@@ -3,9 +3,12 @@ import { useAppContext } from '../../AppContext';
 import { useFirebase } from '../../contexts/FirebaseContext';
 import {
     clearFirebaseSyncNotices,
+    ESANTRI_FB_ROLE_STATE_EVENT,
     ESANTRI_FB_SYNC_NOTICE_EVENT,
     ESANTRI_FB_WRITE_BLOCKED_EVENT,
     getFirebaseSyncNotices,
+    getFirebaseSyncRoleState,
+    type FirebaseRuntimeRoleState,
     type FirebaseSyncNotice,
 } from '../../services/firebaseRolePolicy';
 
@@ -13,10 +16,14 @@ export const FirebaseRoleBanner: React.FC = () => {
     const { settings, showToast } = useAppContext();
     const { fbUser, currentMemberRole, memberRoleDetails, isLoadingMemberRole, refreshMemberRole } = useFirebase();
     const [notices, setNotices] = useState<FirebaseSyncNotice[]>(() => getFirebaseSyncNotices());
+    const [runtimeRoleState, setRuntimeRoleState] = useState<FirebaseRuntimeRoleState>(() => getFirebaseSyncRoleState());
 
     useEffect(() => {
         const onNotice = () => {
             setNotices(getFirebaseSyncNotices());
+        };
+        const onRoleState = () => {
+            setRuntimeRoleState(getFirebaseSyncRoleState());
         };
         const onWriteBlocked = (ev: Event) => {
             const msg = (ev as CustomEvent)?.detail?.message;
@@ -25,20 +32,34 @@ export const FirebaseRoleBanner: React.FC = () => {
             }
         };
         window.addEventListener(ESANTRI_FB_SYNC_NOTICE_EVENT, onNotice);
+        window.addEventListener(ESANTRI_FB_ROLE_STATE_EVENT, onRoleState);
         window.addEventListener(ESANTRI_FB_WRITE_BLOCKED_EVENT, onWriteBlocked);
         return () => {
             window.removeEventListener(ESANTRI_FB_SYNC_NOTICE_EVENT, onNotice);
+            window.removeEventListener(ESANTRI_FB_ROLE_STATE_EVENT, onRoleState);
             window.removeEventListener(ESANTRI_FB_WRITE_BLOCKED_EVENT, onWriteBlocked);
         };
     }, [showToast]);
 
-    if (settings.cloudSyncConfig?.provider !== 'firebase' || !fbUser) {
+    const provider = settings.cloudSyncConfig?.provider;
+    const isFirebase = provider === 'firebase';
+    const isD1 = provider === 'cloudflare_d1';
+    const isSupabase = provider === 'supabase';
+    const isRecordStore = isD1 || isSupabase;
+
+    if ((!isFirebase || !fbUser) && !isRecordStore) {
+        return null;
+    }
+    if (isRecordStore && !runtimeRoleState.active && notices.length === 0) {
         return null;
     }
 
-    const isRevoked = Boolean(memberRoleDetails?.isRevoked);
-    const isReadFailed = Boolean(memberRoleDetails?.readFailed);
-    const isViewer = currentMemberRole === 'viewer' && !isRevoked && !isReadFailed;
+    const isRevoked = isFirebase ? Boolean(memberRoleDetails?.isRevoked) : Boolean(runtimeRoleState.isRevoked);
+    const isReadFailed = isFirebase ? Boolean(memberRoleDetails?.readFailed) : Boolean(runtimeRoleState.readFailed);
+    const effectiveRole = isFirebase ? currentMemberRole : runtimeRoleState.role;
+    const isViewer = effectiveRole === 'viewer' && !isRevoked && !isReadFailed;
+    const errorMessage = isFirebase ? memberRoleDetails?.errorMessage : runtimeRoleState.errorMessage;
+    const providerLabel = isSupabase ? 'Supabase' : isD1 ? 'Cloudflare D1' : 'Firebase';
 
     return (
         <div className="space-y-2 mb-4 no-print">
@@ -58,24 +79,26 @@ export const FirebaseRoleBanner: React.FC = () => {
                             <div>
                                 <div className="text-xs sm:text-sm font-bold">
                                     {isRevoked
-                                        ? 'Akses Anggota Firebase Dicabut / Tidak Terdaftar'
-                                        : 'Verifikasi Role Firebase Gagal — Mode Konservatif Aktif'}
+                                        ? `Akses Anggota ${providerLabel} Dicabut / Tidak Terdaftar`
+                                        : `Verifikasi Role ${providerLabel} Gagal — Mode Konservatif Aktif`}
                                 </div>
                                 <p className="text-xs mt-0.5 opacity-90">
-                                    {memberRoleDetails?.errorMessage ||
-                                        'Sinkronisasi push diblokir demi keamanan sampai role anggota dapat diverifikasi ulang.'}
+                                    {errorMessage ||
+                                        'Sinkronisasi push diblokir demi keamanan sampai akses anggota dapat diverifikasi ulang.'}
                                 </p>
                             </div>
                         </div>
-                        <button
-                            type="button"
-                            onClick={() => { void refreshMemberRole(); }}
-                            disabled={isLoadingMemberRole}
-                            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-800 disabled:opacity-50"
-                        >
-                            <i className="bi bi-arrow-clockwise"></i>
-                            {isLoadingMemberRole ? 'Memeriksa...' : 'Muat Ulang Role'}
-                        </button>
+                        {isFirebase && (
+                            <button
+                                type="button"
+                                onClick={() => { void refreshMemberRole(); }}
+                                disabled={isLoadingMemberRole}
+                                className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-800 disabled:opacity-50"
+                            >
+                                <i className="bi bi-arrow-clockwise"></i>
+                                {isLoadingMemberRole ? 'Memeriksa...' : 'Muat Ulang Role'}
+                            </button>
+                        )}
                     </div>
                 </div>
             )}

@@ -46,7 +46,7 @@ export const TabDigitalAset: React.FC = () => {
         setAsPrimaryStempel: false,
     });
 
-    const assets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const assets = useLiveQuery(() => db.digitalAssets.filter((a) => !a.deleted).toArray(), []) || [];
 
     useEffect(() => {
         reconcileDigitalAssetsWithSettings(settings).catch(() => {});
@@ -253,6 +253,7 @@ export const TabDigitalAset: React.FC = () => {
                 guruId: formData.type === 'ttd' ? linkedGuruId : undefined,
                 systemRole: editingAsset?.systemRole,
                 base64Image: formData.base64Image,
+                deleted: false,
                 lastModified: Date.now(),
             };
 
@@ -272,7 +273,11 @@ export const TabDigitalAset: React.FC = () => {
             `Apakah Anda yakin ingin menghapus aset "${asset.namaPemilik}"? Cetakan Rapor atau Surat yang merujuk aset ini akan otomatis dikosongkan.`,
             async () => {
                 try {
-                    await db.digitalAssets.delete(asset.id);
+                    await db.digitalAssets.put({
+                        ...asset,
+                        deleted: true,
+                        lastModified: Date.now(),
+                    });
                     if (asset.systemRole === 'logo_ponpes') {
                         await onSaveSettings({ ...settings, logoPonpesUrl: '' });
                     } else if (asset.systemRole === 'logo_yayasan') {

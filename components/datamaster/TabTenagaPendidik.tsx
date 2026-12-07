@@ -45,7 +45,7 @@ export const TabTenagaPendidik: React.FC<TabTenagaPendidikProps> = ({ localSetti
     const [isActionOpen, setIsActionOpen] = useState(false);
     const actionRef = useRef<HTMLDivElement>(null);
 
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
 
     useEffect(() => {
         reconcileDigitalAssetsWithSettings(localSettings).catch(() => {});

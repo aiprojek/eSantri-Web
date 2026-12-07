@@ -62,7 +62,7 @@ export const faqData: FaqCategoryData[] = [
             },
             {
                 question: "Apakah aplikasi ini butuh internet?",
-                answer: "Secara umum TIDAK. Aplikasi ini berkonsep 'Offline-First'. Anda bisa input data, bayar SPP, dan cetak laporan tanpa internet. Internet HANYA dibutuhkan saat Anda ingin melakukan Sinkronisasi Cloud (Dropbox/WebDAV/Firebase), menggunakan fitur AI Magic Draft, atau mengirim Formulir Online (PSB/Rapor)."
+                answer: "Secara umum TIDAK. Aplikasi ini berkonsep 'Offline-First'. Anda bisa input data, bayar SPP, dan cetak laporan tanpa internet. Internet HANYA dibutuhkan saat melakukan Sinkronisasi Cloud (Firebase, Supabase, Cloudflare D1/R2, Dropbox, WebDAV), menggunakan fitur AI Magic Draft, atau mengirim Formulir Online (PSB/Rapor)."
             },
             {
                 question: "Apa yang terjadi jika saya 'Clear Cache' browser?",
@@ -211,7 +211,7 @@ export const faqData: FaqCategoryData[] = [
                         <ul className="list-disc pl-5 space-y-1 mt-1 text-sm">
                             <li>Guru bisa login di HP/Laptop masing-masing menggunakan akun staff.</li>
                             <li>Guru melakukan absensi langsung di kelas (tidak perlu antri di komputer Admin).</li>
-                            <li>Jika menggunakan Dropbox, klik "Kirim Perubahan". Jika menggunakan <strong>Firebase</strong>, data otomatis masuk ke pusat secara real-time.</li>
+                            <li>Jika menggunakan Hub &amp; Spoke (Cloudflare R2/Dropbox/WebDAV), klik "Setor Data". Jika menggunakan Mode Real-Time (Firebase, Supabase, atau Cloudflare D1), perubahan tersinkron otomatis.</li>
                         </ul>
                     </div>
                 )
@@ -234,7 +234,7 @@ export const faqData: FaqCategoryData[] = [
                         <p className="mb-2">Sangat aman, namun kami <strong>SANGAT MEREKOMENDASIKAN</strong> dua hal ini untuk Bendahara:</p>
                         <ul className="list-disc pl-5 space-y-1">
                             <li><strong>Multi-User:</strong> Aktifkan di Pengaturan. Buat akun khusus untuk Bendahara agar setiap transaksi tercatat atas nama petugas (Audit Trail).</li>
-                            <li><strong>Sync Cloud:</strong> Data keuangan adalah data vital. Sinkronisasi ke Dropbox atau <strong>Firebase</strong> memastikan data aman dan selalu ter-backup di cloud.</li>
+                            <li><strong>Sync Cloud:</strong> Data keuangan adalah data vital. Sinkronisasi ke penyedia Cloud pilihan pondok (Firebase, Supabase, Cloudflare D1/R2, Dropbox, atau WebDAV) memastikan data aman dan selalu tercadangkan.</li>
                         </ul>
                     </div>
                 )
@@ -311,11 +311,11 @@ export const faqData: FaqCategoryData[] = [
             },
             {
                 question: "Apakah bisa real-time collaboration?",
-                answer: "BISA. Jika Anda menggunakan provider **Firebase Realtime**, data akan tersinkronisasi secara instan antar perangkat. Namun jika menggunakan Dropbox/WebDAV, sistem menggunakan model Hub & Spoke (setor/tarik manual)."
+                answer: "BISA. Pada Model Real-Time (Firebase Firestore, Supabase PostgreSQL Realtime, atau Cloudflare D1 + Workers), perubahan mengalir otomatis antar perangkat. Sedangkan pada Model Hub & Spoke (Cloudflare R2, Dropbox, atau WebDAV), sistem menggunakan alur setor/tarik offline-first dengan kurasi Admin Pusat."
             },
             {
                 question: "Apa fungsi 'Kode Pairing' di menu Sync?",
-                answer: "Kode Pairing memungkinkan Staff terhubung ke Dropbox Admin tanpa perlu login email/password akun Dropbox tersebut. Cukup Copy-Paste kode dari Admin, laptop Staff langsung terhubung."
+                answer: "Kode Pairing v2 terenkripsi (ESANTRI-CLOUD2-... disertai Passphrase) memungkinkan perangkat staf terhubung dengan cepat tanpa perlu menyalin konfigurasi kunci server secara manual. Untuk Cloudflare R2/D1/Supabase/Firebase, kode hanya membawa kunci Staff/undangan terbatas dan tidak pernah membagikan Admin/Owner Key atau sesi login pemilik."
             },
             {
                 question: "PSB saya punya banyak formulir dan link Google Apps Script berbeda, apakah aman?",

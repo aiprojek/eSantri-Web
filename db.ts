@@ -51,8 +51,8 @@ export class ESantriDatabase extends Dexie {
   digitalAssets!: Table<DigitalAsset, string>;
   santriBerkas!: Table<SantriBerkas, number>;
 
-  constructor() {
-    super('eSantriDB');
+  constructor(dbName: string = 'eSantriDB') {
+    super(dbName);
     (this as any).version(51).stores({
       santri: '++id, nis, namaLengkap, kamarId, lastModified',
       settings: '++id, lastModified',

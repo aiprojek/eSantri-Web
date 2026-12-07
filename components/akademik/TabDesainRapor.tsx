@@ -5,6 +5,7 @@ import { RaporTemplate, RaporSheet, GridCell, RaporColumnType, RaporInputMode, D
 import { loadXLSX } from '../../utils/lazyClientLibs';
 import { printToPdfNative } from '../../utils/pdfGenerator';
 import { PrintHeader } from '../common/PrintHeader';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 import {
     RAPOR_CREDIT_FOOTER_TEXT,
     normalizeRaporPageSetup,
@@ -93,7 +94,7 @@ export const TabDesainRapor: React.FC<TabDesainRaporProps> = ({ onDirtyChange })
     const { settings, onSaveSettings, showToast, showConfirmation, showAlert, currentUser } = useAppContext();
     const { santriList } = useSantriContext();
     const canWrite = currentUser?.role === 'admin' || currentUser?.permissions?.akademik === 'write';
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
 
     useEffect(() => {
         reconcileDigitalAssetsWithSettings(settings).catch(() => {});
@@ -802,15 +803,8 @@ export const TabDesainRapor: React.FC<TabDesainRaporProps> = ({ onDirtyChange })
                 template: finalTpl
             };
             const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
             const safeName = (finalTpl.name || 'Template_Rapor').replace(/[^a-zA-Z0-9_-]/g, '_');
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${safeName}.json`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            triggerBlobDownload(blob, `${safeName}.json`);
             showToast(`Template "${finalTpl.name}" berhasil diekspor ke JSON.`, 'success');
         } catch (err) {
             showAlert('Gagal Ekspor JSON', (err as Error).message);
@@ -5278,7 +5272,7 @@ export const TabDesainRapor: React.FC<TabDesainRaporProps> = ({ onDirtyChange })
                                     </div>
                                 )}
                             </div>
-                            <div className="text-xs text-gray-400 mt-2">{new Date(tpl.lastModified).toLocaleDateString()}</div>
+                            <div className="text-xs text-gray-400 mt-2">{new Date(tpl.lastModified).toLocaleDateString('id-ID')}</div>
                             <div className="mt-3 flex flex-wrap gap-1.5 justify-end">
                                 <button onClick={() => handleExportTemplateJson(tpl)} className="bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-1 rounded text-xs hover:bg-amber-100 flex items-center gap-1" title="Ekspor Template ke File JSON"><i className="bi bi-download"></i> JSON</button>
                                 {canWrite && (

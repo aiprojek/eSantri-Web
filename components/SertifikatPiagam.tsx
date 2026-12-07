@@ -112,7 +112,7 @@ const SertifikatPiagam: React.FC = () => {
         showConfirmation,
     } = useAppContext();
     const { santriList } = useSantriContext();
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
 
     useEffect(() => {
         reconcileDigitalAssetsWithSettings(settings).catch(() => {});

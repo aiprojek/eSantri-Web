@@ -128,6 +128,7 @@ export const initialSettings: PondokSettings = {
     },
     cloudSyncConfig: {
         provider: 'none',
+        auditLogSyncIntervalMinutes: 15,
         adminNotifyName: '',
         adminNotifyWhatsapp: '',
         adminNotifyTelegram: ''

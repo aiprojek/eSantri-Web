@@ -47,7 +47,7 @@ export const RaporLengkapTemplate: React.FC<{ santri: Santri; settings: PondokSe
                         .where('[santriId+tahunAjaran+semester]')
                         .equals([santri.id, options.tahunAjaran, options.semester])
                         .toArray(),
-                    db.digitalAssets.toArray(),
+                    db.digitalAssets.filter(a => !a.deleted).toArray(),
                 ]);
                 const activeRecords = (records || [])
                     .filter(r => !r.deleted)

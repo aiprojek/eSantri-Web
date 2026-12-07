@@ -287,36 +287,36 @@ export const panduanData: PanduanSectionData[] = [
                 )
             },
             {
-                title: 'Tahap 4: Pilihan Arsitektur Sinkronisasi (Firebase vs Hub & Spoke)',
+                title: 'Tahap 4: Pilihan Arsitektur Sinkronisasi (Real-Time vs Hub & Spoke) di Pengaturan > Sync Cloud',
                 content: (
                     <div className="space-y-3 text-sm">
                         <p className="text-gray-700">
-                            eSantri Web dirancang fleksibel untuk segala kondisi koneksi pondok. Pilih salah satu dari dua arsitektur sinkronisasi berikut:
+                            Buka menu <strong>Pengaturan &gt; Sync Cloud</strong>. Di <strong>Langkah 1</strong> pilih salah satu dari dua arsitektur sinkronisasi berikut, lalu di <strong>Langkah 2</strong> pilih salah satu dari <strong>6 penyedia aktif</strong>:
                         </p>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <div className="bg-teal-50/70 p-3.5 rounded-xl border border-teal-200 space-y-2">
                                 <div className="flex items-center justify-between border-b border-teal-200/70 pb-1.5">
                                     <h6 className="font-bold text-teal-900 flex items-center gap-1.5 text-xs">
-                                        <i className="bi bi-cloud-check-fill text-teal-600 text-sm"></i> Model A: Real-Time Live Cloud (Firebase / Supabase / Cloudflare D1)
+                                        <i className="bi bi-cloud-check-fill text-teal-600 text-sm"></i> Model 1: Real-Time (Firebase / Supabase / Cloudflare D1)
                                     </h6>
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] bg-emerald-100 text-emerald-800 font-bold uppercase">Online Aktif</span>
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] bg-emerald-100 text-emerald-800 font-bold uppercase">Otomatis</span>
                                 </div>
                                 <p className="text-xs text-gray-600 leading-relaxed">
-                                    Menyinkronkan data seketika antar-laptop dan smartphone staf secara otomatis tanpa perlu kirim atau gabung file manual via WebSocket/Streaming.
+                                    Setiap transaksi atau absensi otomatis dikirim dan diterima antar perangkat melalui cloud database tanpa perlu gabung inbox manual.
                                 </p>
                                 <div className="space-y-1 text-[11px] text-gray-700">
                                     <div className="flex items-start gap-1.5">
                                         <i className="bi bi-check2-circle text-teal-600 mt-0.5"></i>
-                                        <span><strong>Kapan Dipilih:</strong> Pondok dengan koneksi WiFi stabil di kantor, kelas, asrama, dan poskestren.</span>
+                                        <span><strong>3 Pilihan Penyedia:</strong> <em>Firebase Firestore</em> (login Google 1-klik), <em>Supabase</em> (PostgreSQL 500 MB + WebSocket + RLS), dan <em>Cloudflare D1 + Workers</em> (Edge SQLite 5 juta baca/hari, polling 5s/45s).</span>
                                     </div>
                                     <div className="flex items-start gap-1.5">
                                         <i className="bi bi-check2-circle text-teal-600 mt-0.5"></i>
-                                        <span><strong>Keunggulan:</strong> Live Dashboard pimpinan selalu terupdate detik itu juga, dan terhubung ke Portal Wali Santri.</span>
+                                        <span><strong>Keunggulan:</strong> Live Dashboard pimpinan cepat terupdate dan mendukung peran ketat per anggota (<code>owner/admin/staff/viewer</code>) serta pencabutan akses per perangkat.</span>
                                     </div>
                                     <div className="flex items-start gap-1.5">
                                         <i className="bi bi-check2-circle text-teal-600 mt-0.5"></i>
-                                        <span><strong>Ketahanan Offline:</strong> Tetap bisa menginput saat WiFi putus sesaat; data otomatis terunggah saat sinyal pulih.</span>
+                                        <span><strong>Ketahanan Offline:</strong> Saat WiFi putus sesaat, perubahan disimpan ke antrean offline perangkat dan otomatis terkirim saat sinyal pulih.</span>
                                     </div>
                                 </div>
                             </div>
@@ -324,25 +324,25 @@ export const panduanData: PanduanSectionData[] = [
                             <div className="bg-indigo-50/70 p-3.5 rounded-xl border border-indigo-200 space-y-2">
                                 <div className="flex items-center justify-between border-b border-indigo-200/70 pb-1.5">
                                     <h6 className="font-bold text-indigo-900 flex items-center gap-1.5 text-xs">
-                                        <i className="bi bi-diagram-3-fill text-indigo-600 text-sm"></i> Model B: Hub &amp; Spoke (Cloudflare R2 / Dropbox / WebDAV)
+                                        <i className="bi bi-diagram-3-fill text-indigo-600 text-sm"></i> Model 2: Hub &amp; Spoke (Cloudflare R2 / Dropbox / WebDAV)
                                     </h6>
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] bg-indigo-100 text-indigo-800 font-bold uppercase">Hybrid / Offline</span>
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] bg-indigo-100 text-indigo-800 font-bold uppercase">Offline-First</span>
                                 </div>
                                 <p className="text-xs text-gray-600 leading-relaxed">
-                                    Pola 1 komputer kantor TU sebagai Pusat Induk (Hub) dan laptop/HP pengajar di asrama/kelas sebagai Cabang Penginput (Spoke).
+                                    Pola 1 komputer kantor TU sebagai Pusat Induk (<strong>Hub</strong>) dan laptop/HP ustadz di asrama/kelas sebagai Cabang (<strong>Spoke</strong>).
                                 </p>
                                 <div className="space-y-1 text-[11px] text-gray-700">
                                     <div className="flex items-start gap-1.5">
                                         <i className="bi bi-check2-circle text-indigo-600 mt-0.5"></i>
-                                        <span><strong>Kapan Dipilih:</strong> Sudut masjid/asrama halaqah atau klinik berada di titik yang minim atau tanpa sinyal WiFi kontinu.</span>
+                                        <span><strong>3 Pilihan Penyedia:</strong> <em>Cloudflare R2</em> (10 GB gratis, $0 egress, Pola Dua Kunci, tanpa batas perangkat), <em>Dropbox</em> (gratis 2 GB, maks 3 perangkat), dan <em>WebDAV / Nextcloud</em> (server sendiri).</span>
                                     </div>
                                     <div className="flex items-start gap-1.5">
                                         <i className="bi bi-check2-circle text-indigo-600 mt-0.5"></i>
-                                        <span><strong>Keunggulan:</strong> 100% offline-first. Staf bebas mencatat seharian di laptop lokal tanpa kuota internet.</span>
+                                        <span><strong>Keunggulan:</strong> 100% offline-first; staf bebas input seharian tanpa sinyal stabil dan perubahan dikurasi/disahkan oleh Admin Pusat lewat <strong>Pusat Sync</strong>.</span>
                                     </div>
                                     <div className="flex items-start gap-1.5">
                                         <i className="bi bi-check2-circle text-indigo-600 mt-0.5"></i>
-                                        <span><strong>Alur Kerja:</strong> Sore hari staf mengirimkan berkas perubahan ke folder Inbox cloud untuk digabungkan oleh Admin Pusat.</span>
+                                        <span><strong>Opsi Tambahan:</strong> Nyalakan saklar <strong>Auto Sync Tiap 5 Menit</strong> dan isi <strong>Kontak Admin Inti</strong> (WhatsApp/Telegram) bila ingin konfirmasi cepat saat staf selesai setor.</span>
                                     </div>
                                 </div>
                             </div>
@@ -351,14 +351,14 @@ export const panduanData: PanduanSectionData[] = [
                 )
             },
             {
-                title: 'Tahap 5: Menghubungkan Perangkat Staf via Pairing Code 1-Klik',
+                title: 'Tahap 5: Menghubungkan Perangkat Staf via Pairing Code v2 + Passphrase',
                 content: (
                     <div className="space-y-3 text-sm">
                         <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-teal-950 text-xs flex items-start gap-2.5">
                             <i className="bi bi-qr-code-scan text-teal-600 shrink-0 text-base mt-0.5"></i>
                             <div>
-                                <strong className="font-bold text-teal-900 block mb-0.5">Kemudahan Pairing Code Tanpa Setup Rumit:</strong>
-                                Anda <strong>TIDAK PERLU</strong> membuat akun Dropbox Developer atau memasukkan API Key/Secret manual di setiap laptop guru. Cukup buat satu koneksi di komputer Admin Utama, lalu bagikan <strong>Pairing Code</strong> terenkripsi kepada seluruh staf.
+                                <strong className="font-bold text-teal-900 block mb-0.5">Pairing Code v2 Terenkripsi (<code>ESANTRI-CLOUD2-...</code>):</strong>
+                                Perangkat staf <strong>TIDAK PERLU</strong> menyalin kunci server atau membuat akun developer. Cukup siapkan koneksi di komputer Admin Utama/Pemilik, lalu buat <strong>Kode Pairing v2</strong> (terenkripsi AES-256-GCM + Passphrase minimal 6 karakter). Untuk R2, D1, Supabase, dan Firebase, kode hanya membawa kunci/undangan staf terbatas dan <strong>tidak pernah membocorkan Admin/Owner Key atau sesi login pemilik</strong>.
                             </div>
                         </div>
 
@@ -366,40 +366,39 @@ export const panduanData: PanduanSectionData[] = [
                             <div className="p-3 bg-white rounded-lg border border-gray-200 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-gray-900 flex items-center gap-1.5 text-xs">
                                     <span className="w-5 h-5 bg-purple-600 text-white rounded-full flex items-center justify-center text-[10px]">A</span>
-                                    Langkah di Komputer Admin Utama (Hub):
+                                    Langkah di Komputer Admin Utama / Pemilik:
                                 </h6>
                                 <ol className="list-decimal pl-4 space-y-1 text-gray-600 text-[11px]">
-                                    <li>Buka menu <strong>Pengaturan &gt; Cloud &amp; Sinkronisasi</strong>.</li>
-                                    <li>Pastikan penyedia cloud (Dropbox, WebDAV, atau Firebase) sudah dalam status <strong>"Terhubung"</strong>.</li>
-                                    <li>Klik tombol <strong>"Bagikan Akses ke Staff (Pairing Code)"</strong>.</li>
-                                    <li>Sistem menyalin kode pairing panjang berformat <code>ESANTRI-CLOUD-...</code> ke clipboard.</li>
-                                    <li>Kirimkan kode tersebut ke grup WhatsApp guru atau simpan di flashdisk kantor.</li>
+                                    <li>Buka menu <strong>Pengaturan &gt; Sync Cloud</strong> dan pastikan penyedia pilihan Anda sudah terhubung &amp; tersimpan (<strong>Simpan Perubahan</strong>).</li>
+                                    <li>Pilih tombol pairing sesuai penyedia: <strong>Bagikan Sesi</strong> (Firebase/WebDAV), <strong>Bagikan Sesi (Pairing Code)</strong> (Dropbox), <strong>Bagikan Sesi Pairing Staff</strong> (R2), <strong>Buat Kunci Anggota Baru &rarr; Buat Kode Pairing v2</strong> (D1), atau <strong>Buat Kode Pairing (≤24j)</strong> (Supabase).</li>
+                                    <li>Tentukan <strong>Passphrase Pelindung (min. 6 karakter)</strong> &rarr; klik <strong>Enkripsi &amp; Buat Kode</strong>.</li>
+                                    <li>Kirimkan kode <code>ESANTRI-CLOUD2-...</code> dan passphrase ke staf melalui <strong>2 saluran terpisah</strong> (misal kode via WhatsApp, passphrase via SMS/telepon).</li>
                                 </ol>
                             </div>
 
                             <div className="p-3 bg-white rounded-lg border border-gray-200 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-gray-900 flex items-center gap-1.5 text-xs">
                                     <span className="w-5 h-5 bg-teal-600 text-white rounded-full flex items-center justify-center text-[10px]">B</span>
-                                    Langkah di Laptop / HP Staf Pengajar (Spoke):
+                                    Langkah di Laptop / HP Staf (Setup Cepat):
                                 </h6>
                                 <ol className="list-decimal pl-4 space-y-1 text-gray-600 text-[11px]">
-                                    <li>Buka eSantri Web di browser laptop staf.</li>
-                                    <li>Buka menu <strong>Pengaturan &gt; Cloud &amp; Sinkronisasi</strong>.</li>
-                                    <li>Tempel (Paste) kode pada kotak <strong>"Masukkan Pairing Code dari Admin"</strong>.</li>
-                                    <li>Klik tombol <strong>"Hubungkan Perangkat"</strong>.</li>
-                                    <li>Perangkat staf otomatis tersambung ke penyimpanan cloud pondok secara instan.</li>
+                                    <li>Buka <strong>Pengaturan &gt; Sync Cloud</strong> &rarr; gulir ke kotak <strong>B. Setup Cepat (Untuk Staff)</strong>.</li>
+                                    <li>Tempel kode pada kolom <code>Paste kode ESANTRI-CLOUD-... / ESANTRI-CLOUD2-... disini</code>.</li>
+                                    <li>Masukkan sandi pada kolom <strong>Passphrase Kode Pairing Terenkripsi (v2)</strong> yang muncul di bawahnya, lalu klik <strong>Hubungkan</strong>.</li>
+                                    <li>Khusus <strong>Firebase / Supabase</strong>: staf wajib masuk dengan akun Google (Firebase) atau akun Email/Sandi/Google Supabase milik sendiri terlebih dahulu (di Supabase, klik <em>Hubungkan</em> pertama akan menyimpan URL/Key publik dan mengarahkan staf login dulu, lalu klik <em>Hubungkan</em> sekali lagi untuk menukar undangan ≤24 jam).</li>
+                                    <li>Sistem otomatis memvalidasi akses dan menarik Master Data awal dari Cloud. Jika E2EE Sync aktif, buka kunci E2EE pondok lebih dulu di <em>Pengaturan &gt; User &amp; Keamanan</em>.</li>
                                 </ol>
                             </div>
                         </div>
 
-                        <p className="text-[11px] text-gray-500 italic">
-                            *Untuk Firebase: Staf cukup memasukkan Pairing Code lalu login dengan akun Google masing-masing untuk bergabung ke tenant pesantren secara otomatis.
+                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                            <strong>Catatan Keamanan:</strong> Hapus riwayat pesan chat Pairing Code setelah perangkat staf tersambung. Jika menggunakan Mode Multi-User, pastikan seluruh akun staf dibuat di Komputer Pusat terlebih dahulu lalu dipasangkan sebelum bekerja mandiri.
                         </p>
                     </div>
                 )
             },
             {
-                title: '⚡ SOP Operasional Model 1: Real-Time Cloud (Firebase)',
+                title: '⚡ SOP Operasional Model 1: Real-Time Cloud (Firebase / Supabase / Cloudflare D1)',
                 content: (
                     <div className="space-y-3 text-sm">
                         <div className="bg-teal-50 p-3.5 rounded-lg border border-teal-200 text-xs text-teal-950 space-y-2">
@@ -407,7 +406,7 @@ export const panduanData: PanduanSectionData[] = [
                                 <i className="bi bi-broadcast text-teal-600"></i> SOP Wajib Operasional Real-Time Live Sync
                             </h5>
                             <p className="text-gray-700">
-                                Model <strong>Real-Time Cloud</strong> mengalirkan data seketika antar-perangkat petugas yang terhubung internet. Patuhi 4 aturan kerja berikut:
+                                Model <strong>Real-Time Cloud</strong> menyelaraskan data otomatis antar perangkat (seketika di <em>Firebase</em> &amp; <em>Supabase WebSocket</em>, serta setiap 5 detik tab aktif / 45 detik tab tersembunyi di <em>Cloudflare D1</em>). Patuhi 4 aturan kerja berikut:
                             </p>
                         </div>
 
@@ -415,40 +414,40 @@ export const panduanData: PanduanSectionData[] = [
                             <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-xs text-teal-900 flex items-center gap-1">
                                     <span className="w-5 h-5 bg-teal-600 text-white rounded-full inline-flex items-center justify-center text-[10px]">1</span>
-                                    Login Mandiri Setiap Petugas
+                                    Login Mandiri &amp; Identitas Perangkat
                                 </h6>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Setiap ustadz, musyrif, petugas medis, dan konselor login menggunakan akun masing-masing di laptop/HP pribadinya. Nama pencatat otomatis tersemat dalam riwayat aktivitas sistem untuk transparansi jejak kerja.
+                                    Setiap ustadz/kasir login dengan akun atau <code>Member Key</code> perangkatnya sendiri. Server menegakkan batas peran (<code>owner/admin/staff/viewer</code>)—misalnya <code>staff</code> tidak bisa menimpa pengaturan lembaga (<code>settings</code>) dan <code>viewer</code> hanya membaca data.
                                 </p>
                             </div>
 
                             <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-xs text-teal-900 flex items-center gap-1">
                                     <span className="w-5 h-5 bg-teal-600 text-white rounded-full inline-flex items-center justify-center text-[10px]">2</span>
-                                    Sinkronisasi Otomatis Detik Itu Juga
+                                    Tarik Dulu di Perangkat Baru Kosong
                                 </h6>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Begitu tombol <em>"Simpan"</em> diklik pada modul apa pun (Absensi KBM, Setoran Tahfizh, Pasien Poskestren, BK), data langsung terunggah ke Cloud. Pimpinan pondok dapat memantau grafik dashboard secara langsung tanpa menunggu laporan akhir pekan.
+                                    Saat baru memasang laptop kosong (0 catatan inti), <strong>selalu klik Tarik Perubahan Baru / Tarik &amp; Segarkan lebih dulu</strong>. Sistem memproteksi agar perangkat kosong tidak menimpa database induk di Cloud dengan menekan tombol Unggah Semua secara keliru.
                                 </p>
                             </div>
 
                             <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-xs text-teal-900 flex items-center gap-1">
                                     <span className="w-5 h-5 bg-teal-600 text-white rounded-full inline-flex items-center justify-center text-[10px]">3</span>
-                                    Ketahanan Saat Internet Terputus (Offline-Resilience)
+                                    Ketahanan Offline &amp; Antrean Lokal
                                 </h6>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Bila koneksi WiFi pondok mendadak terputus, staf tetap dapat melanjutkan penginputan secara lancar. Sistem menyimpan data di penyimpanan lokal perangkat, dan otomatis mengirimkannya ke Cloud seketika koneksi pulih kembali.
+                                    Bila WiFi putus, staf tetap dapat menginput data seperti biasa. Pada D1/Supabase, perubahan masuk antrean lokal (terlihat di metrik <em>Antrean Tertunda</em> pada <strong>Panel Status Sinkronisasi Seragam</strong>) dan otomatis dikirim saat sinyal pulih atau via tombol <strong>Kirim Antrean</strong>.
                                 </p>
                             </div>
 
                             <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-xs text-teal-900 flex items-center gap-1">
                                     <span className="w-5 h-5 bg-teal-600 text-white rounded-full inline-flex items-center justify-center text-[10px]">4</span>
-                                    Pembagian Partisi Kerja Tim
+                                    Jam Akurat &amp; Pembagian Tugas
                                 </h6>
                                 <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Meskipun sistem sinkron secara langsung, terapkan pembagian tugas yang jelas: Ustadz mengabsen rombel kelasnya sendiri, Muhaffizh menguji halaqahnya sendiri, dan Petugas Medis melayani pasien di kliniknya. Hindari dua orang mengedit baris data santri yang sama secara bersamaan.
+                                    Pastikan jam tanggal Windows/Mac di tiap laptop disetel otomatis (<em>Set time automatically</em>) agar selisih jam tetap &le; 2 menit dan aturan <em>Last-Write-Wins</em> bekerja presisi. Hindari dua orang mengedit baris santri yang sama persis di detik yang sama.
                                 </p>
                             </div>
                         </div>
@@ -456,7 +455,7 @@ export const panduanData: PanduanSectionData[] = [
                 )
             },
             {
-                title: '⚡ SOP Operasional Model 2: Hub & Spoke (Dropbox / WebDAV)',
+                title: '⚡ SOP Operasional Model 2: Hub & Spoke (Cloudflare R2 / Dropbox / WebDAV)',
                 content: (
                     <div className="space-y-3 text-sm">
                         <div className="bg-indigo-50 p-3.5 rounded-lg border border-indigo-200 text-xs text-indigo-950 space-y-2">
@@ -464,7 +463,7 @@ export const panduanData: PanduanSectionData[] = [
                                 <i className="bi bi-arrow-repeat text-indigo-600"></i> SOP 4 Langkah Wajib Hub &amp; Spoke (Pencegah Data Tertimpa)
                             </h5>
                             <p className="text-gray-700">
-                                Dalam model <strong>Hub &amp; Spoke</strong>, satu komputer bertindak sebagai <strong>Admin Pusat (Hub)</strong> dan perangkat staf/guru sebagai <strong>Cabang (Spoke)</strong>. Patuhi urutan 4 langkah wajib harian berikut:
+                                Dalam model <strong>Hub &amp; Spoke</strong>, satu komputer kantor bertindak sebagai <strong>Admin Pusat (Hub)</strong> dan perangkat staf sebagai <strong>Cabang (Spoke)</strong>. Patuhi urutan 4 langkah wajib harian berikut:
                             </p>
                         </div>
 
@@ -472,20 +471,20 @@ export const panduanData: PanduanSectionData[] = [
                             <div className="bg-white p-3 rounded-lg border border-indigo-100 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-xs text-indigo-800 flex items-center gap-1">
                                     <span className="w-5 h-5 bg-indigo-600 text-white rounded-full inline-flex items-center justify-center text-[10px]">1</span>
-                                    Staf / Guru Mengirim Data (Spoke Upload)
+                                    Staf / Guru Mengirim Data (Setor Data)
                                 </h6>
                                 <p className="text-[11px] text-gray-600">
-                                    Setelah selesai mencatat setoran Tahfizh, Absensi, atau Rekam Medis di laptop masing-masing, staf mengeklik tombol <strong>"Kirim Perubahan ke Admin"</strong> di bar atas/menu Sinkronisasi. Berkas data terkompresi GZIP otomatis masuk ke folder cloud <code>inbox_staff</code>.
+                                    Setelah selesai mencatat absensi, tahfizh, atau transaksi kasir, staf klik tombol <strong>Setor Data</strong> (atau lewat menu Sinkronisasi). Paket perubahan GZIP (terenkripsi E2EE bila aktif) otomatis masuk ke folder inbox cloud tanpa dapat membaca inbox staf lain (khusus R2 dijaga oleh <code>STAFF_KEY</code>).
                                 </p>
                             </div>
 
                             <div className="bg-white p-3 rounded-lg border border-indigo-100 shadow-2xs space-y-1.5">
                                 <h6 className="font-bold text-xs text-indigo-800 flex items-center gap-1">
                                     <span className="w-5 h-5 bg-indigo-600 text-white rounded-full inline-flex items-center justify-center text-[10px]">2</span>
-                                    Admin Pusat Menggabung Data (Hub Merge)
+                                    Admin Pusat Menggabung Data (Pusat Sync)
                                 </h6>
                                 <p className="text-[11px] text-gray-600">
-                                    Admin Utama membuka menu <strong>Pusat Sinkronisasi &gt; Inbox Perubahan Staff</strong> &gt; Klik <strong>"Segarkan"</strong> &gt; Klik <strong>"Gabung"</strong> pada berkas kiriman staf. Sistem memadukan data baru secara cerdas berdasarkan perbandingan waktu modifikasi terakhir (<code>lastModified</code>).
+                                    Admin Utama membuka menu <strong>Pusat Sync</strong> &rarr; klik <strong>Segarkan Inbox</strong> &rarr; periksa via <strong>Rincian</strong> &rarr; klik <strong>Gabung</strong> atau <strong>Gabung Semua</strong>. Sistem menggabungkan perubahan berdasarkan waktu modifikasi terakhir (<code>lastModified</code>).
                                 </p>
                             </div>
 
@@ -495,7 +494,7 @@ export const panduanData: PanduanSectionData[] = [
                                     Admin Publikasikan Master (WAJIB)
                                 </h6>
                                 <p className="text-[11px] text-gray-700 font-medium">
-                                    Setelah seluruh berkas staf digabungkan, Admin Utama <strong>WAJIB menekan tombol "Publikasikan Master"</strong>. Tindakan ini memperbarui berkas database induk (<code>master_data.json</code>) di Cloud agar siap diambil oleh seluruh staf.
+                                    Setelah seluruh kiriman staf digabung, Admin Utama <strong>WAJIB menekan tombol &quot;Publikasikan Master&quot;</strong> agar berkas induk <code>master_data.json</code> di Cloud diperbarui (dilindungi kontrol versi ETag/<code>rev</code> anti-timpa ganda) dan berkala menekan <strong>Bersihkan yang Sudah Digabung</strong>.
                                 </p>
                             </div>
 
@@ -505,10 +504,10 @@ export const panduanData: PanduanSectionData[] = [
                                     Staf Memperoleh Master Data Terbaru (Otomatis &amp; Aman saat Login)
                                 </h6>
                                 <p className="text-[11px] text-gray-700">
-                                    <strong>⚡ Otomatis Saat Login &amp; Proteksi Data Belum Disetor:</strong> Begitu staf login, sistem otomatis menarik Master Data terbaru dari Cloud tanpa menimpa pekerjaan lokal staf yang kemarin lupa disetor. Sistem memisahkan waktu <em>Terakhir Setor</em> dan <em>Terakhir Unduh Master</em>, serta memberi pengingat saat login/logout jika masih ada antrean data lokal yang belum dikirim.
+                                    <strong>⚡ Otomatis Saat Login &amp; Proteksi Data Belum Disetor:</strong> Begitu staf login, sistem otomatis menarik Master Data terbaru tanpa menimpa pekerjaan lokal yang belum disetor. Sistem memisahkan waktu <em>Terakhir Kirim</em> dan <em>Terakhir Tarik</em>, serta memperingatkan saat login/logout jika masih ada antrean lokal.
                                 </p>
                                 <p className="text-[11px] text-gray-500">
-                                    <strong>Tombol Manual "Ambil Master Data" di Modal:</strong> Hanya digunakan sebagai penyegaran cadangan jika laptop baru terhubung internet di tengah hari atau ada instruksi pembaruan mendadak dari Admin TU tanpa perlu logout.
+                                    <strong>Tombol Manual &quot;Ambil Master Data&quot;:</strong> Digunakan untuk penyegaran mendadak di tengah hari kerja tanpa perlu logout.
                                 </p>
                             </div>
                         </div>
@@ -517,12 +516,12 @@ export const panduanData: PanduanSectionData[] = [
                         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900 space-y-1">
                             <strong className="flex items-center gap-1 font-bold"><i className="bi bi-exclamation-triangle-fill text-red-600"></i> Penanganan Bentrok Data (Visual Conflict Resolver):</strong>
                             <p className="text-[11px] text-gray-700 leading-relaxed">
-                                Jika Admin dan Staf mengedit record data santri atau transaksi keuangan yang sama pada jam yang sama, jendela <strong>Resolusi Konflik</strong> akan otomatis muncul saat tombol Gabung diklik. Admin dapat membandingkan data secara berdampingan (*side-by-side*) dan memilih:
+                                Jika Admin dan Staf mengubah baris data santri atau tagihan yang sama, modal <strong>Resolusi Konflik</strong> otomatis muncul saat tombol Gabung diklik. Admin dapat membandingkan secara berdampingan dan memilih:
                             </p>
                             <ul className="list-disc pl-5 mt-1 space-y-0.5 text-gray-700 text-[11px]">
-                                <li><strong>Gunakan Versi Lokal (Admin):</strong> Mempertahankan nilai yang tersimpan di komputer Hub.</li>
-                                <li><strong>Gunakan Versi Staff:</strong> Mengganti nilai dengan perubahan yang diajukan oleh staf.</li>
-                                <li><strong>Pilih Per Field (Mix &amp; Match):</strong> Memilih baris atribut tertentu (misal: alamat ambil dari versi staf, status SPP ambil dari versi admin).</li>
+                                <li><strong>Gunakan Semua Data Lokal:</strong> Mempertahankan nilai yang tersimpan di komputer Admin Pusat.</li>
+                                <li><strong>Gunakan Semua Data Staff:</strong> Menerima pembaruan dari staf.</li>
+                                <li><strong>Mix &amp; Match (Per Kolom):</strong> Memilih kolom tertentu dari versi Lokal dan kolom lain dari versi Staf, lalu klik <em>Simpan Hasil Campuran</em>.</li>
                             </ul>
                         </div>
                     </div>
@@ -960,134 +959,125 @@ export const panduanData: PanduanSectionData[] = [
     },
     {
         id: 'firebase',
-        badge: 'NEW',
+        badge: 'UPDATE',
         badgeColor: 'teal',
         title: 'Firebase Realtime & Multi-User',
         steps: [
             {
-                title: 'Apa itu Firebase Realtime?',
+                title: '1. Konsep Firebase Realtime, Tenant & Peran Anggota',
                 content: (
-                    <div className="bg-teal-50 p-4 rounded-lg border-l-4 border-teal-500 text-sm text-gray-700 space-y-3">
+                    <div className="bg-teal-50 p-4 rounded-lg border-l-4 border-teal-500 text-sm text-gray-700 space-y-2.5">
                         <p>
-                            <strong>Sinkronisasi Instan:</strong> Berbeda dengan Dropbox/WebDAV yang memerlukan proses "Kirim" dan "Terima" manual, 
-                            <strong>Firebase</strong> bekerja secara real-time. Setiap perubahan data di satu laptop akan langsung muncul di laptop lain dalam hitungan detik.
+                            <strong>Sinkronisasi Instan:</strong> Firebase Firestore menyinkronkan data secara otomatis antar perangkat dalam satu <strong>Tenant ID</strong> melalui koneksi Google Login dan listener real-time (dengan cache IndexedDB saat offline sesaat).
                         </p>
-                        <p>
-                            <strong>Multi-User Sejati:</strong> Fitur ini memungkinkan banyak admin atau staff bekerja secara bersamaan di database yang sama tanpa takut bentrok data.
+                        <p className="text-xs">
+                            <strong>Multi-User &amp; Role Anggota:</strong> Pemilik Tenant (Owner) dapat mengundang staf melalui <em>Kode Pairing v2</em> dengan role <code>admin</code>, <code>staff</code>, atau <code>viewer</code>, mengubah role anggota, maupun mencabut akses kapan saja.
                         </p>
                     </div>
                 )
             },
             {
-                title: 'Cara Aktivasi (Login Google)',
+                title: '2. Langkah Aktivasi Pemilik (Owner) di Komputer Pusat',
                 content: (
-                    <ol className="list-decimal pl-5 space-y-2 text-sm mt-1 bg-gray-50 p-3 rounded border">
+                    <ol className="list-decimal pl-5 space-y-2 text-xs bg-gray-50 p-3.5 rounded-xl border border-gray-200">
                         <li>Buka menu <strong>Pengaturan &gt; Sync Cloud</strong>.</li>
-                        <li>Pilih Provider: <strong>Firebase Realtime</strong>.</li>
-                        <li>Klik tombol <strong>"Login dengan Google"</strong>. Gunakan akun Google pondok Anda.</li>
-                        <li>Setelah login berhasil, status akan berubah menjadi <strong>"Terhubung"</strong>.</li>
+                        <li>Pada <strong>Langkah 1</strong> pilih <strong>Mode Real-Time</strong>, lalu pada <strong>Langkah 2</strong> pilih <strong>Firebase Firestore (Google)</strong>.</li>
+                        <li>Klik tombol <strong>&quot;Login dengan Google&quot;</strong> dan masuk dengan akun Google utama pondok Anda hingga status berubah menjadi <strong>&quot;Terhubung&quot;</strong>.</li>
+                        <li>(Opsional) Jika Multi-User aktif dan email belum tertaut, klik <strong>Hubungkan</strong> pada banner biru agar Anda juga dapat login lewat Google di layar masuk aplikasi.</li>
+                        <li>Klik <strong>&quot;Simpan Perubahan&quot;</strong> di bagian bawah halaman.</li>
+                        <li><strong>Migrasi Data Awal:</strong> Jika komputer ini sudah berisi data pondok, klik tombol <strong>Upload Data</strong> (atau buka sidebar <strong>Status Firebase &gt; Unggah Semua ke Firebase</strong>).</li>
                     </ol>
                 )
             },
             {
-                title: 'PENTING: Whitelist Domain (Login Google)',
+                title: '3. PENTING: Whitelist Domain (Login Google)',
                 color: 'red',
                 content: (
-                    <div className="bg-red-50 p-3 rounded border border-red-200 text-sm text-red-900 space-y-2">
-                        <p className="font-bold mb-1"><i className="bi bi-globe"></i> Otorisasi Domain di Firebase</p>
-                        <p>Agar fitur <strong>Login Google</strong> berfungsi, Firebase harus mengenali alamat website tempat aplikasi ini berjalan.</p>
-                        
-                        <div className="bg-white p-2 rounded border border-red-100 text-xs">
-                            <p className="font-bold text-gray-700 mb-1">Domain yang biasanya sudah terdaftar otomatis:</p>
-                            <ul className="list-disc pl-4 space-y-0.5">
-                                <li><code>localhost</code> (untuk pengetesan lokal)</li>
-                                <li><code>namaproject.firebaseapp.com</code></li>
-                                <li><code>namaproject.web.app</code></li>
-                            </ul>
+                    <div className="bg-red-50 p-3.5 rounded-xl border border-red-200 text-xs text-red-900 space-y-2">
+                        <p className="font-bold mb-1"><i className="bi bi-globe"></i> Otorisasi Domain di Firebase Console</p>
+                        <p>Agar <strong>Login dengan Google</strong> berfungsi di website pondok Anda (selain <code>localhost</code>, <code>*.firebaseapp.com</code>, dan <code>*.web.app</code>), domain tempat e-Santri dihosting wajib didaftarkan:</p>
+                        <ol className="list-decimal pl-5 space-y-1">
+                            <li>Buka <strong>Firebase Console</strong> &gt; Project Anda &gt; <strong>Authentication</strong> &gt; Tab <strong>Settings</strong>.</li>
+                            <li>Pilih <strong>Authorized Domains</strong> &gt; klik <strong>Add Domain</strong>.</li>
+                            <li>Masukkan domain Anda tanpa <code>https://</code> (misal: <code>esantri.pondokanda.com</code> atau <code>*.pages.dev</code>).</li>
+                        </ol>
+                        <p className="text-[10px] italic">* Tanpa langkah ini, akan muncul galat &quot;Unauthorized Domain&quot; saat Login Google.</p>
+                    </div>
+                )
+            },
+            {
+                title: '4. Langkah Pairing Multi-User: Pemilik & Staf (Pairing Code v2)',
+                content: (
+                    <div className="space-y-3 text-xs">
+                        <div className="border-l-4 border-purple-500 pl-3.5 py-2 bg-purple-50 rounded-r-xl space-y-1.5">
+                            <h4 className="font-bold text-purple-900">A. Sisi Pemilik Tenant (Komputer Pusat)</h4>
+                            <ol className="list-decimal pl-4 space-y-1 text-gray-700">
+                                <li>Di panel Firebase, pilih <strong>Role Undangan</strong> (<code>admin</code>, <code>staff</code>, atau <code>viewer</code>) sesuai kebutuhan perangkat penerima.</li>
+                                <li>Klik tombol <strong>&quot;Bagikan Sesi&quot;</strong>, atur <strong>Passphrase</strong> (min. 6 karakter), lalu klik <strong>Enkripsi &amp; Buat Kode</strong>.</li>
+                                <li>Kirimkan kode <code>ESANTRI-CLOUD2-...</code> dan passphrase lewat 2 saluran terpisah ke staf. Gunakan <strong>&quot;Bersihkan undangan lama&quot;</strong> secara berkala untuk menghapus undangan terpakai/kedaluwarsa.</li>
+                            </ol>
                         </div>
 
-                        <p>Jika Anda menggunakan domain lain (misal: <code>esantriweb.pages.dev</code>, <code>esantri.pondokanda.com</code>, atau IP Server), Anda <strong>WAJIB</strong> menambahkannya secara manual di Firebase Console:</p>
-                        
-                        <ol className="list-decimal pl-5 mt-2 space-y-1">
-                            <li>Buka <strong>Firebase Console</strong> &gt; Project Anda.</li>
-                            <li>Pilih menu <strong>Authentication</strong> &gt; Tab <strong>Settings</strong>.</li>
-                            <li>Klik <strong>Authorized Domains</strong> &gt; Klik <strong>Add Domain</strong>.</li>
-                            <li>Masukkan domain tempat aplikasi Anda dihosting (tanpa <code>https://</code>, misal: <code>esantriweb.pages.dev</code>).</li>
-                        </ol>
-                        <p className="text-[10px] italic mt-2">* Tanpa langkah ini, Anda akan menemui error "Unauthorized Domain" saat mencoba Login Google.</p>
-                    </div>
-                )
-            },
-            {
-                title: 'Alur Multi-User (Admin & Staff)',
-                content: (
-                    <div className="space-y-3">
-                        <div className="border-l-4 border-teal-500 pl-3 py-1 bg-teal-50">
-                            <h4 className="font-bold text-teal-800 text-sm">1. Sisi Admin (Pusat)</h4>
-                            <p className="text-xs">Admin login dengan Google, lalu klik tombol <strong>"Bagikan Sesi (Pairing Code)"</strong>. Berikan kode tersebut ke Staff.</p>
+                        <div className="border-l-4 border-blue-500 pl-3.5 py-2 bg-blue-50 rounded-r-xl space-y-1.5">
+                            <h4 className="font-bold text-blue-900">B. Sisi Anggota / Staf (Perangkat Lain)</h4>
+                            <ol className="list-decimal pl-4 space-y-1 text-gray-700">
+                                <li>Buka <strong>Pengaturan &gt; Sync Cloud</strong> &rarr; pada panel Firebase, klik <strong>Login dengan Google</strong> memakai akun Google milik staf sendiri (tidak perlu tahu password Google Owner!).</li>
+                                <li>Gulir ke kotak <strong>B. Setup Cepat (Untuk Staff)</strong>, tempel kode <code>ESANTRI-CLOUD2-...</code>, masukkan <strong>Passphrase</strong>, lalu klik <strong>Hubungkan</strong>.</li>
+                                <li>Sistem menggabungkan perangkat ke Tenant Pondok dan langsung menarik data awal. Jika Mode Multi-User aktif di database pondok, Anda otomatis diarahkan ke layar <strong>Login</strong> aplikasi demi keamanan.</li>
+                            </ol>
                         </div>
-                        <div className="border-l-4 border-blue-500 pl-3 py-1 bg-blue-50">
-                            <h4 className="font-bold text-blue-800 text-sm">2. Sisi Staff (Pengurus)</h4>
-                            <p className="text-xs">Staff login dengan <strong>akun Google mereka sendiri</strong>, lalu masukkan Pairing Code dari Admin di kolom "Setup Cepat".</p>
-                            <p className="text-[10px] mt-1 text-blue-700 font-bold"><i className="bi bi-shield-check"></i> AUTOMATIC REDIRECT: Jika Admin mengaktifkan Multi-User, setelah Pairing berhasil, Anda akan otomatis diarahkan ke halaman <strong>Login</strong> demi keamanan.</p>
-                            <p className="text-[10px] mt-1 text-teal-700"><strong>DATA LENGKAP:</strong> Sinkronisasi mencakup Data Santri, Data Master (Jenjang, Kelas, Matpel), dan Pengaturan.</p>
+
+                        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-950 space-y-1">
+                            <strong><i className="bi bi-database-exclamation text-amber-600 mr-1"></i> Aturan Perangkat Baru Kosong vs Migrasi Awal:</strong>
+                            <p className="text-[11px] text-gray-700">
+                                Di komputer staf yang masih kosong (0 data), selalu pakai <strong>Tarik Data Cloud</strong> / <strong>Tarik &amp; Segarkan dari Firebase</strong>—jangan tekan <em>Upload Data</em> atau <em>Unggah Semua ke Firebase</em> sebelum data cloud ditarik.
+                            </p>
                         </div>
-                        <p className="text-[10px] text-gray-500 italic">* Metode ini lebih aman karena Staff tidak perlu tahu password akun Google Admin.</p>
                     </div>
                 )
             },
             {
-                title: 'Migrasi Data Awal (PENTING)',
-                color: 'orange',
+                title: '5. Kelola Anggota Tenant, Cabut Akses, E2EE & Panel Status',
                 content: (
-                    <div className="bg-orange-50 p-3 rounded border border-orange-200 text-sm">
-                        <p className="mb-2">Jika Anda sudah memiliki data lokal dan ingin memindahkannya ke Firebase untuk pertama kali:</p>
-                        <ol className="list-decimal pl-5 space-y-1">
-                            <li>Pastikan Anda sudah login ke Firebase.</li>
-                            <li>Klik tombol <strong>"Upload Semua Data ke Cloud"</strong> di menu Pengaturan Cloud.</li>
-                            <li>Tunggu hingga proses selesai. Sekarang data Anda sudah ada di cloud dan siap diakses perangkat lain.</li>
-                        </ol>
+                    <div className="space-y-3 text-xs text-gray-700">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5">
+                                <strong className="text-slate-900 font-bold block">Anggota Tenant Terhubung &amp; Pencabutan</strong>
+                                <p className="text-[11px] leading-relaxed">
+                                    Pemilik dapat memantau daftar UID anggota, mengganti role lewat dropdown <code>Ubah role</code>, atau menekan <strong>Cabut akses anggota</strong>. Perangkat yang dicabut langsung menerima pemberitahuan pencabutan dan berhenti menyinkronkan data tenant.
+                                </p>
+                            </div>
+                            <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5">
+                                <strong className="text-slate-900 font-bold block">Status Firebase, E2EE &amp; Karantina</strong>
+                                <p className="text-[11px] leading-relaxed">
+                                    Menu sidebar <strong>Status Firebase</strong> menampilkan <em>Panel Status Sinkronisasi Seragam</em> (5 metrik), 3 aksi manual (<em>Tarik &amp; Segarkan dari Firebase</em>, <em>Unggah Semua ke Firebase</em>, <em>Sinkronkan Pendaftar PSB</em>), serta panel <strong>Karantina</strong> apabila ditemukan dokumen plaintext saat E2EE Sync aktif (klik <em>Terima &amp; enkripsi ulang</em> bila sah).
+                                </p>
+                            </div>
+                        </div>
                     </div>
                 )
             },
             {
-                title: 'Penggunaan Project Sendiri (Versi Build / Mandiri)',
+                title: '6. Project Firebase Sendiri (Advanced) & Batas Paket Gratis',
                 color: 'purple',
                 content: (
-                    <div className="bg-purple-50 p-3 rounded border border-purple-200 text-sm text-purple-900">
-                        <p className="font-bold mb-1"><i className="bi bi-gear-wide-connected"></i> Konfigurasi Kustom (App Key/Secret)</p>
-                        <p className="mb-2">Jika Anda menggunakan versi build yang tidak memiliki URL tetap atau ingin menggunakan project Firebase sendiri:</p>
-                        <ol className="list-decimal pl-5 space-y-1">
-                            <li>Buka menu <strong>Pengaturan &gt; Sync Cloud</strong>.</li>
-                            <li>Klik <strong>"Gunakan Project Firebase Sendiri (Advanced)"</strong>.</li>
-                            <li>Masukkan <strong>API Key, Project ID, App ID</strong>, dll (didapat dari Firebase Console). Ini adalah padanan dari App Key/Secret di Dropbox.</li>
-                            <li>Klik <strong>Simpan</strong> dan <strong>Refresh Halaman</strong>.</li>
-                            <li><strong>PENTING:</strong> Jangan lupa mendaftarkan domain website Anda di menu <em>Authentication &gt; Settings &gt; Authorized Domains</em> pada Firebase Console project baru Anda tersebut.</li>
-                        </ol>
-                        <p className="mt-2 text-[10px] italic">* Catatan: Untuk versi build lokal, pastikan Anda menjalankan aplikasi melalui local server (seperti <code>npx serve</code>) agar Login Google tetap berfungsi.</p>
-                    </div>
-                )
-            },
-            {
-                title: 'Keamanan & Isolasi Data',
-                content: (
-                    <p className="text-sm">
-                        Setiap pondok memiliki <strong>Tenant ID</strong> unik. Data Pondok A tidak akan bisa dilihat oleh Pondok B meskipun menggunakan aplikasi yang sama. 
-                        Akses staff dikontrol melalui daftar anggota yang hanya bisa dikelola oleh Admin Pondok tersebut.
-                    </p>
-                )
-            },
-            {
-                title: 'Batasan Versi Gratis (Free Tier)',
-                color: 'red',
-                content: (
-                    <div className="bg-red-50 p-3 rounded border border-red-200 text-sm text-red-900">
-                        <p className="font-bold mb-1"><i className="bi bi-exclamation-triangle-fill"></i> Ketentuan Firebase Free Tier:</p>
-                        <ul className="list-disc pl-5 space-y-1">
-                            <li><strong>Penyimpanan:</strong> Maksimal 1GB untuk database dan 5GB untuk file dokumen.</li>
-                            <li><strong>Transfer Data:</strong> Ada batasan kuota harian untuk baca/tulis data (50k read / 20k write per hari).</li>
-                            <li><strong>Jika Kuota Habis:</strong> Sinkronisasi akan terhenti sementara hingga kuota direset keesokan harinya. Untuk penggunaan skala besar, disarankan upgrade ke paket Pay-as-you-go (Blaze).</li>
-                        </ul>
+                    <div className="space-y-3 text-xs">
+                        <div className="bg-purple-50 p-3.5 rounded-xl border border-purple-200 text-purple-950 space-y-1.5">
+                            <p className="font-bold"><i className="bi bi-gear-wide-connected"></i> Gunakan Project Firebase Sendiri (Advanced)</p>
+                            <ol className="list-decimal pl-5 space-y-1 text-gray-700">
+                                <li>Di <strong>Pengaturan &gt; Sync Cloud &gt; Firebase</strong>, klik <strong>Gunakan Project Firebase Sendiri (Advanced)</strong>.</li>
+                                <li>Isi <strong>API Key, Project ID, Auth Domain, App ID</strong> (dan Database ID opsional) dari Firebase Console &gt; Project Settings.</li>
+                                <li>Klik <strong>Simpan Perubahan</strong> lalu <strong>Refresh Halaman</strong>, serta daftarkan domain web Anda di <em>Authentication &gt; Settings &gt; Authorized Domains</em> dan pasang aturan keamanan Firestore tenant.</li>
+                            </ol>
+                        </div>
+
+                        <div className="bg-red-50 p-3.5 rounded-xl border border-red-200 text-red-950 space-y-1">
+                            <p className="font-bold"><i className="bi bi-exclamation-triangle-fill"></i> Batasan Paket Gratis (Spark Tier)</p>
+                            <ul className="list-disc pl-5 space-y-1 text-[11px]">
+                                <li><strong>Batas Dokumen &amp; Kuota Harian:</strong> Ukuran maks 1 dokumen Firestore 1 MiB; kuota gratis paket Spark (sekitar 50 ribu baca / 20 ribu tulis / 20 ribu hapus per hari &amp; 1 GiB storage) dapat terlampaui jika pondok besar sering mengunggah ulang penuh.</li>
+                                <li><strong>Jika Kuota Harian Habis:</strong> Sinkronisasi berhenti sementara sampai reset harian berikutnya (atau pertimbangkan upgrade ke Blaze / beralih ke <strong>Cloudflare D1</strong> atau <strong>Supabase</strong>).</li>
+                            </ul>
+                        </div>
                     </div>
                 )
             }
@@ -1097,16 +1087,15 @@ export const panduanData: PanduanSectionData[] = [
         id: 'cloud',
         badge: 'UPDATE',
         badgeColor: 'purple',
-        title: 'Sinkronisasi Cloud & Multi-Admin',
+        title: 'Sinkronisasi Cloud & Multi-Admin (Panduan Lengkap Step-by-Step)',
         steps: [
             {
-                title: '1. Konsep 2 Model Kerja Sama Tim (Multi-Admin)',
+                title: '1. Peta 2 Model & Perbandingan 6 Penyedia Cloud Aktif',
                 color: 'purple',
                 content: (
                     <div className="space-y-3.5 text-sm text-gray-700">
-                        <p className="leading-relaxed">
-                            Aplikasi e-Santri menyimpan data secara lokal di browser komputer Anda (Offline-First). Untuk berkolaborasi antar admin, 
-                            aplikasi menyediakan <strong>2 Model Arsitektur Sinkronisasi</strong> yang dapat dipilih di menu <em>Pengaturan &gt; Cloud</em>:
+                        <p className="leading-relaxed text-xs">
+                            e-Santri bekerja secara <strong>Offline-First</strong> di IndexedDB browser Anda dan menyediakan <strong>6 penyedia sinkronisasi aktif</strong> di menu <em>Pengaturan &gt; Sync Cloud</em>, terbagi dalam 2 model kerja sama tim:
                         </p>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -1114,17 +1103,14 @@ export const panduanData: PanduanSectionData[] = [
                                 <div className="flex items-center justify-between border-b border-teal-200/70 pb-1.5">
                                     <h5 className="font-bold text-teal-900 flex items-center gap-1.5 text-xs">
                                         <span className="w-5 h-5 rounded-full bg-teal-600 text-white flex items-center justify-center text-[10px] font-black">1</span>
-                                        Model Real-Time (Live Cloud Sync)
+                                        Model Real-Time (Otomatis)
                                     </h5>
-                                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Otomatis</span>
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">RBAC Server</span>
                                 </div>
-                                <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Setiap transaksi yang diinput admin langsung mengalir seketika ke komputer lain via WebSocket &amp; Cloud DB.
-                                </p>
-                                <ul className="list-disc pl-4 space-y-1 text-[11px] text-teal-900 font-medium">
-                                    <li><strong>Firebase Firestore:</strong> Login Google 1-klik, pairing tenant otomatis.</li>
-                                    <li><strong>Supabase:</strong> PostgreSQL Cloud, 500 MB gratis, WebSocket realtime.</li>
-                                    <li><strong>Cloudflare D1:</strong> Edge SQLite super cepat, 5 juta baris baca/hari gratis.</li>
+                                <ul className="list-disc pl-4 space-y-1 text-[11px] text-teal-950">
+                                    <li><strong>Firebase Firestore (Google):</strong> Setup paling cepat (login Google 1-klik), sinkron sub-detik, ideal untuk tim kecil–menengah yang sudah memakai akun Google.</li>
+                                    <li><strong>Supabase (PostgreSQL Realtime):</strong> 500 MB gratis, WebSocket realtime + login Email &amp; Sandi / Google OAuth + RLS ketat + cabut akses seketika.</li>
+                                    <li><strong>Cloudflare D1 + Workers:</strong> Edge SQLite 5 GB / 5 juta baca/hari gratis, polling 5s/45s, Member Key per perangkat yang mudah dicabut.</li>
                                 </ul>
                             </div>
 
@@ -1132,153 +1118,167 @@ export const panduanData: PanduanSectionData[] = [
                                 <div className="flex items-center justify-between border-b border-indigo-200/70 pb-1.5">
                                     <h5 className="font-bold text-indigo-900 flex items-center gap-1.5 text-xs">
                                         <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px] font-black">2</span>
-                                        Model Hub &amp; Spoke (Offline-First)
+                                        Model Hub &amp; Spoke (Kurasi Admin)
                                     </h5>
-                                    <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">Kurasi Terpusat</span>
+                                    <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">Offline-First</span>
                                 </div>
-                                <p className="text-[11px] text-gray-600 leading-relaxed">
-                                    Staf bekerja offline mandiri, lalu menyetor paket berkas perubahan ke folder cloud untuk disahkan oleh Admin Pusat.
-                                </p>
-                                <ul className="list-disc pl-4 space-y-1 text-[11px] text-indigo-900 font-medium">
-                                    <li><strong>Cloudflare R2:</strong> S3 Object Storage, 10 GB gratis, $0 biaya unduh, bebas batas perangkat.</li>
-                                    <li><strong>Dropbox:</strong> Populer &amp; mudah, gratis 2 GB (maksimal 3 perangkat akun gratis).</li>
-                                    <li><strong>WebDAV:</strong> Server mandiri pesantren (CasaOS, Synology, Nextcloud).</li>
+                                <ul className="list-disc pl-4 space-y-1 text-[11px] text-indigo-950">
+                                    <li><strong>Cloudflare R2 (Worker API):</strong> <em>Rekomendasi utama Hub &amp; Spoke</em> — 10 GB gratis, $0 biaya unduh, Pola Dua Kunci (Admin/Staff), bebas batas perangkat.</li>
+                                    <li><strong>Dropbox Cloud:</strong> Mudah disetup lewat OAuth, gratis 2 GB (terbatas maks <strong>3 perangkat</strong> di akun Basic gratis).</li>
+                                    <li><strong>WebDAV / Nextcloud / CasaOS:</strong> Untuk pondok yang memiliki server lokal atau VPS sendiri (wajib CORS aktif).</li>
                                 </ul>
                             </div>
+                        </div>
+
+                        <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-700">
+                            <strong>Butuh panduan detail platform tertentu?</strong> Buka tab panduan khusus di sidebar Panduan ini: <em>Cloudflare R2</em>, <em>Cloudflare D1 + Workers</em>, <em>Supabase</em>, <em>Firebase Realtime &amp; Multi-User</em>, <em>Pusat Sinkronisasi</em>, dan <em>Keamanan Zero-Knowledge (E2EE)</em>.
                         </div>
                     </div>
                 )
             },
             {
-                title: '2. PENTING: Penjelasan Batasan 3 Perangkat Dropbox & Solusinya',
+                title: '2. Langkah Konfigurasi Terpadu Step-by-Step (Semua Penyedia)',
+                color: 'teal',
+                content: (
+                    <div className="space-y-3 text-sm text-gray-700">
+                        <ol className="list-decimal pl-5 space-y-2 text-xs bg-white p-3.5 rounded-xl border border-teal-200">
+                            <li>
+                                <strong>Langkah 1 — Pilih Model Kolaborasi:</strong> Buka <strong>Pengaturan &gt; Sync Cloud</strong>, klik kartu <strong>Mode Real-Time</strong> atau <strong>Mode Hub &amp; Spoke</strong>.
+                            </li>
+                            <li>
+                                <strong>Langkah 2 — Pilih Penyedia &amp; Opsi Pendukung:</strong> Klik salah satu penyedia aktif. Atur saklar <strong>Auto Sync Tiap 5 Menit</strong> bila diinginkan serta isi <strong>Kontak Admin Inti</strong> (WhatsApp/Telegram) untuk konfirmasi staf pasca-setor.
+                            </li>
+                            <li>
+                                <strong>Langkah 3 — Isi Kredensial &amp; Uji Koneksi di Komputer Admin Utama:</strong>
+                                <ul className="list-disc pl-4 mt-1 space-y-0.5 text-gray-600">
+                                    <li><em>Firebase:</em> Login Google &rarr; <strong>Simpan Perubahan</strong> &rarr; <strong>Upload Data</strong>.</li>
+                                    <li><em>Supabase:</em> Jalankan SQL v3 &rarr; isi URL + Publishable Key &rarr; <strong>2. Uji Koneksi &amp; Versi Skema</strong> &rarr; <strong>Simpan Perubahan</strong> &rarr; Login Email/Google &rarr; <strong>Inisialisasi Tenant Sebagai Pemilik (Owner)</strong>.</li>
+                                    <li><em>Cloudflare D1:</em> Jalankan SQL + Deploy Worker (binding <code>DB</code>, Secret <code>OWNER_KEY</code>) &rarr; isi URL + Owner Key &rarr; <strong>Uji Koneksi &amp; Versi</strong> &rarr; <strong>Simpan Perubahan</strong>.</li>
+                                    <li><em>Cloudflare R2:</em> Deploy Worker (binding <code>BUCKET</code>, Secret <code>ADMIN_KEY</code> &amp; <code>STAFF_KEY</code>) &rarr; isi URL, Staff Key, Admin Key &rarr; <strong>Uji Koneksi</strong> &rarr; <strong>Simpan Perubahan</strong>.</li>
+                                    <li><em>Dropbox / WebDAV:</em> Otorisasi OAuth / Test Koneksi &amp; Simpan sesuai langkah di bawah.</li>
+                                </ul>
+                            </li>
+                            <li>
+                                <strong>Langkah 4 — Inisialisasi Data Cloud Pertama Kali:</strong> Dari komputer yang sudah berisi data pondok, buka menu sidebar <strong>Pusat Sync / Status &amp; Kontrol</strong> dan klik <strong>Publikasikan Master</strong> (Hub &amp; Spoke) atau <strong>Unggah Semua</strong> (Real-Time).
+                            </li>
+                            <li>
+                                <strong>Langkah 5 — Hubungkan Perangkat Staf dengan Pairing Code v2 + Passphrase:</strong> Buat kode <code>ESANTRI-CLOUD2-...</code> dari komputer Admin/Pemilik, lalu tempel di komputer staf pada kotak <strong>B. Setup Cepat (Untuk Staff)</strong> &rarr; isi <strong>Passphrase</strong> &rarr; klik <strong>Hubungkan</strong>. Perangkat staf baru otomatis menarik data dari Cloud!
+                            </li>
+                        </ol>
+                    </div>
+                )
+            },
+            {
+                title: '3. PENTING: Batasan 3 Perangkat Dropbox Basic & Alternatifnya',
                 color: 'red',
                 content: (
                     <div className="space-y-3 text-sm text-gray-700">
-                        <div className="bg-red-50 p-4 rounded-xl border border-red-200 text-xs text-red-950 space-y-2">
-                            <h5 className="font-bold flex items-center gap-2 text-red-900 text-sm">
-                                <i className="bi bi-exclamation-triangle-fill text-red-600 text-base"></i>
-                                Mengapa Muncul Peringatan: &quot;Batasan Dropbox: Maksimal 3 Perangkat Terhubung&quot;?
+                        <div className="bg-red-50 p-3.5 rounded-xl border border-red-200 text-xs text-red-950 space-y-1.5">
+                            <h5 className="font-bold flex items-center gap-2 text-red-900">
+                                <i className="bi bi-exclamation-triangle-fill text-red-600"></i>
+                                Mengapa Dropbox Basic Maksimal 3 Perangkat?
                             </h5>
                             <p className="leading-relaxed">
-                                Dropbox Inc. secara resmi memberlakukan kebijakan keamanan ketat pada jenis akun <strong>Dropbox Basic (Gratis 2 GB)</strong>: 
-                                <strong> satu akun hanya boleh menautkan maksimal 3 perangkat secara bersamaan</strong> (termasuk laptop, PC, dan smartphone).
+                                Akun gratis <strong>Dropbox Basic (2 GB)</strong> membatasi maksimal <strong>3 perangkat tertaut secara bersamaan</strong>. Jika Admin membagikan Pairing Code ke 4 laptop/HP atau lebih, Dropbox dapat menolak otorisasi baru atau mencabut sesi lama.
                             </p>
                         </div>
 
-                        <div className="bg-white p-3.5 rounded-xl border border-gray-200 text-xs space-y-2">
-                            <strong className="text-slate-800 block font-bold">Dampaknya pada Penggunaan Multi-Admin di Pesantren:</strong>
-                            <p className="text-gray-600 leading-relaxed">
-                                Jika Admin membagikan <em>Pairing Code</em> Dropbox ke lebih dari 2 orang staf (sehingga total komputer yang aktif menjadi 4 perangkat atau lebih), 
-                                sistem Dropbox dapat <strong>menolak otorisasi sesi baru atau mencabut token sesi lama secara sepihak</strong>.
-                            </p>
-                            <div className="p-3 bg-amber-50 rounded-lg border border-amber-200 text-amber-900 space-y-1 mt-2">
-                                <strong className="block font-bold">Rekomendasi Solusi Jika Staf Lebih dari 3 Orang:</strong>
-                                <ul className="list-disc pl-4 space-y-1 text-[11px]">
-                                    <li><strong>Gunakan Cloudflare R2 (Sangat Direkomendasikan):</strong> Kuota 10 GB permanen gratis, <strong>tanpa batasan jumlah perangkat</strong>, dan token API tidak kedaluwarsa.</li>
-                                    <li><strong>Gunakan Supabase atau Firebase:</strong> Bebas digunakan oleh banyak admin secara serentak tanpa batasan perangkat komputer.</li>
-                                    <li><strong>Gunakan WebDAV / Nextcloud:</strong> Dipasang di server lokal atau VPS mandiri pondok tanpa intervensi pihak ketiga.</li>
-                                </ul>
-                            </div>
+                        <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-950 space-y-1 text-xs">
+                            <strong className="block font-bold">Solusi jika perangkat staf lebih dari 3:</strong>
+                            <ul className="list-disc pl-4 space-y-1 text-[11px]">
+                                <li><strong>Cloudflare R2 (Rekomendasi Hub &amp; Spoke):</strong> 10 GB gratis, $0 biaya egress, tanpa batas jumlah perangkat.</li>
+                                <li><strong>Cloudflare D1 / Supabase / Firebase (Real-Time):</strong> Mendukung banyak perangkat dengan manajemen anggota &amp; pencabutan akses per individu.</li>
+                                <li><strong>WebDAV / Nextcloud:</strong> Server mandiri pondok tanpa batas pihak ketiga.</li>
+                            </ul>
                         </div>
                     </div>
                 )
             },
             {
-                title: '3. Setup Platform: Dropbox Developer App & Kredensial',
+                title: '4. Setup Platform: Dropbox Developer App & Otorisasi',
                 color: 'blue',
                 content: (
                     <div className="space-y-3 text-sm text-gray-700">
-                        <p className="text-xs">Jika Anda memilih Dropbox untuk Hub &amp; Spoke, ikuti langkah pembuatan aplikasi di portal Dropbox Developer:</p>
-                        <ol className="list-decimal pl-5 space-y-2 text-xs bg-gray-50 p-3.5 rounded-xl border border-gray-200">
-                            <li>Buka <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noreferrer" className="text-blue-600 font-bold underline">Dropbox Developer Console</a> dan login dengan akun Dropbox Anda.</li>
-                            <li>Klik tombol <strong>Create app</strong>.</li>
-                            <li>Pilih <strong>Scoped access</strong> &gt; Pilih <strong>Full Dropbox</strong> (atau App folder).</li>
-                            <li>Beri nama aplikasi, misal: <code className="bg-white px-1.5 py-0.5 rounded border border-gray-300 font-bold">eSantri-Cloud-Pondok</code> &gt; Klik <strong>Create app</strong>.</li>
-                            <li>
-                                <strong>Atur Permissions:</strong> Masuk ke tab <strong>Permissions</strong>, centang izin:
-                                <ul className="list-disc pl-4 mt-1 space-y-0.5 text-blue-900 font-mono text-[11px]">
-                                    <li><code>files.content.write</code></li>
-                                    <li><code>files.content.read</code></li>
-                                </ul>
-                                Klik tombol <strong>Submit</strong> di bagian bawah halaman.
-                            </li>
-                            <li>
-                                <strong>Atur Redirect URIs:</strong> Masuk ke tab <strong>Settings</strong>, cari kolom <em>Redirect URIs</em>, dan masukkan URL website e-Santri tempat aplikasi berjalan (misal: <code>https://esantri.domainanda.com</code> atau URL preview Anda).
-                            </li>
-                            <li>
-                                <strong>Salin Kredensial:</strong> Salin <strong>App key</strong> dan <strong>App secret</strong>.
-                            </li>
-                            <li>
-                                <strong>Otorisasi di e-Santri:</strong> Buka <em>Pengaturan &gt; Cloud &gt; Dropbox</em>, masukkan App Key &amp; Secret, klik <strong>Dapatkan Kode Otorisasi</strong>, setujui akses di browser, lalu salin kode yang muncul ke kolom verifikasi.
-                            </li>
+                        <ol className="list-decimal pl-5 space-y-1.5 text-xs bg-gray-50 p-3.5 rounded-xl border border-gray-200">
+                            <li>Buka <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noreferrer" className="text-blue-600 font-bold underline">Dropbox Developer Console</a> &rarr; klik <strong>Create app</strong> &rarr; pilih <strong>Scoped access</strong> &rarr; pilih <strong>Full Dropbox</strong> (atau App folder).</li>
+                            <li>Masuk tab <strong>Permissions</strong>, centang <code>files.content.write</code> dan <code>files.content.read</code>, lalu klik <strong>Submit</strong>.</li>
+                            <li>Masuk tab <strong>Settings</strong>, daftarkan URL website e-Santri Anda di kolom <em>Redirect URIs</em> (tanpa jalur tambahan, sesuai origin tempat aplikasi dibuka).</li>
+                            <li>Salin <strong>App key</strong> dan <strong>App secret</strong> ke form <em>Setup Dropbox (Hub &amp; Spoke)</em> di e-Santri.</li>
+                            <li>Klik <strong>1. Dapatkan Kode Otorisasi (Buka Browser)</strong>, setujui izin di Dropbox, salin nilai setelah <code>?code=</code> di address bar, tempel ke kolom <strong>2. Paste Kode Disini...</strong>, lalu klik <strong>3. Verifikasi &amp; Simpan</strong>.</li>
+                            <li>Setelah status berubah <strong>Terhubung</strong>, gunakan tombol <strong>Bagikan Sesi (Pairing Code)</strong> untuk menghasilkan kode v2 terenkripsi bagi staf.</li>
                         </ol>
                     </div>
                 )
             },
             {
-                title: '4. Setup Platform: WebDAV / Nextcloud / CasaOS',
+                title: '5. Setup Platform: WebDAV / Nextcloud / CasaOS',
                 color: 'orange',
                 content: (
                     <div className="space-y-3 text-sm text-gray-700">
-                        <p className="text-xs">Untuk pondok yang memiliki server lokal (NAS, CasaOS, Synology, TrueNAS, atau VPS Nextcloud):</p>
-                        <ol className="list-decimal pl-5 space-y-2 text-xs bg-gray-50 p-3.5 rounded-xl border border-gray-200">
-                            <li>Buka aplikasi Nextcloud / server WebDAV Anda.</li>
-                            <li>Buka menu <strong>Files</strong> &gt; di pojok kiri bawah klik <strong>Files settings</strong> untuk menyalin URL WebDAV (contoh: <code>https://nextcloud.domain.com/remote.php/dav/files/user/</code>).</li>
-                            <li>Disarankan membuat <strong>App Password</strong> di menu <em>Settings &gt; Security &gt; Devices &amp; client credentials</em> agar tidak menggunakan password akun utama.</li>
-                            <li>Pastikan server mengizinkan <strong>CORS</strong> untuk domain e-Santri Anda.</li>
-                            <li>Buka menu <em>Pengaturan &gt; Cloud &gt; WebDAV</em> di e-Santri, masukkan URL, Username, dan Password, lalu klik <strong>Test Koneksi &amp; Simpan</strong>.</li>
+                        <ol className="list-decimal pl-5 space-y-1.5 text-xs bg-gray-50 p-3.5 rounded-xl border border-gray-200">
+                            <li>Di Nextcloud / server WebDAV Anda, salin alamat endpoint WebDAV (contoh: <code>https://nextcloud.domain.com/remote.php/dav/files/user/</code>).</li>
+                            <li>Buat <strong>App Password</strong> di <em>Settings &gt; Security &gt; Devices &amp; client credentials</em> agar tidak memakai kata sandi utama admin server.</li>
+                            <li>Wajib aktifkan header <strong>CORS</strong> di reverse proxy/server untuk domain e-Santri Anda (mengizinkan metode <code>GET, PUT, DELETE, PROPFIND, MKCOL</code> serta header <code>Authorization, Depth, If-Match, ETag, Date</code>).</li>
+                            <li>Di <em>Pengaturan &gt; Sync Cloud &gt; WebDAV / Nextcloud</em>, isi <strong>WebDAV URL</strong>, <strong>Username</strong>, <strong>Password / App Password</strong>, lalu klik <strong>Test Koneksi &amp; Simpan</strong>.</li>
+                            <li>Klik <strong>Bagikan Sesi</strong> bila ingin membagikan konfigurasi ke staf lewat Pairing Code v2 + Passphrase.</li>
                         </ol>
                     </div>
                 )
             },
             {
-                title: 'Pembaruan Data Staff (Otomatis)',
+                title: '6. Pindah Penyedia Tanpa Hilang Data & Proteksi Perangkat Kosong',
+                color: 'amber',
+                content: (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-gray-700">
+                        <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 space-y-1.5">
+                            <strong className="text-amber-950 font-bold flex items-center gap-1.5">
+                                <i className="bi bi-arrow-left-right text-amber-600"></i> Prosedur Aman Pindah Penyedia
+                            </strong>
+                            <ol className="list-decimal pl-4 space-y-1 text-[11px] leading-relaxed">
+                                <li>Kirim semua perubahan tertunda (<em>Setor Data</em> / <em>Kirim Antrean</em>) di penyedia lama sampai <strong>Antrean Tertunda = 0</strong>.</li>
+                                <li>Pilih penyedia baru di <em>Pengaturan &gt; Sync Cloud</em> &rarr; baca detail di modal <strong>Konfirmasi Pindah Penyedia Sinkronisasi</strong> lalu lanjutkan.</li>
+                                <li>Lengkapi konfigurasi penyedia baru &rarr; klik <strong>Simpan Perubahan</strong>. Data santri &amp; keuangan lokal tetap utuh 100%, kursor/ETag lama diisolasi otomatis.</li>
+                            </ol>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50/70 space-y-1.5">
+                            <strong className="text-rose-950 font-bold flex items-center gap-1.5">
+                                <i className="bi bi-database-exclamation text-rose-600"></i> Proteksi Perangkat Kosong (0 Data)
+                            </strong>
+                            <p className="text-[11px] leading-relaxed">
+                                Jika laptop baru atau browser habis dibersihkan cache-nya (<strong>0 catatan inti</strong>), aplikasi menahan aksi unggah paksa dengan modal merah <em>&quot;Peringatan Perangkat Kosong&quot;</em>. Selalu klik <strong>Tarik Perubahan Baru / Ambil Master / Tarik Data Cloud</strong> terlebih dahulu agar data di Cloud tidak pernah tertimpa.
+                            </p>
+                        </div>
+                    </div>
+                )
+            },
+            {
+                title: '7. SOP Harian & Pemantauan Panel Status Sinkronisasi Seragam',
                 color: 'teal',
                 content: (
-                    <div className="bg-teal-50 p-3 rounded border border-teal-200 text-sm">
-                        <p>Untuk memudahkan Staff, sistem telah dilengkapi fitur <strong>Auto-Pull on Login</strong>:</p>
-                        <ul className="list-disc pl-5 mt-2 space-y-1">
-                            <li>Setiap kali Staff <strong>Login</strong>, aplikasi akan otomatis menarik (Pull) data Master terbaru dari Cloud.</li>
-                            <li><strong>Incremental Sync:</strong> Aplikasi hanya mengirim data yang berubah saja (Deltas), sehingga sinkronisasi jauh lebih cepat dan hemat data.</li>
-                            <li><strong>Pending Badge:</strong> Muncul indikator angka pada tombol Sync jika ada data baru yang belum terkirim ke Cloud.</li>
-                        </ul>
-                    </div>
-                )
-            },
-            {
-                title: 'SOP Harian: Alur Kerja Staff',
-                color: 'black',
-                content: (
-                    <div className="space-y-3">
-                        <div className="border-l-4 border-green-500 pl-3 py-1 bg-green-50">
-                            <h4 className="font-bold text-green-800 text-sm">PAGI HARI (Sebelum Mulai Kerja)</h4>
-                            <p className="text-xs">Klik tombol <strong>Sync Cloud &gt; Ambil Master Data</strong>. Ini memastikan Anda bekerja dengan data terbaru yang sudah disahkan Admin.</p>
+                    <div className="space-y-3 text-xs text-gray-700">
+                        <div className="p-3 bg-teal-50 rounded-xl border border-teal-200 space-y-1.5">
+                            <strong className="text-teal-950 font-bold block">Panel Status Sinkronisasi Seragam (Seluruh 6 Penyedia)</strong>
+                            <p className="text-[11px] leading-relaxed">
+                                Buka menu sidebar <strong>Pusat Sync / Status &amp; Kontrol</strong> untuk memantau 5 metrik seragam: (1) <strong>Terakhir Sinkron</strong> (detail Tarik &amp; Kirim terpisah), (2) <strong>Antrean Tertunda</strong>, (3) <strong>Pembatasan Role</strong> (tabel yang dilewati sesuai peran), (4) <strong>Selisih Jam</strong> (peringatan otomatis jika melenceng &gt; 2 menit), dan (5) <strong>Audit Saldo &amp; Stok</strong> (lengkap dengan tombol <em>Perbaiki</em> saldo dari riwayat). Jika E2EE aktif dan ada data cloud masih plaintext, panel <strong>Karantina</strong> muncul dengan tombol <em>Terima &amp; enkripsi ulang</em>.
+                            </p>
                         </div>
-                        <div className="border-l-4 border-blue-500 pl-3 py-1 bg-blue-50">
-                            <h4 className="font-bold text-blue-800 text-sm">SIANG HARI (Saat Bekerja)</h4>
-                            <p className="text-xs">Lakukan input data seperti biasa (Terima Pembayaran, Input Santri). Bisa dilakukan tanpa internet.</p>
-                        </div>
-                        <div className="border-l-4 border-orange-500 pl-3 py-1 bg-orange-50">
-                            <h4 className="font-bold text-orange-800 text-sm">SORE HARI (Sebelum Pulang)</h4>
-                            <p className="text-xs">Pastikan ada internet. Klik tombol <strong>Sync Cloud &gt; Kirim Perubahan</strong>. Ini akan mengirim pekerjaan Anda hari ini ke "Inbox" Admin.</p>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="border-l-4 border-emerald-500 pl-3 py-1.5 bg-emerald-50/70 rounded-r-lg space-y-1">
+                                <h4 className="font-bold text-emerald-900">SOP Harian Staf (Hub &amp; Spoke)</h4>
+                                <p className="text-[11px] text-gray-700">
+                                    <strong>Login:</strong> Master Data ditarik otomatis (<em>Auto-Pull</em>) tanpa menimpa kerjaan lokal yang lupa disetor. <strong>Siang:</strong> Input data offline/online. <strong>Sore:</strong> Klik <strong>Setor Data</strong> (bisa aktifkan pengingat sebelum logout &amp; <em>Kontak Admin Inti</em> WA/Telegram).
+                                </p>
+                            </div>
+                            <div className="border-l-4 border-indigo-500 pl-3 py-1.5 bg-indigo-50/70 rounded-r-lg space-y-1">
+                                <h4 className="font-bold text-indigo-900">SOP Harian Admin Pusat (Hub &amp; Spoke)</h4>
+                                <p className="text-[11px] text-gray-700">
+                                    Buka <strong>Pusat Sync</strong> &rarr; <strong>Segarkan Inbox</strong> &rarr; cek <strong>Rincian</strong> &rarr; klik <strong>Gabung</strong> atau <strong>Gabung Semua</strong> &rarr; wajib tekan <strong>Publikasikan Master</strong> &rarr; klik <strong>Bersihkan yang Sudah Digabung</strong> secara berkala.
+                                </p>
+                            </div>
                         </div>
                     </div>
-                )
-            },
-            {
-                title: 'SOP Harian: Alur Kerja Admin Pusat',
-                color: 'black',
-                content: (
-                    <>
-                        <p className="text-sm mb-2">Dilakukan sore hari setelah semua staff melakukan "Kirim Perubahan".</p>
-                        <ol className="list-decimal pl-5 space-y-1 text-sm mt-1 border p-3 rounded">
-                            <li>Buka menu <strong>Pusat Sync</strong> di sidebar (muncul jika login sebagai Admin).</li>
-                            <li>Klik <strong>Segarkan</strong> untuk melihat file kiriman Staff.</li>
-                            <li>Klik <strong>Gabung</strong> pada setiap file yang masuk. Sistem akan menggabungkan data staff ke database pusat secara cerdas.</li>
-                            <li>Setelah semua file digabung, klik tombol biru besar: <strong>Publikasikan Master</strong>.</li>
-                            <li>Selesai. Data Master di Cloud sudah terupdate dan siap diambil Staff besok pagi.</li>
-                        </ol>
-                    </>
                 )
             }
         ]

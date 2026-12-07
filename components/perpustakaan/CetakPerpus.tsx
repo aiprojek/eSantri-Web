@@ -7,6 +7,7 @@ import { KartuPerpusTemplate } from './print/KartuPerpusTemplate';
 import { SlipBukuTemplate } from './print/SlipBukuTemplate';
 import { LabelBukuTemplate } from './print/LabelBukuTemplate';
 import { printToPdfNative } from '../../utils/pdfGenerator';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 
 interface CetakPerpusProps {
     bukuList: Buku[];
@@ -242,12 +243,7 @@ export const CetakPerpus: React.FC<CetakPerpusProps> = ({ bukuList }) => {
 </html>`;
 
         const blob = new Blob([htmlContent], { type: 'text/html' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'Cetak_Perpustakaan.html';
-        a.click();
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, 'Cetak_Perpustakaan.html');
     };
 
     // --- SMART ZOOM (matching ReportPreviewPanel) ---

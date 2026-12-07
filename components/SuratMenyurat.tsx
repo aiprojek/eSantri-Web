@@ -60,7 +60,7 @@ const TemplateModal: React.FC<{
     initialData?: SuratTemplate;
 }> = ({ isOpen, onClose, onSave, initialData }) => {
     const { showToast, settings } = useAppContext();
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
     const [modalTab, setModalTab] = useState<'konten' | 'format'>('konten');
     
     // Core fields
@@ -759,7 +759,7 @@ const TemplateManager: React.FC<{
 const SuratGenerator: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
     const { suratTemplates, arsipSuratList, onSaveArsipSurat, settings, showToast } = useAppContext();
     const { santriList } = useSantriContext();
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
 
     useEffect(() => {
         reconcileDigitalAssetsWithSettings(settings).catch(() => {});

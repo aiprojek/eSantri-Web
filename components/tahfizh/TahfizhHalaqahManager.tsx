@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../../AppContext';
 import { useSantriContext } from '../../contexts/SantriContext';
 import { KelompokHalaqah, Santri } from '../../types';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 
 export const TahfizhHalaqahManager: React.FC = () => {
     const { settings, onUpdateSettings, showToast, showConfirmation, currentUser } = useAppContext();
@@ -316,12 +317,7 @@ export const TahfizhHalaqahManager: React.FC = () => {
 
         const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `data-kelompok-halaqah-${new Date().toISOString().slice(0, 10)}.csv`;
-        link.click();
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, `data-kelompok-halaqah-${new Date().toISOString().slice(0, 10)}.csv`);
         showToast('Data plotting halaqah berhasil diekspor ke CSV.', 'success');
     };
 

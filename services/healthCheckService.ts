@@ -307,33 +307,56 @@ export const runFullHealthCheck = async (): Promise<HealthCheckResult[]> => {
         });
     }
 
-    // 11. Sampah Database (Soft-Deleted Records)
-    const purgeableTables = ['santri', 'tagihan', 'pembayaran', 'transaksiSaldo', 'transaksiKas', 'absensi', 'tahfizh', 'raporRecords', 'inventaris', 'calendarEvents', 'piketSchedules', 'arsipSurat'] as const;
-    let totalSoftDeleted = 0;
+    // 11. Sampah Database (Soft-Deleted Records) dengan masa tenggang 30 hari
+    const TOMBSTONE_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+    const purgeCutoff = Date.now() - TOMBSTONE_GRACE_MS;
+    const purgeableTables = [
+        'santri', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo', 'transaksiKas',
+        'absensi', 'tahfizh', 'raporRecords', 'inventaris', 'calendarEvents', 'piketSchedules',
+        'arsipSurat', 'digitalAssets', 'produkKoperasi', 'riwayatStok',
+    ] as const;
+    let eligibleTombstones = 0;
+    let protectedRecentTombstones = 0;
     for (const tbl of purgeableTables) {
         if ((db as any)[tbl]) {
-            const count = await (db as any)[tbl].filter((r: any) => r.deleted === true).count();
-            totalSoftDeleted += count;
+            const deletedRows = await (db as any)[tbl].filter((r: any) => r.deleted === true).toArray();
+            for (const row of deletedRows) {
+                if (typeof row.lastModified === 'number' && row.lastModified > 0 && row.lastModified < purgeCutoff) {
+                    eligibleTombstones++;
+                } else {
+                    protectedRecentTombstones++;
+                }
+            }
         }
     }
 
-    if (totalSoftDeleted > 0) {
+    if (eligibleTombstones > 0) {
         results.push({
             category: 'Optimasi & Sampah Database',
-            status: totalSoftDeleted > 100 ? 'warning' : 'ok',
-            message: `Terdapat ${totalSoftDeleted} Record Sampah (Soft-Deleted) di Database Lokal`,
-            details: 'Record yang dihapus disimpan sementara (tombstone) untuk keperluan sinkronisasi cloud. Jika sinkronisasi sudah selesai, Anda dapat menghapusnya secara permanen untuk menghemat memori.',
-            actionLabel: 'Bersihkan Sampah Permanen',
+            status: eligibleTombstones > 100 ? 'warning' : 'ok',
+            message: `Terdapat ${eligibleTombstones} Tombstone Terhapus (> 30 Hari) Siap Dibersihkan`,
+            details: `Tombstone berusia > 30 hari aman dibersihkan jika seluruh perangkat sudah sinkron.${protectedRecentTombstones > 0 ? ` (${protectedRecentTombstones} tombstone < 30 hari tetap dilindungi agar sinkronisasi offline perangkat lain tetap akurat.)` : ''}`,
+            actionLabel: 'Bersihkan Tombstone > 30 Hari',
             action: async () => {
+                const cutoff = Date.now() - TOMBSTONE_GRACE_MS;
                 for (const tbl of purgeableTables) {
                     if ((db as any)[tbl]) {
-                        const deletedKeys = await (db as any)[tbl].filter((r: any) => r.deleted === true).primaryKeys();
-                        if (deletedKeys.length > 0) {
-                            await (db as any)[tbl].bulkDelete(deletedKeys);
+                        const oldDeletedKeys = await (db as any)[tbl]
+                            .filter((r: any) => r.deleted === true && typeof r.lastModified === 'number' && r.lastModified > 0 && r.lastModified < cutoff)
+                            .primaryKeys();
+                        if (oldDeletedKeys.length > 0) {
+                            await (db as any)[tbl].bulkDelete(oldDeletedKeys);
                         }
                     }
                 }
             }
+        });
+    } else if (protectedRecentTombstones > 0) {
+        results.push({
+            category: 'Optimasi & Sampah Database',
+            status: 'ok',
+            message: `${protectedRecentTombstones} Tombstone Terhapus Baru (< 30 Hari) Sedang Dilindungi`,
+            details: 'Penanda hapus disimpan selama 30 hari agar perangkat yang lama offline tetap menerima status penghapusan saat sinkronisasi.'
         });
     } else {
         results.push({

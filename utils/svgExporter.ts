@@ -1,4 +1,5 @@
 import { loadHtml2Canvas } from "./lazyClientLibs";
+import { triggerBlobDownload } from "./blobDownload";
 
 // Utility to convert DOM elements (HTML) to SVG files
 // Uses html2canvas to render HTML as a high-res bitmap embedded in SVG
@@ -83,17 +84,8 @@ export const exportReportToSvg = async (elementId: string, baseFileName: string)
 
             // Create Blob and Download
             const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            
-            const link = document.createElement('a');
-            link.href = url;
-            // If multiple pages, suffix with number
             const suffix = pages.length > 1 ? `_Halaman_${i + 1}` : '';
-            link.download = `${baseFileName}${suffix}.svg`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(url);
+            triggerBlobDownload(blob, `${baseFileName}${suffix}.svg`);
         } catch (error) {
             console.error("Error exporting to SVG:", error);
             throw error;

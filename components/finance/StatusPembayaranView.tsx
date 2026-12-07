@@ -7,7 +7,7 @@ import { Santri, Tagihan } from '../../types';
 import { Pagination } from '../common/Pagination';
 import { GenerateTagihanModal } from './modals/GenerateTagihanModal';
 import { SantriFilterBar } from '../common/SantriFilterBar';
-import { formatRupiah } from '../../utils/formatters';
+import { formatRupiah, resolveSantriWaPhone } from '../../utils/formatters';
 import { sendManualWA, formatWAMessage, WA_TEMPLATES } from '../../services/waService';
 import { SectionCard } from '../common/SectionCard';
 import { EmptyState } from '../common/EmptyState';
@@ -78,6 +78,29 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
         setCurrentPage(1);
     }, [filters]);
 
+    const rombelNameMap = useMemo(() => {
+        const map = new Map<number, string>();
+        settings.rombel.forEach(r => map.set(Number(r.id), r.nama));
+        return map;
+    }, [settings.rombel]);
+
+    const dataTampilanById = useMemo(() => {
+        const map = new Map<number, (typeof dataTampilan)[number]>();
+        dataTampilan.forEach(d => map.set(d.santri.id, d));
+        return map;
+    }, [dataTampilan]);
+
+    const selectedSantriIdSet = useMemo(() => new Set(selectedSantriIds), [selectedSantriIds]);
+
+    useEffect(() => {
+        if (selectedSantriIds.length === 0) return;
+        const activeIds = new Set(santriList.map(s => s.id));
+        const pruned = selectedSantriIds.filter(id => activeIds.has(id));
+        if (pruned.length !== selectedSantriIds.length) {
+            setSelectedSantriIds(pruned);
+        }
+    }, [santriList, selectedSantriIds]);
+
     const paginatedData = useMemo(() => {
         return dataTampilan.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
     }, [dataTampilan, currentPage, itemsPerPage]);
@@ -85,14 +108,14 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
 
     const selectAllCheckboxRef = useRef<HTMLInputElement>(null);
     const paginatedIds = useMemo(() => paginatedData.map(d => d.santri.id), [paginatedData]);
-    const allOnPageSelected = paginatedIds.length > 0 && paginatedIds.every(id => selectedSantriIds.includes(id));
+    const allOnPageSelected = paginatedIds.length > 0 && paginatedIds.every(id => selectedSantriIdSet.has(id));
      useEffect(() => {
         if (selectAllCheckboxRef.current) {
-            const someOnPageSelected = paginatedIds.some(id => selectedSantriIds.includes(id));
+            const someOnPageSelected = paginatedIds.some(id => selectedSantriIdSet.has(id));
             selectAllCheckboxRef.current.checked = allOnPageSelected;
             selectAllCheckboxRef.current.indeterminate = someOnPageSelected && !allOnPageSelected;
         }
-    }, [selectedSantriIds, paginatedIds, allOnPageSelected]);
+    }, [selectedSantriIdSet, paginatedIds, allOnPageSelected]);
 
     const handleSelectOne = (id: number) => {
         setSelectedSantriIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
@@ -100,7 +123,8 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
 
     const handleSelectAllOnPage = () => {
         if (allOnPageSelected) {
-            setSelectedSantriIds(prev => prev.filter(id => !paginatedIds.includes(id)));
+            const pageSet = new Set(paginatedIds);
+            setSelectedSantriIds(prev => prev.filter(id => !pageSet.has(id)));
         } else {
             setSelectedSantriIds(prev => [...new Set([...prev, ...paginatedIds])]);
         }
@@ -117,7 +141,7 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
                 No: idx + 1,
                 NIS: d.santri.nis,
                 NamaSantri: d.santri.namaLengkap,
-                Rombel: settings.rombel.find(r => r.id === d.santri.rombelId)?.nama || '-',
+                Rombel: rombelNameMap.get(Number(d.santri.rombelId)) || '-',
                 StatusSantri: d.santri.status,
                 JumlahTagihanBelumLunas: d.tunggakan.count,
                 TotalTunggakan: d.tunggakan.total,
@@ -135,8 +159,8 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
 
     const handleBulkAction = (action: 'print' | 'wa') => {
         const selectedData = selectedSantriIds
-            .map(id => dataTampilan.find(d => d.santri.id === id))
-            .filter(d => d && d.tunggakan.total > 0);
+            .map(id => dataTampilanById.get(id))
+            .filter((d): d is NonNullable<typeof d> => Boolean(d && d.tunggakan.total > 0));
 
         if (selectedData.length === 0) {
             showAlert('Perhatian', 'Tidak ada santri menunggak yang dipilih.');
@@ -144,23 +168,29 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
         }
 
         if (action === 'print') {
-            const printable = selectedData.map(d => ({ santri: d!.santri, tunggakan: d!.tunggakan.tagihan, total: d!.tunggakan.total }));
+            const printable = selectedData.map(d => ({ santri: d.santri, tunggakan: d.tunggakan.tagihan, total: d.tunggakan.total }));
             setPrintableSuratTagihanData(printable);
         } else if (action === 'wa') {
-            showConfirmation('Kirim Notifikasi WA?', `Anda akan membuka ${selectedData.length} tab WhatsApp untuk mengirim notifikasi tunggakan. Lanjutkan?`, () => {
+            showConfirmation('Kirim Notifikasi WA?', `Anda akan membuka tab WhatsApp untuk ${selectedData.length} santri menunggak terpilih. Lanjutkan?`, () => {
+                let missingPhoneCount = 0;
                 selectedData.forEach(d => {
-                    const santri = d!.santri;
-                    const phone = santri.teleponWali || santri.teleponAyah || santri.teleponIbu;
+                    const santri = d.santri;
+                    const phone = resolveSantriWaPhone(santri);
                     if (phone) {
                         const message = formatWAMessage(WA_TEMPLATES.TAGIHAN, {
                             nama_santri: santri.namaLengkap,
                             ortu: santri.namaAyah || santri.namaIbu || 'Wali Santri',
-                            nominal: d!.tunggakan.total.toLocaleString('id-ID'),
+                            nominal: d.tunggakan.total.toLocaleString('id-ID'),
                             bulan: new Date().toLocaleString('id-ID', { month: 'long' })
                         });
                         sendManualWA(phone, message);
+                    } else {
+                        missingPhoneCount += 1;
                     }
                 });
+                if (missingPhoneCount > 0) {
+                    showToast(`${missingPhoneCount} santri dilewati karena nomor HP/WA belum diisi.`, 'info');
+                }
             }, { confirmColor: 'green', confirmText: 'Ya, Buka WhatsApp' });
         }
     };
@@ -227,13 +257,13 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
             <div className="app-table-shell">
             <div className="md:hidden space-y-3 p-3">
                 {paginatedData.map(({ santri, tunggakan }) => (
-                    <div key={santri.id} className={`rounded-2xl border p-3 ${selectedSantriIds.includes(santri.id) ? 'border-teal-300 bg-teal-50/60' : 'border-slate-200 bg-white'}`}>
+                    <div key={santri.id} className={`rounded-2xl border p-3 ${selectedSantriIdSet.has(santri.id) ? 'border-teal-300 bg-teal-50/60' : 'border-slate-200 bg-white'}`}>
                         <div className="mb-2 flex items-start justify-between gap-2">
                             <div>
                                 <p className="text-sm font-semibold text-slate-800">{santri.namaLengkap}</p>
                                 <p className="text-xs text-slate-500">{santri.nis}</p>
                             </div>
-                            <input type="checkbox" checked={selectedSantriIds.includes(santri.id)} onChange={() => handleSelectOne(santri.id)} className="h-4 w-4 text-teal-600"/>
+                            <input type="checkbox" checked={selectedSantriIdSet.has(santri.id)} onChange={() => handleSelectOne(santri.id)} className="h-4 w-4 text-teal-600"/>
                         </div>
                         <div className="grid grid-cols-2 gap-2 text-xs">
                             <div className="rounded-lg bg-red-50 p-2">
@@ -248,7 +278,11 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
                         <div className="mt-3 flex flex-wrap gap-2">
                             <button
                                 onClick={() => {
-                                    const phone = santri.teleponWali || santri.teleponAyah || santri.teleponIbu;
+                                    const phone = resolveSantriWaPhone(santri);
+                                    if (!phone) {
+                                        showToast('Nomor telepon/WA santri & wali belum tersedia.', 'error');
+                                        return;
+                                    }
                                     const message = formatWAMessage(WA_TEMPLATES.TAGIHAN, {
                                         nama_santri: santri.namaLengkap,
                                         ortu: santri.namaAyah || santri.namaIbu || 'Wali Santri',
@@ -289,8 +323,8 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
                     </thead>
                     <tbody className="divide-y divide-slate-200 bg-white">
                         {paginatedData.map(({ santri, tunggakan }) => (
-                            <tr key={santri.id} className={selectedSantriIds.includes(santri.id) ? 'bg-teal-50/60' : 'hover:bg-teal-50/40'}>
-                                <td className="p-3"><input type="checkbox" checked={selectedSantriIds.includes(santri.id)} onChange={() => handleSelectOne(santri.id)} className="h-4 w-4 text-teal-600"/></td>
+                            <tr key={santri.id} className={selectedSantriIdSet.has(santri.id) ? 'bg-teal-50/60' : 'hover:bg-teal-50/40'}>
+                                <td className="p-3"><input type="checkbox" checked={selectedSantriIdSet.has(santri.id)} onChange={() => handleSelectOne(santri.id)} className="h-4 w-4 text-teal-600"/></td>
                                 <td className="whitespace-nowrap px-4 py-3"><div className="font-semibold text-slate-800">{santri.namaLengkap}</div><div className="text-xs text-slate-500">{santri.nis}</div></td>
                                 <td className="px-4 py-3">
                                     <span className="font-semibold text-red-600">{formatRupiah(tunggakan.total)}</span>
@@ -304,7 +338,11 @@ export const StatusPembayaranView: React.FC<StatusPembayaranViewProps> = ({ onBa
                                 <td className="px-4 py-3 text-center space-x-2">
                                     <button 
                                         onClick={() => {
-                                            const phone = santri.teleponWali || santri.teleponAyah || santri.teleponIbu;
+                                            const phone = resolveSantriWaPhone(santri);
+                                            if (!phone) {
+                                                showToast('Nomor telepon/WA santri & wali belum tersedia.', 'error');
+                                                return;
+                                            }
                                             const message = formatWAMessage(WA_TEMPLATES.TAGIHAN, {
                                                 nama_santri: santri.namaLengkap,
                                                 ortu: santri.namaAyah || santri.namaIbu || 'Wali Santri',

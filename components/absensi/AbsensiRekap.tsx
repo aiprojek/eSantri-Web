@@ -13,6 +13,7 @@ import { buildStandardExportFileName } from '../../utils/exportFileName';
 import { printExportFacade } from '../../utils/printExportFacade';
 import { MobileFilterDrawer } from '../common/MobileFilterDrawer';
 import { AbsensiImportModal } from './AbsensiImportModal';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 
 export const AbsensiRekap: React.FC = () => {
     const { settings, showToast } = useAppContext();
@@ -250,14 +251,7 @@ export const AbsensiRekap: React.FC = () => {
 
                 const csvContent = '\uFEFF' + lines.join('\r\n');
                 const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `${fileName}.csv`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                URL.revokeObjectURL(url);
+                triggerBlobDownload(blob, `${fileName}.csv`);
                 showToast('Rekap absensi berhasil diekspor ke CSV.', 'success');
                 return;
             }
@@ -394,14 +388,7 @@ export const AbsensiRekap: React.FC = () => {
 </html>`;
 
                 const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8;' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `${fileName}.html`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                URL.revokeObjectURL(url);
+                triggerBlobDownload(blob, `${fileName}.html`);
                 showToast('Dokumen HTML rekap absensi berhasil diunduh.', 'success');
                 return;
             }

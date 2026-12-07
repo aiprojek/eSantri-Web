@@ -5,6 +5,7 @@ import { useFinanceContext } from '../../contexts/FinanceContext';
 import { useAppContext } from '../../AppContext';
 import { formatRupiah, formatDate } from '../../utils/formatters';
 import type { MetodeBayarDendaPerpus } from '../Perpustakaan';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 
 interface SirkulasiProps {
     sirkulasiList: SirkulasiType[];
@@ -289,14 +290,7 @@ export const Sirkulasi: React.FC<SirkulasiProps> = ({
 
         const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Peminjaman_Aktif_${new Date().toISOString().split('T')[0]}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, `Peminjaman_Aktif_${new Date().toISOString().split('T')[0]}.csv`);
         showToast('Berhasil mengunduh rekap peminjaman aktif.', 'success');
     };
 
@@ -321,14 +315,7 @@ export const Sirkulasi: React.FC<SirkulasiProps> = ({
 
         const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Riwayat_Sirkulasi_${new Date().toISOString().split('T')[0]}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, `Riwayat_Sirkulasi_${new Date().toISOString().split('T')[0]}.csv`);
         showToast('Berhasil mengunduh rekap riwayat peminjaman.', 'success');
     };
 

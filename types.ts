@@ -436,6 +436,8 @@ export type SyncProvider =
     | 'dropbox' 
     | 'webdav';
 
+export type AuditLogSyncIntervalMinutes = 0 | 10 | 15 | 30;
+
 export interface CloudSyncConfig {
     provider: SyncProvider;
     syncModel?: SyncModelType;
@@ -454,26 +456,48 @@ export interface CloudSyncConfig {
     firebaseProjectId?: string;
     firebaseAppId?: string;
     firebaseDatabaseId?: string;
-    // Cloudflare R2 (Hub & Spoke - S3-Compatible Storage)
+    // Cloudflare R2 (Hub & Spoke via Worker API - Fase R)
+    r2WorkerUrl?: string;
+    r2StaffKey?: string;
+    r2AdminKey?: string;
+    /** @deprecated Digantikan oleh r2WorkerUrl + r2StaffKey/r2AdminKey via Worker R2 */
     r2AccountId?: string;
+    /** @deprecated Digantikan oleh r2WorkerUrl + r2StaffKey/r2AdminKey via Worker R2 */
     r2AccessKeyId?: string;
+    /** @deprecated Digantikan oleh r2WorkerUrl + r2StaffKey/r2AdminKey via Worker R2 */
     r2SecretAccessKey?: string;
+    /** @deprecated Digantikan oleh r2WorkerUrl + r2StaffKey/r2AdminKey via Worker R2 */
     r2BucketName?: string;
+    /** @deprecated Digantikan oleh r2WorkerUrl + r2StaffKey/r2AdminKey via Worker R2 */
     r2Endpoint?: string;
+    /** @deprecated Tidak digunakan dalam sinkron data */
     r2PublicUrl?: string;
-    // Supabase (Real-Time Database)
+    // Supabase (Real-Time PostgreSQL Database - Fase S)
     supabaseUrl?: string;
     supabaseAnonKey?: string;
+    supabasePairedTenantId?: string;
+    supabaseMemberRole?: 'owner' | 'admin' | 'staff' | 'viewer';
+    supabaseMemberLabel?: string;
+    /** @deprecated Sync v1 memakai tabel tetap esantri_* dengan isolasi tenant_id */
     supabaseTablePrefix?: string;
-    // Cloudflare D1 (Real-Time Database via Worker API)
+    // Cloudflare D1 (Real-Time Database via Worker API - Fase D)
     d1WorkerUrl?: string;
+    d1OwnerKey?: string;
+    d1MemberKey?: string;
+    d1TenantId?: string;
+    d1MemberRole?: 'owner' | 'admin' | 'staff' | 'viewer';
+    d1MemberLabel?: string;
+    /** @deprecated Legacy single token; dipetakan sebagai member/owner key fallback bila d1OwnerKey/d1MemberKey kosong */
     d1ApiToken?: string;
     d1DatabaseName?: string;
     // Metadata & Notifications
     lastSync?: string;
     lastPushAt?: string;
     lastPullAt?: string;
+    masterVersionTag?: string;
+    masterVersionTimestamp?: string;
     autoSync?: boolean;
+    auditLogSyncIntervalMinutes?: AuditLogSyncIntervalMinutes;
     portalEnabled?: boolean;
     adminNotifyName?: string;
     adminNotifyWhatsapp?: string;
@@ -835,6 +859,7 @@ export interface DigitalAsset {
     jenjangId?: number;
     systemRole?: 'logo_ponpes' | 'logo_yayasan' | 'stempel_ponpes' | 'kop_utama';
     base64Image: string;
+    deleted?: boolean;
     lastModified?: number;
 }
 

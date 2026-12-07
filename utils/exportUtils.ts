@@ -1,5 +1,6 @@
 import { loadJsPdf, loadJsPdfAutoTable, loadXLSX } from "./lazyClientLibs";
 import { getStandaloneDocumentStyles, getStandaloneDocumentStylesSync } from "./standaloneStyles";
+import { triggerBlobDownload } from "./blobDownload";
 
 const getUnifiedPreviewPrintStyles = () => `
     * {
@@ -519,14 +520,7 @@ export const exportToHtml = async (elementId: string, fileName: string): Promise
     const finalHtml = await buildUnifiedHtmlDocument(content, fileName, { showToolbar: true, isJadwalPrint, isSarprasPrint, elementId });
 
     const blob = new Blob([finalHtml], { type: 'text/html' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${fileName}.html`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `${fileName}.html`);
 };
 
 export const printPreviewExact = async (elementId: string, fileName: string): Promise<void> => {
@@ -656,14 +650,7 @@ ${content}
     const blob = new Blob(['\ufeff', finalHtml], {
         type: 'application/msword'
     });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${fileName}.doc`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `${fileName}.doc`);
 };
 
 /**

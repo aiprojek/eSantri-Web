@@ -15,6 +15,14 @@ import { useAuthContext, LoginOptions } from './contexts/AuthContext';
 import { useSettingsContext } from './contexts/SettingsContext';
 import { useSantriContext } from './contexts/SantriContext';
 
+import {
+    getUnsupportedSyncProviderMessage,
+    isDataSyncSupportedProvider,
+    isHubSpokeProvider,
+    isRealtimeProvider,
+} from './services/syncProviderRegistry';
+import { resolveAuditLogSyncIntervalMs } from './services/auditLogBatchUtils';
+
 // Legacy Types Re-export (for compatibility)
 export type { ToastData, ConfirmationState, AlertState, SyncStatus } from './types';
 import { SyncStatus } from './types'; // Need specific import for value
@@ -24,8 +32,6 @@ const STATIC_CONFIRMATION: ConfirmationState = { isOpen: false, title: '', messa
 const STATIC_ALERT: AlertState = { isOpen: false, title: '', message: '' };
 const EMPTY_SURAT_TEMPLATES: SuratTemplate[] = [];
 const EMPTY_ARSIP_SURAT: ArsipSurat[] = [];
-
-const isHubSpokeProvider = (provider?: string) => provider === 'dropbox' || provider === 'webdav';
 
 interface AppContextType {
   // From SettingsContext
@@ -135,27 +141,375 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const syncProvider = cloudSyncConfig?.provider;
 
     useEffect(() => {
-        if (!isHubSpokeProvider(syncProvider)) {
+        if (isHubSpokeProvider(syncProvider)) {
+            let cancelled = false;
+            const checkPending = async () => {
+                const { getPendingChangesCount } = await loadSyncService();
+                const count = await getPendingChangesCount(cloudSyncConfig!);
+                if (!cancelled) {
+                    setPendingChanges(count);
+                }
+            };
+            void checkPending();
+            const interval = setInterval(() => {
+                void checkPending();
+            }, 30000);
+            return () => {
+                cancelled = true;
+                clearInterval(interval);
+            };
+        }
+
+        if (syncProvider === 'firebase') {
+            let cancelled = false;
+            let unsub: (() => void) | undefined;
+            const syncFbPending = async () => {
+                const [{ getFirebasePendingAuditCount, ESANTRI_FB_AUDIT_PENDING_CHANGED_EVENT }, { auth: fbAuth }] = await Promise.all([
+                    import('./services/firebaseRealtimeRuntime'),
+                    import('./firebaseAuth'),
+                ]);
+                if (cancelled) return;
+                const tid = cloudSyncConfig?.firebasePairedTenantId || fbAuth.currentUser?.uid || undefined;
+                const update = () => {
+                    if (!cancelled) {
+                        setPendingChanges(getFirebasePendingAuditCount(tid));
+                    }
+                };
+                update();
+                window.addEventListener(ESANTRI_FB_AUDIT_PENDING_CHANGED_EVENT, update);
+                unsub = () => window.removeEventListener(ESANTRI_FB_AUDIT_PENDING_CHANGED_EVENT, update);
+            };
+            void syncFbPending().catch(() => undefined);
+            return () => {
+                cancelled = true;
+                unsub?.();
+            };
+        }
+
+        if (syncProvider !== 'cloudflare_d1' && syncProvider !== 'supabase') {
+            setPendingChanges(0);
+        }
+        return undefined;
+    }, [cloudSyncConfig, syncProvider, syncStatus]);
+
+    const d1ConfigRef = useRef(cloudSyncConfig);
+    useEffect(() => {
+        d1ConfigRef.current = cloudSyncConfig;
+    }, [cloudSyncConfig]);
+
+    // Real-Time Record-Store Runtime untuk Cloudflare D1
+    useEffect(() => {
+        const cfg = d1ConfigRef.current;
+        if (syncProvider !== 'cloudflare_d1') {
+            return;
+        }
+        const workerUrl = String(cfg?.d1WorkerUrl || '').trim();
+        const ownerKey = String(cfg?.d1OwnerKey || '').trim();
+        const memberKey = String(cfg?.d1MemberKey || '').trim();
+        const legacyToken = String(cfg?.d1ApiToken || '').trim();
+        const tenantId = String(cfg?.d1TenantId || 'default').trim() || 'default';
+
+        if (!workerUrl || (!ownerKey && !memberKey && !legacyToken)) {
+            setSyncStatus('idle');
             setPendingChanges(0);
             return;
         }
+
         let cancelled = false;
-        const checkPending = async () => {
-            const { getPendingChangesCount } = await loadSyncService();
-            const count = await getPendingChangesCount(cloudSyncConfig!);
-            if (!cancelled) {
-                setPendingChanges(count);
+        let lastSavedAt = 0;
+
+        const bootD1Sync = async () => {
+            try {
+                const [{ D1RecordStoreAdapter }, { startRecordStoreSync, stopRecordStoreSync, getPendingRecordOpsCount }, { setFirebaseSyncRoleState }] =
+                    await Promise.all([
+                        import('./services/syncProviders/d1Adapter'),
+                        import('./services/recordStoreSync'),
+                        import('./services/firebaseRolePolicy'),
+                    ]);
+
+                if (cancelled) return;
+
+                const adapter = new D1RecordStoreAdapter({
+                    workerUrl,
+                    ownerKey: ownerKey || undefined,
+                    memberKey: memberKey || undefined,
+                    legacyApiToken: legacyToken || undefined,
+                    tenantId,
+                });
+
+                setPendingChanges(getPendingRecordOpsCount('cloudflare_d1', tenantId));
+
+                let role = cfg?.d1MemberRole || (ownerKey ? 'owner' : 'viewer');
+                try {
+                    const who = await adapter.whoami();
+                    if (cancelled) return;
+                    role = who.role;
+                } catch (whoErr: any) {
+                    if (cancelled) return;
+                    if (Number(whoErr?.status) === 401 || whoErr?.code === 'UNAUTHORIZED') {
+                        setFirebaseSyncRoleState({
+                            active: true,
+                            tenantId,
+                            role: 'viewer',
+                            readFailed: false,
+                            isRevoked: true,
+                            pushBlocked: true,
+                            viewerReadOnly: true,
+                            errorMessage: 'Kunci akses Cloudflare D1 Anda tidak valid atau telah dicabut (401 Unauthorized).',
+                        });
+                        setSyncStatus('error');
+                        return;
+                    }
+                }
+
+                startRecordStoreSync({
+                    adapter,
+                    tenantId,
+                    role,
+                    auditLogBatchIntervalMs: resolveAuditLogSyncIntervalMs(cfg),
+                    onSyncStatusChange: (nextStatus) => {
+                        if (!cancelled) {
+                            setSyncStatus(nextStatus);
+                        }
+                    },
+                    onPendingCountChange: (count) => {
+                        if (!cancelled) {
+                            setPendingChanges(count);
+                        }
+                    },
+                    onSyncComplete: ({ nowIso }) => {
+                        if (cancelled) return;
+                        const nowMs = Date.now();
+                        if (nowMs - lastSavedAt < 10000) return;
+                        lastSavedAt = nowMs;
+                        const latest = d1ConfigRef.current;
+                        if (sets.settings.id && latest?.provider === 'cloudflare_d1') {
+                            void db.settings.update(sets.settings.id, {
+                                cloudSyncConfig: {
+                                    ...latest,
+                                    lastSync: nowIso,
+                                },
+                            }).catch(() => undefined);
+                        }
+                    },
+                });
+
+                if (cancelled) {
+                    stopRecordStoreSync();
+                }
+            } catch (err) {
+                console.warn('Gagal menginisialisasi sync real-time D1:', err);
             }
         };
-        void checkPending();
-        const interval = setInterval(() => {
-            void checkPending();
-        }, 30000);
+
+        void bootD1Sync();
+
         return () => {
             cancelled = true;
-            clearInterval(interval);
+            void import('./services/recordStoreSync')
+                .then(({ stopRecordStoreSync }) => {
+                    stopRecordStoreSync();
+                })
+                .catch(() => undefined);
         };
-    }, [cloudSyncConfig, syncProvider, syncStatus]);
+    }, [
+        syncProvider,
+        cloudSyncConfig?.d1WorkerUrl,
+        cloudSyncConfig?.d1TenantId,
+        cloudSyncConfig?.d1OwnerKey,
+        cloudSyncConfig?.d1MemberKey,
+        cloudSyncConfig?.d1ApiToken,
+        cloudSyncConfig?.auditLogSyncIntervalMinutes,
+        sets.settings.id,
+    ]);
+
+    const [supabaseSessionRev, setSupabaseSessionRev] = useState(0);
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        let handler: (() => void) | undefined;
+        let active = true;
+        void import('./services/supabaseClient')
+            .then(({ ESANTRI_SUPABASE_SESSION_CHANGED_EVENT }) => {
+                if (!active) return;
+                handler = () => setSupabaseSessionRev((n) => n + 1);
+                window.addEventListener(ESANTRI_SUPABASE_SESSION_CHANGED_EVENT, handler);
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+            if (handler) {
+                import('./services/supabaseClient')
+                    .then(({ ESANTRI_SUPABASE_SESSION_CHANGED_EVENT }) => {
+                        window.removeEventListener(ESANTRI_SUPABASE_SESSION_CHANGED_EVENT, handler!);
+                    })
+                    .catch(() => undefined);
+            }
+        };
+    }, []);
+
+    // Real-Time Record-Store Runtime untuk Supabase (PostgreSQL + WebSocket Realtime)
+    useEffect(() => {
+        const cfg = d1ConfigRef.current;
+        if (syncProvider !== 'supabase') {
+            return;
+        }
+        const rawUrl = String(cfg?.supabaseUrl || '').trim();
+        const rawKey = String(cfg?.supabaseAnonKey || '').trim();
+        const tenantId = String(cfg?.supabasePairedTenantId || 'default').trim() || 'default';
+
+        if (!rawUrl || !rawKey) {
+            setSyncStatus('idle');
+            setPendingChanges(0);
+            return;
+        }
+
+        let cancelled = false;
+        let lastSavedAt = 0;
+
+        const bootSupabaseSync = async () => {
+            try {
+                const [
+                    {
+                        completeSupabaseOAuthCallbackIfPresent,
+                        extractSupabaseBaseUrl,
+                        getSupabaseSyncSession,
+                        isSupabaseSecretKey,
+                    },
+                    { SupabaseRecordStoreAdapter },
+                    { startRecordStoreSync, stopRecordStoreSync, getPendingRecordOpsCount },
+                    { setFirebaseSyncRoleState },
+                ] = await Promise.all([
+                    import('./services/supabaseClient'),
+                    import('./services/syncProviders/supabaseAdapter'),
+                    import('./services/recordStoreSync'),
+                    import('./services/firebaseRolePolicy'),
+                ]);
+
+                if (cancelled) return;
+                const cleanUrl = extractSupabaseBaseUrl(rawUrl);
+                if (!cleanUrl || isSupabaseSecretKey(rawKey)) {
+                    setSyncStatus('error');
+                    setPendingChanges(0);
+                    return;
+                }
+
+                if (
+                    typeof window !== 'undefined' &&
+                    (window.location.search.includes('code=') || window.location.hash.includes('access_token='))
+                ) {
+                    await completeSupabaseOAuthCallbackIfPresent({
+                        supabaseUrl: cleanUrl,
+                        anonKey: rawKey,
+                    }).catch(() => null);
+                }
+
+                const activeSession = getSupabaseSyncSession(cleanUrl);
+                if (!activeSession?.accessToken) {
+                    setSyncStatus('idle');
+                    setPendingChanges(getPendingRecordOpsCount('supabase', tenantId));
+                    return;
+                }
+
+                const adapter = new SupabaseRecordStoreAdapter({
+                    supabaseUrl: cleanUrl,
+                    anonKey: rawKey,
+                    tenantId,
+                });
+
+                setPendingChanges(getPendingRecordOpsCount('supabase', tenantId));
+
+                let role = cfg?.supabaseMemberRole || 'viewer';
+                try {
+                    const who = await adapter.whoami();
+                    if (cancelled) return;
+                    role = who.role;
+                    setFirebaseSyncRoleState({
+                        active: true,
+                        tenantId: who.tenantId || tenantId,
+                        role: who.role,
+                        readFailed: false,
+                        isRevoked: false,
+                        pushBlocked: who.role === 'viewer',
+                        viewerReadOnly: who.role === 'viewer',
+                    });
+                } catch (whoErr: any) {
+                    if (cancelled) return;
+                    if (Number(whoErr?.status) === 401 || whoErr?.code === 'UNAUTHORIZED') {
+                        setFirebaseSyncRoleState({
+                            active: true,
+                            tenantId,
+                            role: 'viewer',
+                            readFailed: false,
+                            isRevoked: true,
+                            pushBlocked: true,
+                            viewerReadOnly: true,
+                            errorMessage:
+                                'Akun Supabase Anda belum terdaftar pada tenant ini atau telah dicabut aksesnya oleh Pemilik (401 Unauthorized).',
+                        });
+                        setSyncStatus('error');
+                        return;
+                    }
+                }
+
+                startRecordStoreSync({
+                    adapter,
+                    tenantId,
+                    role,
+                    auditLogBatchIntervalMs: resolveAuditLogSyncIntervalMs(cfg),
+                    onSyncStatusChange: (nextStatus) => {
+                        if (!cancelled) {
+                            setSyncStatus(nextStatus);
+                        }
+                    },
+                    onPendingCountChange: (count) => {
+                        if (!cancelled) {
+                            setPendingChanges(count);
+                        }
+                    },
+                    onSyncComplete: ({ nowIso }) => {
+                        if (cancelled) return;
+                        const nowMs = Date.now();
+                        if (nowMs - lastSavedAt < 10000) return;
+                        lastSavedAt = nowMs;
+                        const latest = d1ConfigRef.current;
+                        if (sets.settings.id && latest?.provider === 'supabase') {
+                            void db.settings.update(sets.settings.id, {
+                                cloudSyncConfig: {
+                                    ...latest,
+                                    lastSync: nowIso,
+                                },
+                            }).catch(() => undefined);
+                        }
+                    },
+                });
+
+                if (cancelled) {
+                    stopRecordStoreSync();
+                }
+            } catch (err) {
+                console.warn('Gagal menginisialisasi sync real-time Supabase:', err);
+            }
+        };
+
+        void bootSupabaseSync();
+
+        return () => {
+            cancelled = true;
+            void import('./services/recordStoreSync')
+                .then(({ stopRecordStoreSync }) => {
+                    stopRecordStoreSync();
+                })
+                .catch(() => undefined);
+        };
+    }, [
+        syncProvider,
+        cloudSyncConfig?.supabaseUrl,
+        cloudSyncConfig?.supabaseAnonKey,
+        cloudSyncConfig?.supabasePairedTenantId,
+        cloudSyncConfig?.auditLogSyncIntervalMinutes,
+        supabaseSessionRev,
+        sets.settings.id,
+    ]);
 
     // Helper Log
     const logActivity = useCallback(async (tableName: string, operation: 'INSERT' | 'UPDATE' | 'DELETE', recordId: string, oldData?: any, newData?: any) => {
@@ -210,8 +564,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, [sets.settings.cloudSyncConfig, auth.currentUser, uiActions]);
 
     const triggerAutoSync = useCallback(() => {
-        if (!sets.settings.cloudSyncConfig?.autoSync || sets.settings.cloudSyncConfig.provider === 'none') return;
-        if (sets.settings.cloudSyncConfig.provider === 'firebase') return;
+        const cfg = sets.settings.cloudSyncConfig;
+        if (!cfg?.autoSync || !isHubSpokeProvider(cfg.provider)) return;
         if (auth.currentUser?.role === 'admin' && sets.settings.multiUserMode) return;
 
         setSyncStatus('syncing');
@@ -317,11 +671,217 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const config = sets.settings.cloudSyncConfig;
         if (!config || config.provider === 'none') return;
 
-        if (config.provider === 'firebase') {
+        if (!isDataSyncSupportedProvider(config.provider)) {
+            setSyncStatus('idle');
+            if (!silent) {
+                uiActions.showToast(getUnsupportedSyncProviderMessage(config.provider), 'error');
+            }
+            return;
+        }
+
+        if (isRealtimeProvider(config.provider)) {
+            if (config.provider === 'cloudflare_d1') {
+                setSyncStatus('syncing');
+                try {
+                    const [{ D1RecordStoreAdapter }, { pullRecordStoreChanges, pushAllToRecordStore, pushRecordStorePending }] =
+                        await Promise.all([
+                            import('./services/syncProviders/d1Adapter'),
+                            import('./services/recordStoreSync'),
+                        ]);
+                    const adapter = D1RecordStoreAdapter.fromCloudConfig(config);
+                    const tenantId = String(config.d1TenantId || 'default').trim() || 'default';
+                    const who = await adapter.whoami();
+                    const nowIso = new Date().toISOString();
+
+                    const auditLogBatchIntervalMs = resolveAuditLogSyncIntervalMs(config);
+
+                    if (action === 'admin_publish') {
+                        const pushAll = await pushAllToRecordStore(adapter, { tenantId, role: who.role, auditLogBatchIntervalMs });
+                        setPendingChanges(pushAll.remainingPending);
+                        if (!silent) {
+                            uiActions.showToast(
+                                `Berhasil mengunggah ${pushAll.acceptedCount} rekaman ke Cloudflare D1.`,
+                                'success'
+                            );
+                        }
+                        if (sets.settings.id) {
+                            await db.settings.update(sets.settings.id, {
+                                cloudSyncConfig: {
+                                    ...config,
+                                    d1MemberRole: who.role,
+                                    lastSync: nowIso,
+                                    lastPushAt: nowIso,
+                                },
+                            });
+                        }
+                    } else if (action === 'up') {
+                        const pushRes = await pushRecordStorePending(adapter, { tenantId, role: who.role, auditLogBatchIntervalMs, includeAuditLogs: true });
+                        setPendingChanges(pushRes.remainingPending);
+                        if (!silent) {
+                            uiActions.showToast(
+                                `${pushRes.acceptedCount} perubahan dikirim ke Cloudflare D1.`,
+                                'success'
+                            );
+                        }
+                        if (sets.settings.id) {
+                            await db.settings.update(sets.settings.id, {
+                                cloudSyncConfig: {
+                                    ...config,
+                                    d1MemberRole: who.role,
+                                    lastSync: nowIso,
+                                    lastPushAt: nowIso,
+                                },
+                            });
+                        }
+                    } else {
+                        const pullRes = await pullRecordStoreChanges(adapter, { tenantId, role: who.role });
+                        const pushRes = await pushRecordStorePending(adapter, { tenantId, role: who.role, auditLogBatchIntervalMs, includeAuditLogs: true });
+                        setPendingChanges(pushRes.remainingPending);
+                        if (!silent) {
+                            if (pullRes.quarantinedCount > 0) {
+                                uiActions.showToast(
+                                    `${pullRes.quarantinedCount} dokumen plaintext D1 dikarantina (E2EE aktif). Buka Pusat Sinkronisasi Cloud untuk meninjau.`,
+                                    'info'
+                                );
+                            } else {
+                                uiActions.showToast(
+                                    `Sinkronisasi Cloudflare D1 selesai (ditarik: ${pullRes.appliedCount}, dikirim: ${pushRes.acceptedCount}).`,
+                                    'success'
+                                );
+                            }
+                        }
+                        if (sets.settings.id) {
+                            await db.settings.update(sets.settings.id, {
+                                cloudSyncConfig: {
+                                    ...config,
+                                    d1MemberRole: who.role,
+                                    lastSync: nowIso,
+                                    lastPullAt: nowIso,
+                                },
+                            });
+                        }
+                    }
+
+                    setSyncStatus('success');
+                    setTimeout(() => setSyncStatus('idle'), 3000);
+                } catch (err) {
+                    const msg = (err as Error)?.message || '';
+                    if (msg.includes('E2EE_LOCKED')) {
+                        setSyncStatus('idle');
+                        if (!silent) {
+                            uiActions.showToast('Perangkat E2EE masih terkunci. Klik tombol "Buka Kunci E2EE" pada banner kuning di atas aplikasi lalu ulangi sync.', 'error');
+                        }
+                        return;
+                    }
+                    setSyncStatus('error');
+                    if (!silent) uiActions.showToast(`Gagal sinkronisasi Cloudflare D1: ${msg}`, 'error');
+                }
+                return;
+            }
+
+            if (config.provider === 'supabase') {
+                setSyncStatus('syncing');
+                try {
+                    const [{ SupabaseRecordStoreAdapter }, { pullRecordStoreChanges, pushAllToRecordStore, pushRecordStorePending }] =
+                        await Promise.all([
+                            import('./services/syncProviders/supabaseAdapter'),
+                            import('./services/recordStoreSync'),
+                        ]);
+                    const adapter = SupabaseRecordStoreAdapter.fromCloudConfig(config);
+                    const tenantId = String(config.supabasePairedTenantId || 'default').trim() || 'default';
+                    const who = await adapter.whoami();
+                    const nowIso = new Date().toISOString();
+
+                    const auditLogBatchIntervalMs = resolveAuditLogSyncIntervalMs(config);
+
+                    if (action === 'admin_publish') {
+                        const pushAll = await pushAllToRecordStore(adapter, { tenantId, role: who.role, auditLogBatchIntervalMs });
+                        setPendingChanges(pushAll.remainingPending);
+                        if (!silent) {
+                            uiActions.showToast(
+                                `Berhasil mengunggah ${pushAll.acceptedCount} rekaman ke Supabase.`,
+                                'success'
+                            );
+                        }
+                        if (sets.settings.id) {
+                            await db.settings.update(sets.settings.id, {
+                                cloudSyncConfig: {
+                                    ...config,
+                                    supabaseMemberRole: who.role,
+                                    lastSync: nowIso,
+                                    lastPushAt: nowIso,
+                                },
+                            });
+                        }
+                    } else if (action === 'up') {
+                        const pushRes = await pushRecordStorePending(adapter, { tenantId, role: who.role, auditLogBatchIntervalMs, includeAuditLogs: true });
+                        setPendingChanges(pushRes.remainingPending);
+                        if (!silent) {
+                            uiActions.showToast(
+                                `${pushRes.acceptedCount} perubahan dikirim ke Supabase.`,
+                                'success'
+                            );
+                        }
+                        if (sets.settings.id) {
+                            await db.settings.update(sets.settings.id, {
+                                cloudSyncConfig: {
+                                    ...config,
+                                    supabaseMemberRole: who.role,
+                                    lastSync: nowIso,
+                                    lastPushAt: nowIso,
+                                },
+                            });
+                        }
+                    } else {
+                        const pullRes = await pullRecordStoreChanges(adapter, { tenantId, role: who.role });
+                        const pushRes = await pushRecordStorePending(adapter, { tenantId, role: who.role, auditLogBatchIntervalMs, includeAuditLogs: true });
+                        setPendingChanges(pushRes.remainingPending);
+                        if (!silent) {
+                            if (pullRes.quarantinedCount > 0) {
+                                uiActions.showToast(
+                                    `${pullRes.quarantinedCount} dokumen plaintext Supabase dikarantina (E2EE aktif). Buka Pusat Sinkronisasi Cloud untuk meninjau.`,
+                                    'info'
+                                );
+                            } else {
+                                uiActions.showToast(
+                                    `Sinkronisasi Supabase selesai (ditarik: ${pullRes.appliedCount}, dikirim: ${pushRes.acceptedCount}).`,
+                                    'success'
+                                );
+                            }
+                        }
+                        if (sets.settings.id) {
+                            await db.settings.update(sets.settings.id, {
+                                cloudSyncConfig: {
+                                    ...config,
+                                    supabaseMemberRole: who.role,
+                                    lastSync: nowIso,
+                                    lastPullAt: nowIso,
+                                },
+                            });
+                        }
+                    }
+
+                    setSyncStatus('success');
+                    setTimeout(() => setSyncStatus('idle'), 3000);
+                } catch (err) {
+                    const msg = (err as Error)?.message || '';
+                    if (msg.includes('E2EE_LOCKED')) {
+                        setSyncStatus('idle');
+                        if (!silent) {
+                            uiActions.showToast('Perangkat E2EE masih terkunci. Klik tombol "Buka Kunci E2EE" pada banner kuning di atas aplikasi lalu ulangi sync.', 'error');
+                        }
+                        return;
+                    }
+                    setSyncStatus('error');
+                    if (!silent) uiActions.showToast(`Gagal sinkronisasi Supabase: ${msg}`, 'error');
+                }
+                return;
+            }
+
             setSyncStatus('syncing');
             try {
                 const { loadFirebaseRealtimeRuntime } = await import('./utils/lazyFirebaseRuntimes');
-                const { pushAllToFirebase, downloadAllFromFirebase, syncPsbWithFirebaseHub } = await loadFirebaseRealtimeRuntime();
+                const { pushAllToFirebase, downloadAllFromFirebase, syncPsbWithFirebaseHub, flushPendingFirebaseAuditBatch } = await loadFirebaseRealtimeRuntime();
                 const { auth: fbAuth } = await import('./firebaseAuth');
                 const activeTenantId = config.firebasePairedTenantId || fbAuth.currentUser?.uid;
 
@@ -339,6 +899,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                         cloudSyncConfig: { ...config, lastSync: nowIso, lastPushAt: nowIso }
                     });
                 } else {
+                    await flushPendingFirebaseAuditBatch(activeTenantId).catch(() => undefined);
                     await downloadAllFromFirebase(activeTenantId);
                     await syncPsbWithFirebaseHub(activeTenantId);
                     if (!silent) uiActions.showToast('Semua data berhasil disinkronkan dari Firebase Hub.', 'success');
@@ -379,7 +940,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                         ...config,
                         lastSync: nowIso,
                         lastPushAt: nowIso,
-                        lastPullAt: nowIso
+                        lastPullAt: nowIso,
+                        ...(result.masterVersionTag !== undefined ? { masterVersionTag: result.masterVersionTag } : {}),
+                        masterVersionTimestamp: nowIso,
                     } 
                 });
                 setPendingChanges(0);
@@ -412,7 +975,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     const updatedConfig = {
                         ...config,
                         lastPullAt: result.timestamp,
-                        lastSync: effectiveWatermark
+                        lastSync: effectiveWatermark,
+                        ...((result as any).masterVersionTag !== undefined
+                            ? { masterVersionTag: (result as any).masterVersionTag }
+                            : {}),
+                        masterVersionTimestamp: result.timestamp,
                     };
                     await db.settings.update(sets.settings.id!, { 
                         cloudSyncConfig: updatedConfig
@@ -467,13 +1034,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Sync Logic: Auto-Pull on Login (First login in session)
     useEffect(() => {
-        if (auth.currentUser && auth.currentUser.id !== 0 && sets.settings.cloudSyncConfig?.provider !== 'none') {
+        if (auth.currentUser && auth.currentUser.id !== 0 && isDataSyncSupportedProvider(sets.settings.cloudSyncConfig?.provider)) {
             triggerManualSync('down', true);
         }
     }, [auth.currentUser?.id]); 
 
     useEffect(() => {
-        if (sets.settings.cloudSyncConfig?.autoSync && sets.settings.cloudSyncConfig.provider !== 'none') {
+        if (sets.settings.cloudSyncConfig?.autoSync && isDataSyncSupportedProvider(sets.settings.cloudSyncConfig.provider)) {
             if (pullSyncIntervalRef.current) clearInterval(pullSyncIntervalRef.current);
             pullSyncIntervalRef.current = setInterval(() => {
                 triggerManualSync('down', true);
@@ -483,8 +1050,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, [sets.settings.cloudSyncConfig, triggerManualSync]);
 
     const onSaveSettingsWithSync = useCallback(async (newSettings: PondokSettings) => {
-        const oldSettings = sets.settings ? JSON.parse(JSON.stringify(sets.settings)) : null;
-        await sets.onSaveSettings(newSettings);
+        const oldSettings = sets.settings || null;
+        await sets.onSaveSettings(newSettings, { skipAudit: true });
         await logActivity('settings', 'UPDATE', String(newSettings.id || 1), oldSettings, newSettings);
         triggerAutoSync();
     }, [sets.onSaveSettings, sets.settings, logActivity, triggerAutoSync]);

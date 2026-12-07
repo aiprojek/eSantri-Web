@@ -5,22 +5,22 @@ export const r2Panduan: PanduanSectionData = {
     id: 'r2',
     badge: 'NEW',
     badgeColor: 'orange',
-    title: 'Cloudflare R2 (S3 Object Storage Hub & Spoke)',
+    title: 'Cloudflare R2 (Hub & Spoke Privat via Worker)',
     steps: [
         {
-            title: '1. Apa itu Cloudflare R2?',
+            title: '1. Mengapa Menggunakan Cloudflare R2 via Worker?',
             color: 'orange',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
                     <div className="bg-orange-50 p-4 rounded-xl border-l-4 border-orange-500 text-xs text-orange-950 space-y-2">
                         <p className="font-bold text-sm text-orange-900 flex items-center gap-2">
                             <i className="bi bi-box-seam-fill text-orange-600"></i>
-                            Penyimpanan Berkas Modern Alternatif AWS S3 & Dropbox
+                            Penyimpanan Objek Privat + Pola Dua Kunci (Admin &amp; Staff)
                         </p>
                         <p className="leading-relaxed">
-                            <strong>Cloudflare R2</strong> adalah layanan <em>Object Storage</em> kompatibel dengan standar Amazon S3. 
-                            Di aplikasi e-Santri, R2 bertindak sebagai <strong>Cloud Hub</strong> tempat Admin dan Staf menyimpan file backup, 
-                            menyetor paket data perubahan harian (<em>inbox staff</em>), dan mengunduh data Master Pondok.
+                            <strong>Cloudflare R2</strong> kini berjalan melalui <strong>Cloudflare Worker</strong> ber-binding langsung ke bucket R2 privat.
+                            Kunci S3 bucket tidak pernah disimpan di browser atau dibagikan ke komputer staf! Admin hanya membagikan{' '}
+                            <em>Staff Key</em> (khusus setor inbox &amp; baca master), sedangkan <em>Admin Key</em> disimpan di komputer Admin Pusat saja.
                         </p>
                     </div>
 
@@ -30,23 +30,23 @@ export const r2Panduan: PanduanSectionData = {
                                 <i className="bi bi-hdd-fill text-orange-600"></i> 10 GB Kuota Gratis
                             </span>
                             <p className="text-[11px] text-gray-600">
-                                5x lipat lebih lega dari Dropbox Free (2 GB). Cukup untuk ribuan file backup data santri dan transaksi.
+                                Kuota gratis bulanan Cloudflare R2: 10 GB-month, 1 juta Class A ops &amp; 10 juta Class B ops, dengan $0 biaya egress.
                             </p>
                         </div>
                         <div className="bg-white p-3 rounded-lg border border-gray-200 shadow-2xs space-y-1">
                             <span className="font-bold text-slate-800 block flex items-center gap-1">
-                                <i className="bi bi-cash-coin text-green-600"></i> $0 Biaya Egress
+                                <i className="bi bi-shield-lock-fill text-green-600"></i> Keamanan Dua Kunci
                             </span>
                             <p className="text-[11px] text-gray-600">
-                                Mengunduh file data dari R2 100% gratis tanpa biaya bandwidth, berbeda dengan AWS S3 atau Google Cloud.
+                                Staff hanya bisa menyetor paket inbox &amp; mengunduh Master; tidak dapat membaca/menghapus inbox staf lain atau menimpa Master.
                             </p>
                         </div>
                         <div className="bg-white p-3 rounded-lg border border-gray-200 shadow-2xs space-y-1">
                             <span className="font-bold text-slate-800 block flex items-center gap-1">
-                                <i className="bi bi-infinity text-blue-600"></i> Bebas Batas Perangkat
+                                <i className="bi bi-infinity text-blue-600"></i> Kontrol Konkurensi 412
                             </span>
                             <p className="text-[11px] text-gray-600">
-                                Tidak ada batasan 3 perangkat seperti akun Dropbox Basic. Seluruh komputer staf dapat terhubung bebas.
+                                Worker menggunakan kondisi atomik R2 (If-Match ETag) sehingga publikasi master ganda tidak saling menimpa secara diam-diam.
                             </p>
                         </div>
                     </div>
@@ -54,41 +54,37 @@ export const r2Panduan: PanduanSectionData = {
             )
         },
         {
-            title: '2. Cara Setup di Platform Cloudflare (Admin Pusat)',
+            title: '2. Cara Setup Bucket & Worker di Cloudflare (Admin Pusat)',
             color: 'orange',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
-                    <p>Ikuti langkah berikut di dashboard Cloudflare untuk mendapatkan kunci koneksi:</p>
+                    <p>Ikuti langkah berikut di dashboard Cloudflare (sekitar 3 menit, gratis tanpa kartu kredit untuk kuota R2/Workers):</p>
                     <ol className="list-decimal pl-5 space-y-2.5 text-xs bg-gray-50 p-3.5 rounded-xl border border-gray-200">
                         <li>
-                            <strong>Login ke Cloudflare Dashboard:</strong> Buka <a href="https://dash.cloudflare.com" target="_blank" rel="noreferrer" className="text-orange-600 font-bold underline">dash.cloudflare.com</a>. Jika belum punya akun, daftar gratis terlebih dahulu.
+                            <strong>Buat Bucket R2 Privat:</strong> Buka <a href="https://dash.cloudflare.com" target="_blank" rel="noreferrer" className="text-orange-600 font-bold underline">dash.cloudflare.com</a> &gt; <strong>R2 Object Storage &gt; Create bucket</strong> (misal: <code className="bg-white px-1.5 py-0.5 rounded border border-gray-300 font-bold text-orange-700">esantri-sync-bucket</code>). Pastikan <strong>Public Access (R2.dev)</strong> tetap nonaktif.
                         </li>
                         <li>
-                            <strong>Buat Bucket Penyimpanan:</strong>
+                            <strong>Buat Worker &amp; Tempel Skrip:</strong>
                             <ul className="list-disc pl-4 mt-1 space-y-1 text-gray-600">
-                                <li>Di sidebar kiri, pilih menu <strong>R2 Object Storage</strong>.</li>
-                                <li>Klik tombol <strong>Create bucket</strong>.</li>
-                                <li>Beri nama bucket, contoh: <code className="bg-white px-1.5 py-0.5 rounded border border-gray-300 font-bold text-orange-700">esantri-backup</code>.</li>
-                                <li>Pilih Location: <strong>Automatic</strong> (atau Asia Pacific / APAC), lalu klik <strong>Create bucket</strong>.</li>
+                                <li>Di aplikasi e-Santri, buka <strong>Pengaturan &gt; Cloud &gt; Cloudflare R2</strong>, lalu klik <strong>Salin Skrip Worker</strong>.</li>
+                                <li>Di Cloudflare Dashboard, buka <strong>Workers &amp; Pages &gt; Create &gt; Create Worker</strong> (misal: <code>esantri-r2-sync</code>).</li>
+                                <li>Hapus kode bawaan, tempel skrip Worker R2 e-Santri, lalu klik <strong>Deploy</strong>.</li>
                             </ul>
                         </li>
                         <li>
-                            <strong>Buat Kunci Akses (R2 API Token):</strong>
+                            <strong>Pasang Binding R2 Bucket:</strong>
                             <ul className="list-disc pl-4 mt-1 space-y-1 text-gray-600">
-                                <li>Kembali ke halaman utama R2, klik tombol <strong>Manage R2 API Tokens</strong> di sebelah kanan atas.</li>
-                                <li>Klik <strong>Create API token</strong>.</li>
-                                <li>Nama Token: misal <code className="bg-white px-1.5 py-0.5 rounded border border-gray-300 font-bold">Token-eSantri</code>.</li>
-                                <li>Pada bagian <strong>Permissions</strong>, pilih opsi <strong>Object Read &amp; Write</strong> (wajib agar aplikasi bisa membaca dan menulis data backup).</li>
-                                <li>Pada bagian <strong>Specify bucket(s)</strong>, pilih bucket yang baru saja dibuat atau <em>All buckets</em>.</li>
-                                <li>Klik <strong>Create API Token</strong>.</li>
+                                <li>Masuk ke menu <strong>Settings &gt; Bindings &gt; Add &gt; R2 Bucket</strong> pada Worker tersebut.</li>
+                                <li>Isi Variable name persis dengan huruf besar: <code className="bg-white px-1.5 py-0.5 rounded border font-bold text-orange-700">BUCKET</code>.</li>
+                                <li>Pilih bucket R2 yang Anda buat di langkah 1, lalu simpan/deploy ulang.</li>
                             </ul>
                         </li>
                         <li>
-                            <strong>Salin Kredensial:</strong> Simpan nilai berikut (karena Secret Key hanya ditampilkan sekali):
-                            <ul className="list-disc pl-4 mt-1 space-y-1 text-gray-700 font-mono text-[11px]">
-                                <li><strong>Access Key ID</strong> (contoh: <code>4f89d...</code>)</li>
-                                <li><strong>Secret Access Key</strong> (contoh: <code>e87a2b...</code>)</li>
-                                <li><strong>Account ID</strong> (dapat dilihat di URL atau panel kanan overview R2)</li>
+                            <strong>Tambahkan Secret ADMIN_KEY &amp; STAFF_KEY:</strong>
+                            <ul className="list-disc pl-4 mt-1 space-y-1 text-gray-600">
+                                <li>Masuk ke <strong>Settings &gt; Variables and Secrets &gt; Add</strong> (pilih tipe <strong>Secret</strong>).</li>
+                                <li>Tambahkan <code className="bg-white px-1 rounded border font-bold">ADMIN_KEY</code> (string acak panjang, khusus komputer Admin Pusat).</li>
+                                <li>Tambahkan <code className="bg-white px-1 rounded border font-bold">STAFF_KEY</code> (string acak panjang yang <strong>berbeda</strong> dari <code>ADMIN_KEY</code>).</li>
                             </ul>
                         </li>
                     </ol>
@@ -96,85 +92,85 @@ export const r2Panduan: PanduanSectionData = {
             )
         },
         {
-            title: '3. Konfigurasi di Aplikasi e-Santri',
+            title: '3. Konfigurasi & Uji Koneksi di Komputer Admin Pusat',
             color: 'orange',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
                     <ol className="list-decimal pl-5 space-y-2 text-xs bg-white p-3.5 rounded-xl border border-orange-200">
-                        <li>Buka aplikasi e-Santri &gt; menu <strong>Pengaturan &gt; Cloud</strong>.</li>
-                        <li>Pada <strong>Langkah 1</strong>, pilih kartu <strong>Mode Hub &amp; Spoke</strong>.</li>
-                        <li>Pada <strong>Langkah 2</strong>, klik tombol <strong>Cloudflare R2 (S3 Storage)</strong>.</li>
-                        <li>
-                            Masukkan kredensial yang didapat dari Cloudflare:
-                            <ul className="list-disc pl-4 mt-1 space-y-1 text-gray-600">
-                                <li><strong>Account ID:</strong> Paste Account ID Cloudflare Anda.</li>
-                                <li><strong>Nama Bucket:</strong> Masukkan nama bucket (misal: <code>esantri-backup</code>).</li>
-                                <li><strong>Access Key ID &amp; Secret Access Key:</strong> Paste kedua kunci API Token.</li>
-                            </ul>
-                        </li>
-                        <li>Klik tombol <strong>Simpan Perubahan</strong> di bagian bawah layar.</li>
+                        <li>Buka <strong>Pengaturan &gt; Sync Cloud</strong> &rarr; pada Langkah 1 pilih <strong>Mode Hub &amp; Spoke</strong>, lalu pada Langkah 2 pilih <strong>Cloudflare R2 (Worker API)</strong>.</li>
+                        <li>Masukkan <strong>Cloudflare Worker URL</strong> (contoh: <code>https://esantri-r2-sync.username.workers.dev</code>).</li>
+                        <li>Di komputer Admin Pusat, masukkan <strong>Staff Key</strong> (<code>STAFF_KEY</code>) sekaligus <strong>Admin Key</strong> (<code>ADMIN_KEY</code>). <em>(Perangkat staf nantinya tidak akan pernah mengisi kolom Admin Key.)</em></li>
+                        <li>Klik <strong>Uji Koneksi</strong> untuk memastikan Worker aktif, versi skrip tidak usang, binding <code>BUCKET</code> terbaca, dan autentikasi Admin/Staff valid.</li>
+                        <li>Klik <strong>Simpan Perubahan</strong> di bagian bawah layar. Jika database lokal Admin sudah berisi data pondok, buka menu <strong>Pusat Sync</strong> &rarr; klik <strong>Publikasikan Master</strong> untuk pertama kali.</li>
                     </ol>
                     <div className="p-3 bg-green-50 border border-green-200 rounded-xl text-green-900 text-xs flex items-center gap-2">
                         <i className="bi bi-shield-lock-fill text-green-600 text-base"></i>
-                        <span>Kredensial rahasia otomatis disembunyikan dan dienkripsi di penyimpanan lokal browser.</span>
+                        <span><code>Admin Key</code> dan <code>Staff Key</code> otomatis disaring dari ekspor JSON polos, log audit, dan sinkronisasi eksternal. Jika muncul peringatan skrip versi lama saat Uji Koneksi, klik <strong>Salin Skrip Worker</strong> lalu deploy ulang di Cloudflare.</span>
                     </div>
                 </div>
             )
         },
         {
-            title: '4. Membagikan Akses ke Komputer Staf (Pairing Code)',
+            title: '4. Membagikan Akses ke Perangkat Staff (Pairing Code v2)',
             color: 'purple',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
                     <p className="text-xs">
-                        Staf di komputer lain <strong>TIDAK PERLU</strong> membuat akun Cloudflare atau memasukkan API Key secara manual. 
-                        Cukup gunakan fitur <strong>Pairing Code</strong>:
+                        Staf tidak perlu membuka dashboard Cloudflare dan tidak pernah menerima <code>ADMIN_KEY</code>.
                     </p>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div className="p-3.5 bg-purple-50 border border-purple-200 rounded-xl space-y-1.5">
                             <strong className="text-purple-900 block font-bold flex items-center gap-1.5">
-                                <span className="w-5 h-5 rounded-full bg-purple-600 text-white flex items-center justify-center text-[10px]">1</span>
+                                <span className="w-5 h-5 rounded-full bg-purple-600 text-white flex items-center justify-center text-[10px]">A</span>
                                 Komputer Admin (Pusat)
                             </strong>
-                            <p className="text-[11px] text-gray-600 leading-relaxed">
-                                Di panel Cloudflare R2 yang sudah terkonfigurasi, klik tombol <strong>"Bagikan Akses ke Staff (Pairing Code)"</strong>.
-                                Salin kode yang berawalan <code>ESANTRI-CLOUD-...</code> lalu kirimkan ke staf via WhatsApp atau catatan internal.
-                            </p>
+                            <ol className="list-decimal pl-4 space-y-1 text-[11px] text-gray-600 leading-relaxed">
+                                <li>Di panel R2, klik tombol <strong>&quot;Bagikan Sesi Pairing Staff&quot;</strong>.</li>
+                                <li>Tentukan <strong>Passphrase</strong> pelindung minimal 6 karakter lalu klik <strong>Enkripsi &amp; Buat Kode</strong>.</li>
+                                <li>Kirimkan kode <code>ESANTRI-CLOUD2-...</code> dan passphrase lewat dua saluran terpisah (misal WA + SMS/telepon).</li>
+                            </ol>
                         </div>
                         <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl space-y-1.5">
                             <strong className="text-blue-900 block font-bold flex items-center gap-1.5">
-                                <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">2</span>
+                                <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px]">B</span>
                                 Komputer Staf (Cabang / Spoke)
                             </strong>
-                            <p className="text-[11px] text-gray-600 leading-relaxed">
-                                Staf membuka menu <em>Pengaturan &gt; Cloud</em>, lalu paste kode tersebut di kotak <strong>"Setup Cepat (Untuk Staff)"</strong> 
-                                dan klik <strong>Hubungkan</strong>. Sistem akan langsung mengkloning akses R2 dan mengunduh data Master terbaru.
-                            </p>
+                            <ol className="list-decimal pl-4 space-y-1 text-[11px] text-gray-600 leading-relaxed">
+                                <li>Buka <strong>Pengaturan &gt; Sync Cloud</strong> &rarr; gulir ke kotak <strong>&quot;B. Setup Cepat (Untuk Staff)&quot;</strong>.</li>
+                                <li>Tempel kode <code>ESANTRI-CLOUD2-...</code>, isi <strong>Passphrase</strong> yang muncul di bawahnya, lalu klik <strong>Hubungkan</strong>.</li>
+                                <li>Sistem memverifikasi <code>STAFF_KEY</code> dan langsung mengunduh akun serta Master Data terbaru (bila sudah dipublikasikan Admin).</li>
+                            </ol>
                         </div>
                     </div>
                 </div>
             )
         },
         {
-            title: '5. Alur Kerja Harian Hub & Spoke dengan R2',
+            title: '5. SOP Operasional Harian R2 (Staff vs Admin Pusat)',
             color: 'teal',
             content: (
-                <div className="space-y-2.5 text-xs text-gray-700">
-                    <p>Alur kerja operasional menggunakan Cloudflare R2 sama persis dengan SOP Hub &amp; Spoke standar:</p>
-                    <div className="space-y-2">
-                        <div className="border-l-4 border-green-500 pl-3 py-1 bg-green-50 rounded-r">
-                            <strong className="text-green-800 font-bold block">Pagi Hari (Staf):</strong>
-                            <span>Staf membuka aplikasi dan mengeklik <em>Sync &gt; Ambil Data Master Terbaru</em> dari R2.</span>
+                <div className="space-y-3 text-sm text-gray-700">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div className="p-3.5 bg-white rounded-xl border border-slate-200 space-y-1.5">
+                            <strong className="text-slate-900 font-bold block">Alur Harian Perangkat Staf (Spoke)</strong>
+                            <ol className="list-decimal pl-4 space-y-1 text-[11px] text-gray-600 leading-relaxed">
+                                <li><strong>Pagi / Saat Login:</strong> Aplikasi menarik Master Data terbaru secara otomatis saat login (<em>Auto-Pull</em>) tanpa menimpa kerjaan lokal yang lupa disetor.</li>
+                                <li><strong>Siang:</strong> Input data transaksi/absensi seperti biasa (tetap jalan saat offline).</li>
+                                <li><strong>Sore:</strong> Klik tombol <strong>Setor Data</strong> (atau aktifkan <em>Auto Sync Tiap 5 Menit</em>) untuk mengirim paket GZIP terenkripsi ke inbox R2.</li>
+                            </ol>
                         </div>
-                        <div className="border-l-4 border-blue-500 pl-3 py-1 bg-blue-50 rounded-r">
-                            <strong className="text-blue-800 font-bold block">Siang Hari (Staf):</strong>
-                            <span>Input transaksi pembayaran SPP, presensi, atau pendaftaran santri offline tanpa internet.</span>
-                        </div>
-                        <div className="border-l-4 border-orange-500 pl-3 py-1 bg-orange-50 rounded-r">
-                            <strong className="text-orange-800 font-bold block">Sore Hari (Staf &amp; Admin):</strong>
-                            <span>Staf mengeklik <em>Setor Data Perubahan</em> ke R2. Admin pusat membuka <strong>Pusat Sync</strong>, menggabungkan kiriman staf, lalu mengeklik <strong>Publikasikan Master</strong>.</span>
+                        <div className="p-3.5 bg-white rounded-xl border border-slate-200 space-y-1.5">
+                            <strong className="text-slate-900 font-bold block">Alur Harian Komputer Admin Pusat (Hub)</strong>
+                            <ol className="list-decimal pl-4 space-y-1 text-[11px] text-gray-600 leading-relaxed">
+                                <li>Buka menu <strong>Pusat Sync</strong> &rarr; klik <strong>Segarkan Inbox</strong>.</li>
+                                <li>Tinjau isi paket via <strong>Rincian</strong>, lalu klik <strong>Gabung</strong> atau <strong>Gabung Semua</strong> (selesaikan konflik jika muncul).</li>
+                                <li>Klik <strong>Publikasikan Master</strong> (wajib agar staf menerima gabungan terbaru) dan klik <strong>Bersihkan yang Sudah Digabung</strong> berkala.</li>
+                            </ol>
                         </div>
                     </div>
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                        <strong>Catatan Rotasi &amp; Keamanan:</strong> Karena <code>STAFF_KEY</code> dipakai bersama oleh seluruh perangkat staf, apabila ada staf yang berhenti bertugas, ganti Secret <code>STAFF_KEY</code> di Worker Cloudflare lalu bagikan Kode Pairing v2 baru ke perangkat yang masih aktif.
+                    </p>
                 </div>
             )
         }

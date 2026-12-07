@@ -72,10 +72,11 @@ export const findStrictTeacherTtdAsset = (
     digitalAssets: DigitalAsset[] | undefined | null,
     teacher?: { id?: number | null; nama?: string | null } | null
 ): DigitalAsset | undefined => {
-    if (!digitalAssets || digitalAssets.length === 0 || !teacher) return undefined;
+    const activeAssets = (digitalAssets || []).filter((a) => !a.deleted);
+    if (activeAssets.length === 0 || !teacher) return undefined;
 
     if (teacher.id !== undefined && teacher.id !== null) {
-        const byGuruId = digitalAssets.find(
+        const byGuruId = activeAssets.find(
             (a) => a.type === 'ttd' && a.guruId !== undefined && a.guruId !== null && Number(a.guruId) === Number(teacher.id)
         );
         if (byGuruId) return byGuruId;
@@ -85,7 +86,7 @@ export const findStrictTeacherTtdAsset = (
     if (!targetName) return undefined;
 
     // Hanya cocokkan ke aset legacy yang belum diikat ke guruId milik orang lain
-    return digitalAssets.find(
+    return activeAssets.find(
         (a) =>
             a.type === 'ttd' &&
             (a.guruId === undefined || a.guruId === null) &&
@@ -100,10 +101,11 @@ export const findJenjangStempelAsset = (
     digitalAssets: DigitalAsset[] | undefined | null,
     jenjang?: { id?: number | null; nama?: string | null; kode?: string | null } | null
 ): DigitalAsset | undefined => {
-    if (!digitalAssets || digitalAssets.length === 0 || !jenjang) return undefined;
+    const activeAssets = (digitalAssets || []).filter((a) => !a.deleted);
+    if (activeAssets.length === 0 || !jenjang) return undefined;
 
     if (jenjang.id !== undefined && jenjang.id !== null) {
-        const byJenjangId = digitalAssets.find(
+        const byJenjangId = activeAssets.find(
             (a) =>
                 a.type === 'stempel' &&
                 a.jenjangId !== undefined &&
@@ -116,7 +118,7 @@ export const findJenjangStempelAsset = (
     const normNama = normalizePersonName(jenjang.nama);
     if (!normNama) return undefined;
 
-    return digitalAssets.find(
+    return activeAssets.find(
         (a) =>
             a.type === 'stempel' &&
             !a.systemRole &&
@@ -137,7 +139,7 @@ export const findPrimaryPonpesStempelSrc = (
     if (settings?.stempelPonpesUrl && settings.stempelPonpesUrl.trim()) {
         return settings.stempelPonpesUrl;
     }
-    const list = digitalAssets || [];
+    const list = (digitalAssets || []).filter((a) => !a.deleted);
     const primary = list.find(
         (a) => a.systemRole === 'stempel_ponpes' || a.id === 'aset_utama_stempel_ponpes'
     );
@@ -158,13 +160,14 @@ export const upsertJenjangStempelAsset = async (
     base64Image: string,
     customJabatan?: string
 ): Promise<DigitalAsset> => {
-    const allAssets = await db.digitalAssets.toArray();
+    const allAssets = (await db.digitalAssets.toArray()).filter((a) => !a.deleted);
     const existing = findJenjangStempelAsset(allAssets, jenjang);
     const deterministicId = existing?.id || `stempel_jenjang_${jenjang.id}`;
     const resolvedJabatan =
         (customJabatan || '').trim() ||
         `Stempel Resmi Marhalah ${jenjang.kode ? `(${jenjang.kode})` : jenjang.nama} ($STEMPEL_MARHALAH)`;
 
+    const now = Date.now();
     const nextAsset: DigitalAsset = {
         id: deterministicId,
         type: 'stempel',
@@ -172,7 +175,8 @@ export const upsertJenjangStempelAsset = async (
         namaPemilik: jenjang.nama.trim(),
         jabatan: resolvedJabatan,
         base64Image,
-        lastModified: Date.now(),
+        deleted: false,
+        lastModified: now,
     };
 
     await db.digitalAssets.put(nextAsset);
@@ -186,17 +190,17 @@ export const upsertJenjangStempelAsset = async (
             Number(a.jenjangId) === Number(jenjang.id)
     );
     for (const dup of duplicates) {
-        await db.digitalAssets.delete(dup.id);
+        await db.digitalAssets.put({ ...dup, deleted: true, lastModified: now });
     }
 
     return nextAsset;
 };
 
 /**
- * Menghapus Stempel khusus Jenjang / Marhalah dari `db.digitalAssets`.
+ * Menghapus Stempel khusus Jenjang / Marhalah dari `db.digitalAssets` (tombstone untuk sync).
  */
 export const removeJenjangStempelAsset = async (jenjang: { id: number; nama?: string }): Promise<void> => {
-    const allAssets = await db.digitalAssets.toArray();
+    const allAssets = (await db.digitalAssets.toArray()).filter((a) => !a.deleted);
     const matches = allAssets.filter(
         (a) =>
             a.type === 'stempel' &&
@@ -206,8 +210,9 @@ export const removeJenjangStempelAsset = async (jenjang: { id: number; nama?: st
                     Boolean(jenjang.nama) &&
                     normalizePersonName(a.namaPemilik) === normalizePersonName(jenjang.nama)))
     );
+    const now = Date.now();
     for (const m of matches) {
-        await db.digitalAssets.delete(m.id);
+        await db.digitalAssets.put({ ...m, deleted: true, lastModified: now });
     }
 };
 
@@ -221,12 +226,13 @@ export const upsertTeacherTtdAsset = async (
     settings?: PondokSettings | null,
     customJabatan?: string
 ): Promise<DigitalAsset> => {
-    const allAssets = await db.digitalAssets.toArray();
+    const allAssets = (await db.digitalAssets.toArray()).filter((a) => !a.deleted);
     const existing = findStrictTeacherTtdAsset(allAssets, teacher);
 
     const deterministicId = existing?.id || `ttd_guru_${teacher.id}`;
     const resolvedJabatan = (customJabatan || '').trim() || getTeacherPrimaryRoleLabel(teacher, settings);
 
+    const now = Date.now();
     const nextAsset: DigitalAsset = {
         id: deterministicId,
         type: 'ttd',
@@ -234,7 +240,8 @@ export const upsertTeacherTtdAsset = async (
         namaPemilik: teacher.nama.trim(),
         jabatan: resolvedJabatan,
         base64Image,
-        lastModified: Date.now(),
+        deleted: false,
+        lastModified: now,
     };
 
     await db.digitalAssets.put(nextAsset);
@@ -249,17 +256,17 @@ export const upsertTeacherTtdAsset = async (
                     normalizePersonName(a.namaPemilik) === normalizePersonName(teacher.nama)))
     );
     for (const dup of duplicates) {
-        await db.digitalAssets.delete(dup.id);
+        await db.digitalAssets.put({ ...dup, deleted: true, lastModified: now });
     }
 
     return nextAsset;
 };
 
 /**
- * Menghapus TTD milik guru/pengurus dari `db.digitalAssets`.
+ * Menghapus TTD milik guru/pengurus dari `db.digitalAssets` (tombstone untuk sync).
  */
 export const removeTeacherTtdAsset = async (teacher: { id: number; nama?: string }): Promise<void> => {
-    const allAssets = await db.digitalAssets.toArray();
+    const allAssets = (await db.digitalAssets.toArray()).filter((a) => !a.deleted);
     const matches = allAssets.filter(
         (a) =>
             a.type === 'ttd' &&
@@ -268,8 +275,9 @@ export const removeTeacherTtdAsset = async (teacher: { id: number; nama?: string
                     Boolean(teacher.nama) &&
                     normalizePersonName(a.namaPemilik) === normalizePersonName(teacher.nama)))
     );
+    const now = Date.now();
     for (const m of matches) {
-        await db.digitalAssets.delete(m.id);
+        await db.digitalAssets.put({ ...m, deleted: true, lastModified: now });
     }
 };
 
@@ -281,7 +289,7 @@ export const syncTeacherMetadataToDigitalAsset = async (
     settings?: PondokSettings | null,
     previousName?: string
 ): Promise<void> => {
-    const allAssets = await db.digitalAssets.toArray();
+    const allAssets = (await db.digitalAssets.toArray()).filter((a) => !a.deleted);
     const existing =
         findStrictTeacherTtdAsset(allAssets, teacher) ||
         (previousName
@@ -306,6 +314,7 @@ export const syncTeacherMetadataToDigitalAsset = async (
             guruId: teacher.id,
             namaPemilik: teacher.nama.trim(),
             jabatan: updatedJabatan,
+            deleted: false,
             lastModified: Date.now(),
         });
     }
@@ -330,8 +339,8 @@ export const upsertInstitutionDigitalAsset = async (
 
     if (!base64Image || !base64Image.trim()) {
         const existing = await db.digitalAssets.get(targetId);
-        if (existing) {
-            await db.digitalAssets.delete(targetId);
+        if (existing && !existing.deleted) {
+            await db.digitalAssets.put({ ...existing, deleted: true, lastModified: Date.now() });
         }
         return;
     }
@@ -362,6 +371,7 @@ export const upsertInstitutionDigitalAsset = async (
         namaPemilik: meta.namaPemilik,
         jabatan: meta.jabatan,
         base64Image,
+        deleted: false,
         lastModified: Date.now(),
     });
 };
@@ -373,7 +383,7 @@ export const upsertInstitutionDigitalAsset = async (
  */
 export const reconcileDigitalAssetsWithSettings = async (settings?: PondokSettings | null): Promise<number> => {
     if (!settings) return 0;
-    const allAssets = await db.digitalAssets.toArray();
+    const allAssets = (await db.digitalAssets.toArray()).filter((a) => !a.deleted);
     const teachers = settings.tenagaPengajar || [];
     const jenjangList = settings.jenjang || [];
     let updatedCount = 0;

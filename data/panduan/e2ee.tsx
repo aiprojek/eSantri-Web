@@ -62,10 +62,10 @@ export const e2eePanduan: PanduanSectionData = {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div className="bg-blue-50/70 p-3.5 rounded-xl border border-blue-200 space-y-1.5">
                             <strong className="text-blue-950 font-bold flex items-center gap-1.5">
-                                <i className="bi bi-cloud-check-fill text-blue-600"></i> 1. Multi-Admin Cloud Sync
+                                <i className="bi bi-cloud-check-fill text-blue-600"></i> 1. Multi-Admin Cloud Sync (Semua 6 Penyedia)
                             </strong>
                             <p className="text-[11px] text-gray-700 leading-relaxed">
-                                Mengenkripsi bundel GZIP <code>master_data.json</code> &amp; kiriman inbox staf di Dropbox/WebDAV/Cloudflare R2 serta dokumen koleksi di <strong>Firebase Realtime</strong> sebelum dikirim ke cloud.
+                                Mengenkripsi bundel GZIP <code>master_data.json</code> &amp; kiriman inbox staf di <strong>Cloudflare R2 / Dropbox / WebDAV</strong>, dokumen koleksi di <strong>Firebase</strong>, serta setiap amplop rekaman (<code>rs-&lt;tabel&gt;</code>) di <strong>Cloudflare D1 &amp; Supabase</strong> sehingga server hanya melihat metadata (tabel, ID, <code>serverSeq</code>, waktu). Perangkat terkunci menolak sinkronisasi (<code>E2EE_LOCKED</code>).
                             </p>
                         </div>
 
@@ -149,7 +149,7 @@ export const e2eePanduan: PanduanSectionData = {
                         </strong>
                         <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700 leading-relaxed">
                             <li>
-                                <strong>Dikecualikan dari Sync &amp; JSON Backup:</strong> Berkas lampiran offline (KK, Akta, Ijazah, Pas Foto) disimpan terpisah di tabel lokal <code>santriBerkas</code> dan tidak pernah ikut terunggah ke Firebase/Dropbox/WebDAV maupun masuk ke file Backup <code>.JSON</code> reguler (cadangkan lewat <strong>Cadangan Berkas .ZIP Terpisah</strong> di <em>Pengaturan &gt; Backup &amp; Restore</em>).
+                                <strong>Dikecualikan dari Sync &amp; JSON Backup:</strong> Berkas lampiran offline (KK, Akta, Ijazah, Pas Foto) disimpan terpisah di tabel lokal <code>santriBerkas</code> dan tidak pernah ikut terunggah ke Firebase, Supabase, Cloudflare D1/R2, Dropbox, maupun WebDAV, serta tidak masuk ke file Backup <code>.JSON</code> reguler (cadangkan lewat <strong>Cadangan Berkas .ZIP Terpisah</strong> di <em>Pengaturan &gt; Backup &amp; Restore</em>).
                             </li>
                             <li>
                                 <strong>Enkripsi HKDF <code>berkas-local</code> (Fail-Closed):</strong> Bila E2EE aktif, isi berkas dienkripsi di perangkat memakai kunci turunan HKDF-SHA256 (<code>info: berkas-local</code>) sebelum disimpan, disertai checksum <code>sha256</code> dari data asli untuk verifikasi integritas. Jika vault E2EE sedang terkunci saat unduh berjalan, sistem <strong>menolak menyimpan plaintext</strong> dan menandai status berkas sebagai <code>cloud</code> (<em>menunggu buka kunci E2EE</em>).
@@ -182,7 +182,7 @@ export const e2eePanduan: PanduanSectionData = {
                                 <i className="bi bi-shield-shaded text-purple-600"></i> Karantina Data Plaintext (Fail-Closed)
                             </strong>
                             <p className="text-[11px] text-gray-700 leading-relaxed">
-                                Ketika modul E2EE aktif dan aplikasi menerima data tanpa amplop enkripsi (misal dari staf/form lama di <em>Pusat Sync</em>, <em>Firebase Realtime</em>, <em>Rekap PSB</em>, atau <em>Import Nilai Rapor</em>), data tersebut <strong>ditolak masuk secara otomatis dan tidak dihapus dari cloud</strong>. Panel <strong>Karantina</strong> muncul agar Admin dapat memverifikasi lalu mengeklik <strong>&quot;Terima &amp; enkripsi ulang&quot;</strong> bila sumbernya sah.
+                                Ketika modul E2EE aktif dan aplikasi menerima data tanpa amplop enkripsi (baik di <em>Hub &amp; Spoke</em>, <em>Firebase</em>, <em>Cloudflare D1</em>, <em>Supabase</em>, <em>Rekap PSB</em>, maupun <em>Import Nilai Rapor</em>), data tersebut <strong>ditolak masuk secara otomatis dan tidak dihapus dari cloud</strong>. Panel <strong>Karantina</strong> muncul di <em>Pusat Sync</em> agar Admin dapat memverifikasi lalu mengeklik <strong>&quot;Terima &amp; enkripsi ulang&quot;</strong> bila sumbernya sah.
                             </p>
                         </div>
 

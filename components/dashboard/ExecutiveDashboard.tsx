@@ -22,16 +22,23 @@ export const ExecutiveDashboard: React.FC = () => {
     const [insight, setInsight] = useState<string>("Menganalisis data...");
 
     useEffect(() => {
-        const fetch = async () => {
+        let cancelled = false;
+        const fetchAnalytics = async () => {
             const result = await getDashboardAnalytics({ includeCashflow: canViewFinance });
+            if (cancelled) return;
             setData(result);
             setIsLoading(false);
             
             // Generate AI Insight
             const aiInsight = await generateDashboardInsight(result);
-            setInsight(aiInsight);
+            if (!cancelled) {
+                setInsight(aiInsight);
+            }
         };
-        fetch();
+        void fetchAnalytics();
+        return () => {
+            cancelled = true;
+        };
     }, [canViewFinance]);
 
     if (isLoading || !data) {

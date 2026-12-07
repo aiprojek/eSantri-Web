@@ -13,6 +13,37 @@ import { SectionCard } from './common/SectionCard';
 import { EmptyState } from './common/EmptyState';
 import { HeaderTabs, HeaderTabItem } from './common/HeaderTabs';
 import type { InboxFileInspection } from '../services/syncService';
+import {
+    getSyncProviderLabel,
+    getUnsupportedSyncProviderMessage,
+    isDataSyncSupportedProvider,
+    isHubSpokeProvider,
+} from '../services/syncProviderRegistry';
+import {
+    CLOCK_SKEW_UPDATED_EVENT,
+    getClockSkewStatus,
+    type ClockSkewStatus,
+} from '../utils/clockSkewMonitor';
+import {
+    LEDGER_AUDIT_UPDATED_EVENT,
+    getLatestLedgerAuditReport,
+    repairSaldoFromLedger,
+    runPostSyncLedgerAudit,
+    type CombinedLedgerAuditReport,
+} from '../services/ledgerReconciliationService';
+import { MasterVersionConflictError } from '../services/syncProviders/types';
+import { formatRupiah } from '../utils/formatters';
+import { UnifiedSyncStatusPanel } from './sync/UnifiedSyncStatusPanel';
+import {
+    clearFirebaseSyncNotices,
+    ESANTRI_FB_ROLE_STATE_EVENT,
+    ESANTRI_FB_SYNC_NOTICE_EVENT,
+    getFirebaseSyncNotices,
+    getFirebaseSyncRoleState,
+    type FirebaseRuntimeRoleState,
+    type FirebaseSyncNotice,
+} from '../services/firebaseRolePolicy';
+import { evaluateEmptyDevicePublishGuard } from '../services/syncProviderSwitchGuard';
 
 type SyncHubTab = 'inbox' | 'history';
 
@@ -33,7 +64,7 @@ const parseSenderFromFilename = (filename: string): string => {
 
 export const AdminSyncDashboard: React.FC = () => {
     const { settings, showToast, showConfirmation, showAlert, currentUser, triggerManualSync, syncStatus, pendingChanges } = useAppContext();
-    const { fbUser, initializeAuthState, login } = useFirebase();
+    const { fbUser, initializeAuthState, login, currentMemberRole, memberRoleDetails } = useFirebase();
 
     const [activeTab, setActiveTab] = useState<SyncHubTab>('inbox');
     const [files, setFiles] = useState<SyncFileRecord[]>([]);
@@ -66,6 +97,10 @@ export const AdminSyncDashboard: React.FC = () => {
     const [isReencryptingMaster, setIsReencryptingMaster] = useState(false);
     const [fbQuarantineList, setFbQuarantineList] = useState<{ key: string; tableName: string; docId: string; label: string }[]>([]);
     const [isReencryptingFb, setIsReencryptingFb] = useState(false);
+    const [d1QuarantineList, setD1QuarantineList] = useState<{ key: string; tableName: string; docId: string; label: string }[]>([]);
+    const [isReencryptingD1, setIsReencryptingD1] = useState(false);
+    const [isD1ActionRunning, setIsD1ActionRunning] = useState<string | null>(null);
+    const [d1CursorSeq, setD1CursorSeq] = useState<number>(0);
 
     // Live query for SyncHistory & Local Stats
     const syncHistoryList = useLiveQuery(
@@ -74,7 +109,7 @@ export const AdminSyncDashboard: React.FC = () => {
     ) || [];
 
     const localSummaryStats = useLiveQuery(async () => {
-        const [santri, tagihan, pembayaran, absensi, tahfizh, pendaftar, transaksiKas] = await Promise.all([
+        const [santri, tagihan, pembayaran, absensi, tahfizh, pendaftar, transaksiKas, transaksiSaldo] = await Promise.all([
             db.santri.filter(r => !r.deleted).count(),
             db.tagihan.filter(r => !r.deleted).count(),
             db.pembayaran.filter(r => !r.deleted).count(),
@@ -82,12 +117,23 @@ export const AdminSyncDashboard: React.FC = () => {
             db.tahfizh.filter(r => !r.deleted).count(),
             db.pendaftar.filter(r => !r.deleted).count(),
             db.transaksiKas.filter(r => !r.deleted).count(),
+            db.transaksiSaldo.filter(r => !r.deleted).count(),
         ]);
-        return { santri, tagihan, pembayaran, absensi, tahfizh, pendaftar, transaksiKas };
+        const isLocalDbEmpty = santri + tagihan + pembayaran + transaksiKas + transaksiSaldo === 0;
+        return { santri, tagihan, pembayaran, absensi, tahfizh, pendaftar, transaksiKas, isLocalDbEmpty };
     }, []);
 
     // Firebase Action State
     const [isFirebaseActionRunning, setIsFirebaseActionRunning] = useState<string | null>(null);
+
+    // Clock Skew, Role Notices, & Post-Sync Ledger Audit State
+    const [clockSkew, setClockSkew] = useState<ClockSkewStatus>(() => getClockSkewStatus());
+    const [ledgerReport, setLedgerReport] = useState<CombinedLedgerAuditReport | null>(() => getLatestLedgerAuditReport());
+    const [syncNotices, setSyncNotices] = useState<FirebaseSyncNotice[]>(() => getFirebaseSyncNotices());
+    const [runtimeRoleState, setRuntimeRoleState] = useState<FirebaseRuntimeRoleState>(() => getFirebaseSyncRoleState());
+    const [isRepairModalOpen, setIsRepairModalOpen] = useState(false);
+    const [selectedRepairIds, setSelectedRepairIds] = useState<number[]>([]);
+    const [isRepairingSaldo, setIsRepairingSaldo] = useState(false);
 
     const config = settings.cloudSyncConfig;
 
@@ -96,7 +142,7 @@ export const AdminSyncDashboard: React.FC = () => {
     };
 
     const fetchFilesAndStats = async () => {
-        if (!config || config.provider === 'none' || config.provider === 'firebase') return;
+        if (!config || !isHubSpokeProvider(config.provider) || !isDataSyncSupportedProvider(config.provider)) return;
         setIsLoading(true);
         try {
             const { listInboxFiles, getCloudStorageStats } = await loadSyncService();
@@ -128,6 +174,26 @@ export const AdminSyncDashboard: React.FC = () => {
     };
 
     useEffect(() => {
+        const onSkew = (ev: Event) => {
+            const detail = (ev as CustomEvent<ClockSkewStatus>).detail;
+            setClockSkew(detail || getClockSkewStatus());
+        };
+        const onLedgerAudit = (ev: Event) => {
+            const detail = (ev as CustomEvent<CombinedLedgerAuditReport>).detail;
+            if (detail) setLedgerReport(detail);
+        };
+        const onNotice = () => {
+            setSyncNotices(getFirebaseSyncNotices());
+        };
+        const onRoleState = () => {
+            setRuntimeRoleState(getFirebaseSyncRoleState());
+        };
+        window.addEventListener(CLOCK_SKEW_UPDATED_EVENT, onSkew);
+        window.addEventListener(LEDGER_AUDIT_UPDATED_EVENT, onLedgerAudit);
+        window.addEventListener(ESANTRI_FB_SYNC_NOTICE_EVENT, onNotice);
+        window.addEventListener(ESANTRI_FB_ROLE_STATE_EVENT, onRoleState);
+        void runPostSyncLedgerAudit().catch(() => {});
+
         let cleanup = () => {};
         if (config?.provider === 'firebase') {
             void initializeAuthState();
@@ -149,7 +215,42 @@ export const AdminSyncDashboard: React.FC = () => {
                 active = false;
                 window.removeEventListener('esantri:fb-plaintext-quarantine-changed', onQ);
             };
-        } else if (config && config.provider !== 'none') {
+        } else if (config?.provider === 'cloudflare_d1' || config?.provider === 'supabase') {
+            let active = true;
+            const rsProvider = config.provider;
+            const rsTenant =
+                rsProvider === 'supabase'
+                    ? String(config.supabasePairedTenantId || 'default').trim() || 'default'
+                    : String(config.d1TenantId || 'default').trim() || 'default';
+            const refreshRsMeta = async () => {
+                try {
+                    const { getRecordStorePlaintextQuarantine, getRecordStoreCursor, ESANTRI_RS_QUARANTINE_CHANGED_EVENT } =
+                        await import('../services/recordStoreSync');
+                    if (!active) return;
+                    setD1QuarantineList(
+                        getRecordStorePlaintextQuarantine(rsProvider, rsTenant).map(({ key, tableName, docId, label }) => ({
+                            key,
+                            tableName,
+                            docId,
+                            label,
+                        }))
+                    );
+                    setD1CursorSeq(getRecordStoreCursor(rsProvider, rsTenant));
+                    void ESANTRI_RS_QUARANTINE_CHANGED_EVENT;
+                } catch {
+                    // ignore
+                }
+            };
+            void refreshRsMeta();
+            const onRsQ = () => { void refreshRsMeta(); };
+            window.addEventListener('esantri:rs-plaintext-quarantine-changed', onRsQ);
+            const interval = setInterval(() => { void refreshRsMeta(); }, 5000);
+            cleanup = () => {
+                active = false;
+                clearInterval(interval);
+                window.removeEventListener('esantri:rs-plaintext-quarantine-changed', onRsQ);
+            };
+        } else if (config && isHubSpokeProvider(config.provider) && isDataSyncSupportedProvider(config.provider)) {
             void fetchFilesAndStats();
             const onMasterRejected = () => setIsPlaintextMasterRejected(true);
             window.addEventListener('esantri:master-plaintext-rejected', onMasterRejected);
@@ -157,8 +258,38 @@ export const AdminSyncDashboard: React.FC = () => {
                 window.removeEventListener('esantri:master-plaintext-rejected', onMasterRejected);
             };
         }
-        return cleanup;
-    }, [config?.provider]);
+        return () => {
+            window.removeEventListener(CLOCK_SKEW_UPDATED_EVENT, onSkew);
+            window.removeEventListener(LEDGER_AUDIT_UPDATED_EVENT, onLedgerAudit);
+            window.removeEventListener(ESANTRI_FB_SYNC_NOTICE_EVENT, onNotice);
+            window.removeEventListener(ESANTRI_FB_ROLE_STATE_EVENT, onRoleState);
+            cleanup();
+        };
+    }, [config?.provider, config?.d1TenantId, config?.supabasePairedTenantId]);
+
+    const openRepairSaldoModal = () => {
+        const repairableIds = (ledgerReport?.saldo.mismatches || []).map((m) => m.santriId);
+        setSelectedRepairIds(repairableIds);
+        setIsRepairModalOpen(true);
+    };
+
+    const handleConfirmRepairSaldo = async () => {
+        if (selectedRepairIds.length === 0) return;
+        setIsRepairingSaldo(true);
+        try {
+            const actor = currentUser?.fullName || currentUser?.username || 'Admin';
+            const res = await repairSaldoFromLedger(selectedRepairIds, actor);
+            showToast(
+                `${res.repairedIds.length} saldo santri berhasil diperbaiki dari riwayat.${res.skippedIds.length > 0 ? ` (${res.skippedIds.length} dilewati)` : ''}`,
+                'success'
+            );
+            setIsRepairModalOpen(false);
+        } catch (err) {
+            showAlert('Gagal Perbaikan Saldo', (err as Error).message);
+        } finally {
+            setIsRepairingSaldo(false);
+        }
+    };
 
     const handleInspectFile = async (file: SyncFileRecord) => {
         setInspectingFile(file);
@@ -293,6 +424,96 @@ export const AdminSyncDashboard: React.FC = () => {
         }
     };
 
+    const handleAcceptAndReencryptD1 = async () => {
+        const isSupabase = config?.provider === 'supabase';
+        const rsProvider = isSupabase ? 'supabase' : 'cloudflare_d1';
+        const rsTenant = isSupabase
+            ? String(config?.supabasePairedTenantId || 'default').trim() || 'default'
+            : String(config?.d1TenantId || 'default').trim() || 'default';
+        if (d1QuarantineList.length === 0) return;
+        setIsReencryptingD1(true);
+        try {
+            const { reencryptQuarantinedRecordStoreDocs, getRecordStorePlaintextQuarantine } =
+                await import('../services/recordStoreSync');
+            const adapter = isSupabase
+                ? (await import('../services/syncProviders/supabaseAdapter')).SupabaseRecordStoreAdapter.fromCloudConfig(config)
+                : (await import('../services/syncProviders/d1Adapter')).D1RecordStoreAdapter.fromCloudConfig(config);
+            const res = await reencryptQuarantinedRecordStoreDocs(adapter, { tenantId: rsTenant });
+            setD1QuarantineList(
+                getRecordStorePlaintextQuarantine(rsProvider, rsTenant).map(({ key, tableName, docId, label }) => ({
+                    key,
+                    tableName,
+                    docId,
+                    label,
+                }))
+            );
+            showToast(
+                `${res.processedCount} dokumen plaintext berhasil diterima & dienkripsi ulang di ${isSupabase ? 'Supabase' : 'Cloudflare D1'}.`,
+                'success'
+            );
+        } catch (e) {
+            showAlert(`Gagal Enkripsi Ulang Dokumen ${isSupabase ? 'Supabase' : 'D1'}`, (e as Error).message);
+        } finally {
+            setIsReencryptingD1(false);
+        }
+    };
+
+    const handleD1SyncAction = (action: 'down' | 'up' | 'admin_publish') => {
+        const isSupabase = config?.provider === 'supabase';
+        const isReady = isSupabase
+            ? Boolean(String(config?.supabaseUrl || '').trim() && String(config?.supabaseAnonKey || '').trim())
+            : Boolean(String(config?.d1WorkerUrl || '').trim() && (config?.d1OwnerKey || config?.d1MemberKey || config?.d1ApiToken));
+
+        if (!isReady) {
+            showToast(
+                isSupabase
+                    ? 'Koneksi Supabase belum lengkap. Silakan atur Project URL, Anon Key, dan login akun Supabase terlebih dahulu.'
+                    : 'Koneksi Cloudflare D1 belum lengkap. Silakan atur Worker URL dan Owner/Member Key terlebih dahulu.',
+                'error'
+            );
+            return;
+        }
+
+        const run = async () => {
+            setIsD1ActionRunning(action);
+            try {
+                await triggerManualSync(action);
+                const { getRecordStoreCursor } = await import('../services/recordStoreSync');
+                const rsProvider = isSupabase ? 'supabase' : 'cloudflare_d1';
+                const rsTenant = isSupabase
+                    ? String(config?.supabasePairedTenantId || 'default').trim() || 'default'
+                    : String(config?.d1TenantId || 'default').trim() || 'default';
+                setD1CursorSeq(getRecordStoreCursor(rsProvider, rsTenant));
+            } finally {
+                setIsD1ActionRunning(null);
+            }
+        };
+
+        if (action === 'admin_publish') {
+            void (async () => {
+                const label = isSupabase ? 'Supabase' : 'Cloudflare D1';
+                const guard = await evaluateEmptyDevicePublishGuard('push_all_realtime', label);
+                if (guard.isEmptyDevice) {
+                    showConfirmation(
+                        guard.warningTitle,
+                        guard.warningMessage,
+                        run,
+                        { confirmColor: 'red', confirmText: 'Tetap Unggah (Saya Yakin)' }
+                    );
+                    return;
+                }
+                showConfirmation(
+                    `Unggah Semua Data Lokal ke ${label}?`,
+                    `Seluruh tabel database di komputer ini akan didorong ke ${isSupabase ? 'Supabase PostgreSQL' : 'Cloudflare D1 Worker'} secara bertahap. Gunakan setelah Restore Backup atau perangkat baru.`,
+                    run,
+                    { confirmColor: 'teal', confirmText: 'Ya, Unggah Semua' }
+                );
+            })();
+            return;
+        }
+        void run();
+    };
+
     const handleBatchMergeAll = async () => {
         const pendingList = files.filter(f => f.status === 'pending');
         if (pendingList.length === 0) {
@@ -335,9 +556,21 @@ export const AdminSyncDashboard: React.FC = () => {
     };
 
     const handlePublishMaster = async () => {
+        const providerShort =
+            config?.provider === 'cloudflare_r2'
+                ? 'Cloudflare R2'
+                : config?.provider === 'webdav'
+                  ? 'WebDAV'
+                  : 'Dropbox';
+        const guard = await evaluateEmptyDevicePublishGuard('publish_master', providerShort);
+        const title = guard.isEmptyDevice ? guard.warningTitle : 'Publikasikan Master Data?';
+        const message = guard.isEmptyDevice
+            ? guard.warningMessage
+            : 'Ini akan memperbarui file Master Data & Master Config di Cloud dengan data gabungan terbaru yang ada di komputer Anda saat ini. Seluruh staff dapat mengunduh pembaruan ini melalui tombol Ambil Master.';
+
         showConfirmation(
-            'Publikasikan Master Data?',
-            'Ini akan memperbarui file Master Data & Master Config di Cloud dengan data gabungan terbaru yang ada di komputer Anda saat ini. Seluruh staff dapat mengunduh pembaruan ini melalui tombol Ambil Master.',
+            title,
+            message,
             async () => {
                 setIsLoading(true);
                 try {
@@ -345,18 +578,31 @@ export const AdminSyncDashboard: React.FC = () => {
                     const res = await publishMasterData(config);
                     if (settings.id) {
                         await db.settings.update(settings.id, {
-                            cloudSyncConfig: { ...config, lastSync: res.timestamp }
+                            cloudSyncConfig: {
+                                ...config,
+                                lastSync: res.timestamp,
+                                lastPushAt: res.timestamp,
+                                masterVersionTag: res.masterVersionTag ?? config.masterVersionTag,
+                                masterVersionTimestamp: res.timestamp,
+                            }
                         });
                     }
                     setHasUnpublishedMerge(false);
                     showToast('Master Data Berhasil Dipublikasikan ke Cloud!', 'success');
                 } catch (e) {
-                    showAlert('Gagal Publikasi', (e as Error).message);
+                    if (e instanceof MasterVersionConflictError || (e as Error).name === 'MasterVersionConflictError') {
+                        showAlert('Konflik Versi Master di Cloud', (e as Error).message);
+                    } else {
+                        showAlert('Gagal Publikasi', (e as Error).message);
+                    }
                 } finally {
                     setIsLoading(false);
                 }
             },
-            { confirmColor: 'blue', confirmText: 'Ya, Publikasikan Master' }
+            {
+                confirmColor: guard.isEmptyDevice ? 'red' : 'blue',
+                confirmText: guard.isEmptyDevice ? 'Tetap Publikasikan (Saya Yakin)' : 'Ya, Publikasikan Master',
+            }
         );
     };
 
@@ -443,21 +689,39 @@ export const AdminSyncDashboard: React.FC = () => {
         }
 
         const isPush = action === 'up';
-        showConfirmation(
-            isPush ? 'Unggah Paksa Semua Data Lokal ke Firebase?' : 'Tarik & Segarkan Semua Data dari Firebase?',
-            isPush
-                ? 'Seluruh tabel database di komputer ini akan diunggah ke Firebase Cloud Hub untuk memastikan seluruh perangkat staff menerima salinan terbaru.'
-                : 'Aplikasi akan menarik seluruh dokumen terbaru dari Firebase Cloud Hub dan menyelaraskannya ke database lokal Anda.',
-            async () => {
-                setIsFirebaseActionRunning(action);
-                try {
-                    await triggerManualSync(isPush ? 'admin_publish' : 'down');
-                } finally {
-                    setIsFirebaseActionRunning(null);
+        void (async () => {
+            const guard = isPush
+                ? await evaluateEmptyDevicePublishGuard('push_all_realtime', 'Firebase')
+                : { isEmptyDevice: false, activeCoreCount: 0, warningTitle: '', warningMessage: '' };
+            showConfirmation(
+                isPush
+                    ? guard.isEmptyDevice
+                        ? guard.warningTitle
+                        : 'Unggah Paksa Semua Data Lokal ke Firebase?'
+                    : 'Tarik & Segarkan Semua Data dari Firebase?',
+                isPush
+                    ? guard.isEmptyDevice
+                        ? guard.warningMessage
+                        : 'Seluruh tabel database di komputer ini akan diunggah ke Firebase Cloud Hub untuk memastikan seluruh perangkat staff menerima salinan terbaru.'
+                    : 'Aplikasi akan menarik seluruh dokumen terbaru dari Firebase Cloud Hub dan menyelaraskannya ke database lokal Anda.',
+                async () => {
+                    setIsFirebaseActionRunning(action);
+                    try {
+                        await triggerManualSync(isPush ? 'admin_publish' : 'down');
+                    } finally {
+                        setIsFirebaseActionRunning(null);
+                    }
+                },
+                {
+                    confirmColor: isPush ? (guard.isEmptyDevice ? 'red' : 'teal') : 'blue',
+                    confirmText: isPush
+                        ? guard.isEmptyDevice
+                            ? 'Tetap Unggah (Saya Yakin)'
+                            : 'Ya, Unggah Semua'
+                        : 'Ya, Tarik Semua',
                 }
-            },
-            { confirmColor: isPush ? 'teal' : 'blue', confirmText: isPush ? 'Ya, Unggah Semua' : 'Ya, Tarik Semua' }
-        );
+            );
+        })();
     };
 
     const filteredFiles = useMemo(() => {
@@ -496,6 +760,434 @@ export const AdminSyncDashboard: React.FC = () => {
                         </button>
                     </div>
                 </div>
+            </div>
+        );
+    }
+
+    if (!isDataSyncSupportedProvider(config.provider)) {
+        return (
+            <div className="space-y-6">
+                <PageHeader
+                    eyebrow="Sistem • Penyedia Belum Aktif"
+                    title="Pusat Sinkronisasi Cloud"
+                    description="Penyedia yang tersimpan sedang disiapkan untuk implementasi sinkronisasi data penuh."
+                />
+                <div className="bg-amber-50/70 rounded-2xl border-2 border-amber-300 p-8 text-center max-w-2xl mx-auto shadow-xs">
+                    <div className="w-16 h-16 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-4 text-3xl">
+                        <i className="bi bi-hourglass-split"></i>
+                    </div>
+                    <h3 className="text-lg font-bold text-amber-950 mb-2">
+                        {getSyncProviderLabel(config.provider)} Belum Mendukung Sinkronisasi Data (Segera Hadir)
+                    </h3>
+                    <p className="text-sm text-amber-900 mb-6 leading-relaxed">
+                        {getUnsupportedSyncProviderMessage(config.provider)} Konfigurasi yang telah Anda simpan tidak dihapus, namun aksi tarik/dorong data dinonaktifkan sementara agar tidak terjadi sukses palsu.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-3">
+                        <button onClick={navigateToCloudSettings} className="app-button-primary px-5 py-2.5 text-sm">
+                            <i className="bi bi-sliders"></i> Ganti ke Firebase / Dropbox / WebDAV
+                        </button>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    const totalSaldoIssues =
+        (ledgerReport?.saldo.mismatches.length || 0) + (ledgerReport?.saldo.unreconcilable.length || 0);
+    const totalStokIssues = ledgerReport?.stok.discrepancies.length || 0;
+
+    const renderAuditAndSkewBanners = () => (
+        <>
+            {clockSkew.isWarning && clockSkew.message && (
+                <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 flex items-start gap-3 shadow-xs">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 text-lg">
+                        <i className="bi bi-clock-fill"></i>
+                    </div>
+                    <div>
+                        <h4 className="font-bold text-amber-950 text-sm">Peringatan Jam Perangkat Tidak Sinkron (&gt; 2 Menit)</h4>
+                        <p className="text-xs text-amber-900 mt-0.5 leading-relaxed">{clockSkew.message}</p>
+                    </div>
+                </div>
+            )}
+
+            {(totalSaldoIssues > 0 || totalStokIssues > 0) && (
+                <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+                    <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 text-lg">
+                            <i className="bi bi-shield-exclamation"></i>
+                        </div>
+                        <div className="space-y-1">
+                            <h4 className="font-bold text-rose-950 text-sm">
+                                Audit Pasca-Sinkronisasi Menemukan Ketidakcocokan Buku Besar
+                            </h4>
+                            <p className="text-xs text-rose-900 leading-relaxed">
+                                {ledgerReport?.saldo.mismatches.length ? `${ledgerReport.saldo.mismatches.length} saldo uang saku berbeda dari riwayat transaksi. ` : ''}
+                                {ledgerReport?.saldo.unreconcilable.length ? `${ledgerReport.saldo.unreconcilable.length} saldo bertanda "tidak dapat direkonsiliasi" (rantai terputus/impor). ` : ''}
+                                {totalStokIssues > 0 ? `${totalStokIssues} stok koperasi tidak cocok dengan riwayat mutasi/varian.` : ''}
+                            </p>
+                        </div>
+                    </div>
+                    {(ledgerReport?.saldo.mismatches.length || 0) > 0 && (
+                        <button
+                            type="button"
+                            onClick={openRepairSaldoModal}
+                            className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold whitespace-nowrap shadow-xs transition-colors flex items-center gap-1.5"
+                        >
+                            <i className="bi bi-wrench-adjustable"></i>
+                            <span>Perbaiki dari riwayat ({ledgerReport?.saldo.mismatches.length})</span>
+                        </button>
+                    )}
+                </div>
+            )}
+        </>
+    );
+
+    const renderUnifiedStatusPanel = () => (
+        <UnifiedSyncStatusPanel
+            config={config}
+            syncStatus={syncStatus}
+            pendingChanges={pendingChanges}
+            clockSkew={clockSkew}
+            ledgerReport={ledgerReport}
+            notices={syncNotices}
+            runtimeRoleState={runtimeRoleState}
+            firebaseMemberRole={currentMemberRole}
+            isFirebaseRevoked={memberRoleDetails?.isRevoked}
+            isFirebaseReadFailed={memberRoleDetails?.readFailed}
+            isLocalDbEmpty={Boolean(localSummaryStats?.isLocalDbEmpty)}
+            onClearNotices={() => clearFirebaseSyncNotices()}
+            onOpenRepairSaldo={openRepairSaldoModal}
+            onRunLedgerAudit={() => {
+                void runPostSyncLedgerAudit().catch(() => undefined);
+            }}
+        />
+    );
+
+    const renderRepairModal = () =>
+        isRepairModalOpen && ledgerReport ? (
+            <div className="fixed inset-0 bg-black/60 z-[98] flex items-center justify-center p-4 backdrop-blur-xs" onClick={() => setIsRepairModalOpen(false)}>
+                <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-slate-200" onClick={(e) => e.stopPropagation()}>
+                    <div className="px-6 py-4 border-b border-slate-200 bg-rose-50 flex items-center justify-between">
+                        <div>
+                            <h3 className="font-bold text-rose-950 text-base">Perbaiki Saldo Uang Saku dari Riwayat</h3>
+                            <p className="text-xs text-rose-800">Pilih santri yang saldonya akan diselaraskan dengan perhitungan riwayat transaksi aktif.</p>
+                        </div>
+                        <button onClick={() => setIsRepairModalOpen(false)} className="w-8 h-8 rounded-full hover:bg-rose-100 flex items-center justify-center text-rose-700"><i className="bi bi-x-lg"></i></button>
+                    </div>
+                    <div className="p-6 max-h-[65vh] overflow-y-auto space-y-4">
+                        {ledgerReport.saldo.mismatches.length > 0 && (
+                            <div className="space-y-2">
+                                <div className="text-xs font-bold uppercase text-slate-500">Dapat Diperbaiki Otomatis ({ledgerReport.saldo.mismatches.length})</div>
+                                {ledgerReport.saldo.mismatches.map((m) => (
+                                    <label key={m.santriId} className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={selectedRepairIds.includes(m.santriId)}
+                                            onChange={(e) => {
+                                                setSelectedRepairIds((prev) =>
+                                                    e.target.checked ? [...prev, m.santriId] : prev.filter((id) => id !== m.santriId)
+                                                );
+                                            }}
+                                            className="mt-1 rounded text-teal-600"
+                                        />
+                                        <div className="text-xs flex-1">
+                                            <div className="font-bold text-slate-800">{m.santriNama || `Santri #${m.santriId}`} {m.santriNis ? `(${m.santriNis})` : ''}</div>
+                                            <div className="text-slate-600 mt-0.5">
+                                                Tercatat: <strong>{formatRupiah(m.recordedSaldo)}</strong> &rarr; Seharusnya: <strong className="text-emerald-700">{formatRupiah(m.expectedSaldo || 0)}</strong>
+                                            </div>
+                                            <div className="text-[11px] text-slate-500 mt-0.5">{m.reason}</div>
+                                        </div>
+                                    </label>
+                                ))}
+                            </div>
+                        )}
+                        {ledgerReport.saldo.unreconcilable.length > 0 && (
+                            <div className="space-y-2">
+                                <div className="text-xs font-bold uppercase text-amber-700">Tidak Dapat Direkonsiliasi Otomatis ({ledgerReport.saldo.unreconcilable.length})</div>
+                                {ledgerReport.saldo.unreconcilable.map((u) => (
+                                    <div key={u.santriId} className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-xs">
+                                        <div className="font-bold text-amber-950">{u.santriNama || `Santri #${u.santriId}`}</div>
+                                        <div className="text-amber-900 mt-0.5">{u.reason}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                    <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+                        <button onClick={() => setIsRepairModalOpen(false)} className="app-button-secondary px-4 py-2 text-xs">Batal</button>
+                        <button
+                            disabled={isRepairingSaldo || selectedRepairIds.length === 0}
+                            onClick={() => void handleConfirmRepairSaldo()}
+                            className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:bg-slate-300 text-white text-xs font-bold"
+                        >
+                            {isRepairingSaldo ? 'Menyimpan...' : `Terapkan Perbaikan (${selectedRepairIds.length})`}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        ) : null;
+
+    // --- RECORD-STORE REAL-TIME CONTROL CENTER (CLOUDFLARE D1 & SUPABASE) ---
+    if (config.provider === 'cloudflare_d1' || config.provider === 'supabase') {
+        const isSupabase = config.provider === 'supabase';
+        const rsTenant = isSupabase
+            ? String(config.supabasePairedTenantId || 'default').trim() || 'default'
+            : String(config.d1TenantId || 'default').trim() || 'default';
+        const isRsConfigured = isSupabase
+            ? Boolean(String(config.supabaseUrl || '').trim() && String(config.supabaseAnonKey || '').trim())
+            : Boolean(
+                  String(config.d1WorkerUrl || '').trim() &&
+                      (config.d1OwnerKey || config.d1MemberKey || config.d1ApiToken)
+              );
+        const roleLabel = isSupabase
+            ? config.supabaseMemberRole
+                ? `${config.supabaseMemberRole.toUpperCase()}${config.supabaseMemberLabel ? ` (${config.supabaseMemberLabel})` : ''}`
+                : 'Akun Supabase'
+            : config.d1OwnerKey
+              ? 'Owner (Pemilik Pusat)'
+              : config.d1MemberRole
+                ? `Anggota: ${config.d1MemberRole.toUpperCase()}${config.d1MemberLabel ? ` (${config.d1MemberLabel})` : ''}`
+                : 'Anggota D1';
+        const providerShort = isSupabase ? 'Supabase' : 'Cloudflare D1';
+
+        return (
+            <div className="space-y-6">
+                <PageHeader
+                    eyebrow={isSupabase ? 'Sistem • PostgreSQL Realtime' : 'Sistem • Real-Time Edge SQLite'}
+                    title={`Status & Kontrol ${providerShort}`}
+                    description={`Pantau antrean perubahan lokal, kursor sekuens server ${providerShort}, dan sinkronisasi multi-perangkat.`}
+                    actions={
+                        <div className="flex flex-wrap gap-2">
+                            <button
+                                onClick={navigateToCloudSettings}
+                                className="app-button-primary px-4 py-2.5 text-sm"
+                            >
+                                <i className="bi bi-sliders"></i> Konfigurasi &amp; Anggota {isSupabase ? 'Supabase' : 'D1'}
+                            </button>
+                        </div>
+                    }
+                />
+
+                {/* Status Hero Banner */}
+                <div
+                    className={`rounded-2xl border p-6 shadow-xs ${
+                        isRsConfigured
+                            ? isSupabase
+                                ? 'bg-gradient-to-br from-emerald-50 via-white to-teal-50/60 border-emerald-200'
+                                : 'bg-gradient-to-br from-cyan-50 via-white to-teal-50/60 border-cyan-200'
+                            : 'bg-amber-50/70 border-amber-200'
+                    }`}
+                >
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                        <div className="flex items-start gap-4">
+                            <div
+                                className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 text-2xl shadow-xs ${
+                                    isRsConfigured
+                                        ? isSupabase
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-cyan-600 text-white'
+                                        : 'bg-amber-500 text-white'
+                                }`}
+                            >
+                                <i
+                                    className={`bi ${
+                                        isRsConfigured
+                                            ? isSupabase
+                                                ? 'bi-database-check'
+                                                : 'bi-hdd-stack-fill'
+                                            : 'bi-exclamation-triangle-fill'
+                                    }`}
+                                ></i>
+                            </div>
+                            <div>
+                                <div className="flex flex-wrap items-center gap-2 mb-1">
+                                    <h2 className="text-lg font-bold text-slate-900">
+                                        {isRsConfigured
+                                            ? `Sinkronisasi Real-Time ${providerShort} Aktif`
+                                            : `Menunggu Konfigurasi ${providerShort}`}
+                                    </h2>
+                                    <span
+                                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                                            isRsConfigured
+                                                ? isSupabase
+                                                    ? 'bg-emerald-100 text-emerald-900 border border-emerald-200'
+                                                    : 'bg-cyan-100 text-cyan-900 border border-cyan-200'
+                                                : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                        }`}
+                                    >
+                                        {roleLabel}
+                                    </span>
+                                </div>
+                                <p className="text-sm text-slate-600 max-w-2xl">
+                                    {isRsConfigured
+                                        ? isSupabase
+                                            ? 'Perubahan lokal dikirim dalam batch aman ke PostgreSQL Supabase; pembaruan dari perangkat lain dipicu seketika via Realtime WebSocket (+ polling cadangan).'
+                                            : 'Perubahan lokal dikirim dalam batch aman ke Worker D1 dan pembaruan dari perangkat lain ditarik otomatis setiap 5 detik saat tab aktif (45 detik saat tersembunyi).'
+                                        : isSupabase
+                                          ? 'Lengkapi Project URL, Publishable/Anon Key, serta login akun Supabase di Pengaturan > Sync Cloud untuk mengaktifkan sinkronisasi.'
+                                          : 'Lengkapi Worker API URL dan Owner Key / Member Key di Pengaturan > Sync Cloud untuk mengaktifkan sinkronisasi D1.'}
+                                </p>
+                                <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                                    <span className="inline-flex items-center gap-1.5 bg-white px-3 py-1 rounded-lg border border-slate-200 font-mono">
+                                        <i className={`bi bi-building ${isSupabase ? 'text-emerald-600' : 'text-cyan-600'}`}></i>
+                                        Tenant: <strong>{rsTenant}</strong>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 bg-white px-3 py-1 rounded-lg border border-slate-200 font-mono">
+                                        <i className={`bi bi-list-ol ${isSupabase ? 'text-emerald-600' : 'text-cyan-600'}`}></i>
+                                        Cursor serverSeq: <strong>#{d1CursorSeq}</strong>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 bg-white px-3 py-1 rounded-lg border border-slate-200">
+                                        <i className="bi bi-hourglass-split text-amber-600"></i>
+                                        Antrean Offline: <strong>{pendingChanges}</strong>
+                                    </span>
+                                    {config.lastSync && (
+                                        <span className="inline-flex items-center gap-1.5 bg-white px-3 py-1 rounded-lg border border-slate-200">
+                                            <i className="bi bi-clock-history text-slate-500"></i>
+                                            Sync Terakhir: <strong>{new Date(config.lastSync).toLocaleString('id-ID')}</strong>
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {renderUnifiedStatusPanel()}
+
+                {renderAuditAndSkewBanners()}
+
+                {d1QuarantineList.length > 0 && (
+                    <div className="rounded-2xl border-2 border-red-300 bg-red-50 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 text-lg">
+                                <i className="bi bi-shield-fill-exclamation"></i>
+                            </div>
+                            <div className="space-y-1">
+                                <h4 className="font-bold text-red-950 text-sm">
+                                    {d1QuarantineList.length} Dokumen Plaintext di {providerShort} Ditolak (E2EE Aktif)
+                                </h4>
+                                <p className="text-xs text-red-800 leading-relaxed">
+                                    E2EE modul Sync aktif sehingga rekaman tanpa enkripsi dikarantina dan <strong>tidak diterapkan otomatis atau dihapus</strong>. Sampel: {d1QuarantineList.slice(0, 3).map(q => q.label).join(', ')}
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => void handleAcceptAndReencryptD1()}
+                            disabled={isReencryptingD1}
+                            className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 disabled:bg-red-300 text-white text-xs font-bold whitespace-nowrap shadow-xs transition-colors flex items-center gap-1.5"
+                        >
+                            <i className={`bi ${isReencryptingD1 ? 'bi-arrow-repeat animate-spin' : 'bi-lock-fill'}`}></i>
+                            <span>{isReencryptingD1 ? 'Mengenkripsi...' : `Terima & enkripsi ulang (${d1QuarantineList.length})`}</span>
+                        </button>
+                    </div>
+                )}
+
+                {/* Action Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between shadow-2xs">
+                        <div>
+                            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg mb-3">
+                                <i className="bi bi-cloud-arrow-down-fill"></i>
+                            </div>
+                            <h3 className="font-bold text-slate-800 text-sm mb-1">Tarik Pembaruan dari {isSupabase ? 'Supabase' : 'D1'}</h3>
+                            <p className="text-xs text-slate-500 leading-relaxed mb-4">
+                                Tarik semua rekaman baru sejak kursor <code>#{d1CursorSeq}</code> lalu kirim antrean tertunda perangkat ini.
+                            </p>
+                        </div>
+                        <button
+                            onClick={() => handleD1SyncAction('down')}
+                            disabled={!isRsConfigured || !!isD1ActionRunning || syncStatus === 'syncing'}
+                            className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                        >
+                            {isD1ActionRunning === 'down' ? (
+                                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
+                            ) : (
+                                <i className="bi bi-cloud-download"></i>
+                            )}
+                            Tarik Perubahan Baru
+                        </button>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between shadow-2xs">
+                        <div>
+                            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-lg mb-3">
+                                <i className="bi bi-send-check-fill"></i>
+                            </div>
+                            <h3 className="font-bold text-slate-800 text-sm mb-1">Kirim Antrean Tertunda</h3>
+                            <p className="text-xs text-slate-500 leading-relaxed mb-4">
+                                Dorong {pendingChanges} perubahan lokal yang masih antre di perangkat ini ke {providerShort} sekarang.
+                            </p>
+                        </div>
+                        <button
+                            onClick={() => handleD1SyncAction('up')}
+                            disabled={!isRsConfigured || !!isD1ActionRunning || syncStatus === 'syncing'}
+                            className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                        >
+                            {isD1ActionRunning === 'up' ? (
+                                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
+                            ) : (
+                                <i className="bi bi-cloud-upload"></i>
+                            )}
+                            Kirim Antrean ({pendingChanges})
+                        </button>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between shadow-2xs">
+                        <div>
+                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg mb-3 ${isSupabase ? 'bg-emerald-50 text-emerald-700' : 'bg-cyan-50 text-cyan-700'}`}>
+                                <i className="bi bi-database-fill-up"></i>
+                            </div>
+                            <h3 className="font-bold text-slate-800 text-sm mb-1">Unggah Penuh Semua Data</h3>
+                            <p className="text-xs text-slate-500 leading-relaxed mb-4">
+                                Dorong seluruh isi tabel lokal ke {providerShort} secara bertahap (berguna untuk inisialisasi awal atau pasca Restore Backup).
+                            </p>
+                        </div>
+                        <button
+                            onClick={() => handleD1SyncAction('admin_publish')}
+                            disabled={!isRsConfigured || !!isD1ActionRunning || syncStatus === 'syncing'}
+                            className={`w-full py-2.5 px-4 rounded-xl disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors ${isSupabase ? 'bg-emerald-700 hover:bg-emerald-800' : 'bg-cyan-700 hover:bg-cyan-800'}`}
+                        >
+                            {isD1ActionRunning === 'admin_publish' ? (
+                                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
+                            ) : (
+                                <i className="bi bi-cloud-arrow-up-fill"></i>
+                            )}
+                            Unggah Semua ke {isSupabase ? 'Supabase' : 'D1'}
+                        </button>
+                    </div>
+                </div>
+
+                {/* Local Summary Stats */}
+                <SectionCard
+                    title="Ringkasan Data Lokal Tersinkronisasi"
+                    description={`Jumlah dokumen aktif di perangkat ini yang diselaraskan oleh mesin Record-Store ${providerShort}.`}
+                    contentClassName="p-5 sm:p-6"
+                >
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+                        {[
+                            { label: 'Santri', value: localSummaryStats?.santri ?? 0, icon: 'bi-people-fill', color: 'text-teal-600 bg-teal-50' },
+                            { label: 'Tagihan', value: localSummaryStats?.tagihan ?? 0, icon: 'bi-receipt', color: 'text-amber-600 bg-amber-50' },
+                            { label: 'Pembayaran', value: localSummaryStats?.pembayaran ?? 0, icon: 'bi-cash-stack', color: 'text-emerald-600 bg-emerald-50' },
+                            { label: 'Buku Kas', value: localSummaryStats?.transaksiKas ?? 0, icon: 'bi-journal-album', color: 'text-blue-600 bg-blue-50' },
+                            { label: 'Absensi', value: localSummaryStats?.absensi ?? 0, icon: 'bi-calendar-check-fill', color: 'text-indigo-600 bg-indigo-50' },
+                            { label: 'Tahfizh', value: localSummaryStats?.tahfizh ?? 0, icon: 'bi-journal-richtext', color: 'text-purple-600 bg-purple-50' },
+                            { label: 'PSB', value: localSummaryStats?.pendaftar ?? 0, icon: 'bi-person-plus-fill', color: 'text-rose-600 bg-rose-50' },
+                        ].map((item) => (
+                            <div key={item.label} className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5">
+                                <div className="flex items-center justify-between mb-2">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{item.label}</span>
+                                    <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-sm ${item.color}`}>
+                                        <i className={`bi ${item.icon}`}></i>
+                                    </span>
+                                </div>
+                                <div className="text-xl font-black text-slate-800">{item.value.toLocaleString('id-ID')}</div>
+                            </div>
+                        ))}
+                    </div>
+                </SectionCard>
+
+                {renderRepairModal()}
             </div>
         );
     }
@@ -562,6 +1254,35 @@ export const AdminSyncDashboard: React.FC = () => {
                                             Sinkronisasi Penuh Terakhir: <strong>{new Date(config.lastSync).toLocaleString('id-ID')}</strong>
                                         </span>
                                     )}
+                                    {pendingChanges > 0 && activeTenantId && (
+                                        <button
+                                            type="button"
+                                            disabled={!!isFirebaseActionRunning}
+                                            onClick={() => {
+                                                setIsFirebaseActionRunning('audit');
+                                                void loadFirebaseRealtimeRuntime()
+                                                    .then(({ flushPendingFirebaseAuditBatch }) =>
+                                                        flushPendingFirebaseAuditBatch(activeTenantId)
+                                                    )
+                                                    .then((res) => {
+                                                        if (res.flushedCount > 0) {
+                                                            showToast(
+                                                                `${res.flushedCount} log audit dikirim dalam ${res.bundleCount} bundel ke Firebase.`,
+                                                                'success'
+                                                            );
+                                                        }
+                                                    })
+                                                    .catch((err) => {
+                                                        showToast(`Gagal mengirim bundel log audit: ${(err as Error).message}`, 'error');
+                                                    })
+                                                    .finally(() => setIsFirebaseActionRunning(null));
+                                            }}
+                                            className="inline-flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 px-3 py-1 rounded-lg border border-amber-300 font-semibold transition-colors"
+                                        >
+                                            <i className={`bi ${isFirebaseActionRunning === 'audit' ? 'bi-arrow-repeat animate-spin' : 'bi-journal-arrow-up'}`}></i>
+                                            <span>Kirim {pendingChanges} Log Audit Tertunda</span>
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -578,6 +1299,10 @@ export const AdminSyncDashboard: React.FC = () => {
                         )}
                     </div>
                 </div>
+
+                {renderUnifiedStatusPanel()}
+
+                {renderAuditAndSkewBanners()}
 
                 {fbQuarantineList.length > 0 && (
                     <div className="rounded-2xl border-2 border-red-300 bg-red-50 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
@@ -709,14 +1434,91 @@ export const AdminSyncDashboard: React.FC = () => {
                         ))}
                     </div>
                 </SectionCard>
+
+                {/* Modal Perbaikan Saldo dari Riwayat */}
+                {isRepairModalOpen && ledgerReport && (
+                    <div className="fixed inset-0 bg-black/60 z-[98] flex items-center justify-center p-4 backdrop-blur-xs" onClick={() => setIsRepairModalOpen(false)}>
+                        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-slate-200" onClick={(e) => e.stopPropagation()}>
+                            <div className="px-6 py-4 border-b border-slate-200 bg-rose-50 flex items-center justify-between">
+                                <div>
+                                    <h3 className="font-bold text-rose-950 text-base">Perbaiki Saldo Uang Saku dari Riwayat</h3>
+                                    <p className="text-xs text-rose-800">Pilih santri yang saldonya akan diselaraskan dengan perhitungan riwayat transaksi aktif.</p>
+                                </div>
+                                <button onClick={() => setIsRepairModalOpen(false)} className="w-8 h-8 rounded-full hover:bg-rose-100 flex items-center justify-center text-rose-700"><i className="bi bi-x-lg"></i></button>
+                            </div>
+                            <div className="p-6 max-h-[65vh] overflow-y-auto space-y-4">
+                                {ledgerReport.saldo.mismatches.length > 0 && (
+                                    <div className="space-y-2">
+                                        <div className="text-xs font-bold uppercase text-slate-500">Dapat Diperbaiki Otomatis ({ledgerReport.saldo.mismatches.length})</div>
+                                        {ledgerReport.saldo.mismatches.map((m) => (
+                                            <label key={m.santriId} className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedRepairIds.includes(m.santriId)}
+                                                    onChange={(e) => {
+                                                        setSelectedRepairIds((prev) =>
+                                                            e.target.checked ? [...prev, m.santriId] : prev.filter((id) => id !== m.santriId)
+                                                        );
+                                                    }}
+                                                    className="mt-1 rounded text-teal-600"
+                                                />
+                                                <div className="text-xs flex-1">
+                                                    <div className="font-bold text-slate-800">{m.santriNama || `Santri #${m.santriId}`} {m.santriNis ? `(${m.santriNis})` : ''}</div>
+                                                    <div className="text-slate-600 mt-0.5">
+                                                        Tercatat: <strong>{formatRupiah(m.recordedSaldo)}</strong> &rarr; Seharusnya: <strong className="text-emerald-700">{formatRupiah(m.expectedSaldo || 0)}</strong>
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-500 mt-0.5">{m.reason}</div>
+                                                </div>
+                                            </label>
+                                        ))}
+                                    </div>
+                                )}
+                                {ledgerReport.saldo.unreconcilable.length > 0 && (
+                                    <div className="space-y-2">
+                                        <div className="text-xs font-bold uppercase text-amber-700">Tidak Dapat Direkonsiliasi Otomatis ({ledgerReport.saldo.unreconcilable.length})</div>
+                                        {ledgerReport.saldo.unreconcilable.map((u) => (
+                                            <div key={u.santriId} className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-xs">
+                                                <div className="font-bold text-amber-950">{u.santriNama || `Santri #${u.santriId}`}</div>
+                                                <div className="text-amber-900 mt-0.5">{u.reason}</div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+                                <button onClick={() => setIsRepairModalOpen(false)} className="app-button-secondary px-4 py-2 text-xs">Batal</button>
+                                <button
+                                    disabled={isRepairingSaldo || selectedRepairIds.length === 0}
+                                    onClick={() => void handleConfirmRepairSaldo()}
+                                    className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:bg-slate-300 text-white text-xs font-bold"
+                                >
+                                    {isRepairingSaldo ? 'Menyimpan...' : `Terapkan Perbaikan (${selectedRepairIds.length})`}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
         );
     }
 
-    // --- DROPBOX / WEBDAV HUB & SPOKE DASHBOARD ---
-    const providerLabel = config.provider === 'webdav' ? 'WebDAV / Nextcloud' : 'Dropbox Cloud';
-    const providerIcon = config.provider === 'webdav' ? 'bi-hdd-network text-orange-600' : 'bi-dropbox text-blue-600';
-    const providerBg = config.provider === 'webdav' ? 'bg-orange-50 border-orange-200 text-orange-800' : 'bg-blue-50 border-blue-200 text-blue-800';
+    // --- HUB & SPOKE DASHBOARD (CLOUDFLARE R2 / DROPBOX / WEBDAV) ---
+    const providerLabel =
+        config.provider === 'cloudflare_r2'
+            ? 'Cloudflare R2 (Worker)'
+            : config.provider === 'webdav'
+              ? 'WebDAV / Nextcloud'
+              : 'Dropbox Cloud';
+    const providerIcon =
+        config.provider === 'cloudflare_r2'
+            ? 'bi-box-seam text-orange-600'
+            : config.provider === 'webdav'
+              ? 'bi-hdd-network text-orange-600'
+              : 'bi-dropbox text-blue-600';
+    const providerBg =
+        config.provider === 'cloudflare_r2' || config.provider === 'webdav'
+            ? 'bg-orange-50 border-orange-200 text-orange-800'
+            : 'bg-blue-50 border-blue-200 text-blue-800';
 
     return (
         <div className="space-y-6">
@@ -763,6 +1565,10 @@ export const AdminSyncDashboard: React.FC = () => {
                 }
                 tabs={<HeaderTabs tabs={HUB_TABS} value={activeTab} onChange={setActiveTab} />}
             />
+
+            {renderUnifiedStatusPanel()}
+
+            {renderAuditAndSkewBanners()}
 
             {/* Quarantined Plaintext Master Banner */}
             {isPlaintextMasterRejected && (
@@ -919,7 +1725,13 @@ export const AdminSyncDashboard: React.FC = () => {
             {activeTab === 'inbox' && (
                 <SectionCard
                     title="Inbox: Update dari Staff"
-                    description={`Daftar paket perubahan data yang disetor oleh staff ke folder ${config.provider === 'webdav' ? 'WebDAV' : 'Dropbox'}.`}
+                    description={`Daftar paket perubahan data yang disetor oleh staff ke folder ${
+                        config.provider === 'cloudflare_r2'
+                            ? 'Cloudflare R2'
+                            : config.provider === 'webdav'
+                              ? 'WebDAV'
+                              : 'Dropbox'
+                    }.`}
                     actions={
                         mergedFilesCount > 0 ? (
                             <button
@@ -1261,6 +2073,70 @@ export const AdminSyncDashboard: React.FC = () => {
                 onResolve={handleConflictResolved}
                 onCancel={() => { setIsConflictModalOpen(false); setConflicts([]); }}
             />
+
+            {/* Modal Perbaikan Saldo dari Riwayat */}
+            {isRepairModalOpen && ledgerReport && (
+                <div className="fixed inset-0 bg-black/60 z-[98] flex items-center justify-center p-4 backdrop-blur-xs" onClick={() => setIsRepairModalOpen(false)}>
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-slate-200" onClick={(e) => e.stopPropagation()}>
+                        <div className="px-6 py-4 border-b border-slate-200 bg-rose-50 flex items-center justify-between">
+                            <div>
+                                <h3 className="font-bold text-rose-950 text-base">Perbaiki Saldo Uang Saku dari Riwayat</h3>
+                                <p className="text-xs text-rose-800">Pilih santri yang saldonya akan diselaraskan dengan perhitungan riwayat transaksi aktif.</p>
+                            </div>
+                            <button onClick={() => setIsRepairModalOpen(false)} className="w-8 h-8 rounded-full hover:bg-rose-100 flex items-center justify-center text-rose-700"><i className="bi bi-x-lg"></i></button>
+                        </div>
+                        <div className="p-6 max-h-[65vh] overflow-y-auto space-y-4">
+                            {ledgerReport.saldo.mismatches.length > 0 && (
+                                <div className="space-y-2">
+                                    <div className="text-xs font-bold uppercase text-slate-500">Dapat Diperbaiki Otomatis ({ledgerReport.saldo.mismatches.length})</div>
+                                    {ledgerReport.saldo.mismatches.map((m) => (
+                                        <label key={m.santriId} className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={selectedRepairIds.includes(m.santriId)}
+                                                onChange={(e) => {
+                                                    setSelectedRepairIds((prev) =>
+                                                        e.target.checked ? [...prev, m.santriId] : prev.filter((id) => id !== m.santriId)
+                                                    );
+                                                }}
+                                                className="mt-1 rounded text-teal-600"
+                                            />
+                                            <div className="text-xs flex-1">
+                                                <div className="font-bold text-slate-800">{m.santriNama || `Santri #${m.santriId}`} {m.santriNis ? `(${m.santriNis})` : ''}</div>
+                                                <div className="text-slate-600 mt-0.5">
+                                                    Tercatat: <strong>{formatRupiah(m.recordedSaldo)}</strong> &rarr; Seharusnya: <strong className="text-emerald-700">{formatRupiah(m.expectedSaldo || 0)}</strong>
+                                                </div>
+                                                <div className="text-[11px] text-slate-500 mt-0.5">{m.reason}</div>
+                                            </div>
+                                        </label>
+                                    ))}
+                                </div>
+                            )}
+                            {ledgerReport.saldo.unreconcilable.length > 0 && (
+                                <div className="space-y-2">
+                                    <div className="text-xs font-bold uppercase text-amber-700">Tidak Dapat Direkonsiliasi Otomatis ({ledgerReport.saldo.unreconcilable.length})</div>
+                                    {ledgerReport.saldo.unreconcilable.map((u) => (
+                                        <div key={u.santriId} className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-xs">
+                                            <div className="font-bold text-amber-950">{u.santriNama || `Santri #${u.santriId}`}</div>
+                                            <div className="text-amber-900 mt-0.5">{u.reason}</div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+                            <button onClick={() => setIsRepairModalOpen(false)} className="app-button-secondary px-4 py-2 text-xs">Batal</button>
+                            <button
+                                disabled={isRepairingSaldo || selectedRepairIds.length === 0}
+                                onClick={() => void handleConfirmRepairSaldo()}
+                                className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:bg-slate-300 text-white text-xs font-bold"
+                            >
+                                {isRepairingSaldo ? 'Menyimpan...' : `Terapkan Perbaikan (${selectedRepairIds.length})`}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

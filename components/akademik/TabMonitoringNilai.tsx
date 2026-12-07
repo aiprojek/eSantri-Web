@@ -604,7 +604,7 @@ export const TabMonitoringNilai: React.FC<TabMonitoringNilaiProps> = ({ onNaviga
 
                                 {rombel.lastUpdate && (
                                     <div className="mt-2 text-[9px] text-gray-400 text-right">
-                                        Update: {rombel.lastUpdate.toLocaleDateString()}
+                                        Update: {rombel.lastUpdate.toLocaleDateString('id-ID')}
                                     </div>
                                 )}
                             </div>

@@ -168,7 +168,7 @@ export const TabAkun: React.FC<TabAkunProps> = ({ localSettings, handleInputChan
                 const newKey = generateRecoveryKey();
                 const newHash = await hashSecret(newKey);
                 
-                await db.users.update(currentUser.id, { recoveryKeyHash: newHash });
+                await db.users.update(currentUser.id, { recoveryKeyHash: newHash, lastModified: Date.now() });
                 setRecoveryKey(newKey);
                 showToast('Kunci darurat berhasil diperbarui!', 'success');
             },

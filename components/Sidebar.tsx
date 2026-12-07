@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Page, UserPermissions } from '../types';
 import { useAppContext } from '../AppContext';
 import { APP_VERSION } from '../version';
@@ -24,6 +24,36 @@ type NavGroup = {
     items: NavItem[];
 };
 
+const PAGE_TO_GROUP_KEY: Partial<Record<Page, string>> = {
+    [Page.Dashboard]: 'utama',
+    [Page.Santri]: 'kesiswaan',
+    [Page.Tahfizh]: 'kesiswaan',
+    [Page.Absensi]: 'kesiswaan',
+    [Page.Kesehatan]: 'kesiswaan',
+    [Page.BK]: 'kesiswaan',
+    [Page.Keasramaan]: 'kesiswaan',
+    [Page.BukuTamu]: 'administrasi',
+    [Page.PSB]: 'administrasi',
+    [Page.WhatsApp]: 'administrasi',
+    [Page.Surat]: 'administrasi',
+    [Page.Laporan]: 'administrasi',
+    [Page.Kurikulum]: 'pendidikan',
+    [Page.Rapor]: 'pendidikan',
+    [Page.Sertifikat]: 'pendidikan',
+    [Page.Perpustakaan]: 'pendidikan',
+    [Page.Kalender]: 'pendidikan',
+    [Page.DataMaster]: 'pendidikan',
+    [Page.Keuangan]: 'keuangan',
+    [Page.BukuKas]: 'keuangan',
+    [Page.Koperasi]: 'keuangan',
+    [Page.Sarpras]: 'keuangan',
+    [Page.AuditLog]: 'sistem',
+    [Page.PortalWali]: 'sistem',
+    [Page.Pengaturan]: 'sistem',
+    [Page.SyncAdmin]: 'sistem',
+    [Page.Tentang]: 'sistem',
+};
+
 const Sidebar: React.FC<SidebarProps> = ({ currentPage, setPage, isSidebarOpen }) => {
   const { settings, showToast, currentUser } = useAppContext();
   
@@ -32,89 +62,88 @@ const Sidebar: React.FC<SidebarProps> = ({ currentPage, setPage, isSidebarOpen }
       'utama': true // Default open
   });
 
-  const canAccess = (feature: keyof UserPermissions): boolean => {
-      if (!currentUser) return false;
-      if (currentUser.role === 'admin') return true;
-      // Safe check: permissions object might be missing or feature key might be missing in legacy user data
-      if (!currentUser.permissions) return false;
-      return (currentUser.permissions[feature] || 'none') !== 'none';
-  };
+  // Struktur Menu (dimemoisasi berdasarkan hak akses pengguna)
+  const navStructure: NavGroup[] = useMemo(() => {
+      const canAccess = (feature: keyof UserPermissions): boolean => {
+          if (!currentUser) return false;
+          if (currentUser.role === 'admin') return true;
+          if (!currentUser.permissions) return false;
+          return (currentUser.permissions[feature] || 'none') !== 'none';
+      };
+      const canManageSync = !!(currentUser?.role === 'admin' || currentUser?.permissions?.syncAdmin);
 
-  // Fix: Ensure boolean return for strict type checking
-  const canManageSync = !!(currentUser?.role === 'admin' || currentUser?.permissions?.syncAdmin);
-
-  // Struktur Menu
-  const navStructure: NavGroup[] = [
-      {
-          title: "Menu Utama",
-          key: "utama",
-          items: [
-              { page: Page.Dashboard, icon: 'bi-grid-1x2-fill', show: true },
-          ]
-      },
-      {
-          title: "Kesiswaan",
-          key: "kesiswaan",
-          items: [
-              { page: Page.Santri, icon: 'bi-people-fill', show: canAccess('santri') },
-              { page: Page.Tahfizh, icon: 'bi-journal-richtext', show: canAccess('tahfizh') },
-              { page: Page.Absensi, icon: 'bi-calendar-check-fill', show: canAccess('absensi') },
-              { page: Page.Kesehatan, icon: 'bi-heart-pulse-fill', show: canAccess('kesehatan') },
-              { page: Page.BK, icon: 'bi-person-heart', show: canAccess('bk'), label: 'Bimbingan Konseling' }, 
-              { page: Page.Keasramaan, icon: 'bi-building-fill', show: canAccess('keasramaan') },
-          ]
-      },
-      {
-          title: "Administrasi & Umum",
-          key: "administrasi",
-          items: [
-              { page: Page.BukuTamu, icon: 'bi-person-rolodex', show: canAccess('bukutamu'), label: 'Buku Tamu' },
-              { page: Page.PSB, icon: 'bi-person-plus-fill', show: canAccess('psb') },
-              { page: Page.WhatsApp, icon: 'bi-whatsapp', show: canAccess('whatsapp'), label: 'WhatsApp Center' },
-              { page: Page.Surat, icon: 'bi-envelope-paper-fill', show: canAccess('surat') },
-              { page: Page.Laporan, icon: 'bi-printer-fill', show: canAccess('laporan') },
-          ]
-      },
-      {
-          title: "Pendidikan",
-          key: "pendidikan",
-          items: [
-              { page: Page.Kurikulum, icon: 'bi-mortarboard-fill', show: canAccess('akademik'), label: 'Kurikulum' },
-              { page: Page.Rapor, icon: 'bi-journal-check', show: canAccess('akademik'), label: 'Rapor' },
-              { page: Page.Sertifikat, icon: 'bi-patch-check-fill', show: canAccess('sertifikat'), label: 'Sertifikat & Piagam' },
-              { page: Page.Perpustakaan, icon: 'bi-book-half', show: canAccess('perpustakaan') },
-              { page: Page.Kalender, icon: 'bi-calendar-event-fill', show: canAccess('kalender') },
-              { page: Page.DataMaster, icon: 'bi-database-fill', show: canAccess('datamaster') },
-          ]
-      },
-      {
-          title: "Keuangan & Aset",
-          key: "keuangan",
-          items: [
-              { page: Page.Keuangan, icon: 'bi-cash-coin', show: canAccess('keuangan') },
-              { page: Page.BukuKas, icon: 'bi-journal-album', show: canAccess('bukukas') },
-              { page: Page.Koperasi, icon: 'bi-shop', show: canAccess('koperasi') || canAccess('koperasi_manajer'), label: 'Koperasi / Mart' },
-              { page: Page.Sarpras, icon: 'bi-box-seam-fill', show: canAccess('sarpras') },
-          ]
-      },
-      {
-          title: "Sistem",
-          key: "sistem",
-          items: [
-              { page: Page.AuditLog, icon: 'bi-activity', show: canAccess('auditlog') },
-              { page: Page.PortalWali, icon: 'bi-globe2', show: canAccess('portalwali') || canAccess('pengaturan'), label: 'Portal Wali' },
-              { page: Page.Pengaturan, icon: 'bi-gear-fill', show: canAccess('pengaturan') },
-              { page: Page.SyncAdmin, icon: 'bi-cloud-check-fill', show: canManageSync },
-              { page: Page.Tentang, icon: 'bi-info-circle-fill', show: true },
-          ]
-      }
-  ];
+      return [
+          {
+              title: "Menu Utama",
+              key: "utama",
+              items: [
+                  { page: Page.Dashboard, icon: 'bi-grid-1x2-fill', show: true },
+              ]
+          },
+          {
+              title: "Kesiswaan",
+              key: "kesiswaan",
+              items: [
+                  { page: Page.Santri, icon: 'bi-people-fill', show: canAccess('santri') },
+                  { page: Page.Tahfizh, icon: 'bi-journal-richtext', show: canAccess('tahfizh') },
+                  { page: Page.Absensi, icon: 'bi-calendar-check-fill', show: canAccess('absensi') },
+                  { page: Page.Kesehatan, icon: 'bi-heart-pulse-fill', show: canAccess('kesehatan') },
+                  { page: Page.BK, icon: 'bi-person-heart', show: canAccess('bk'), label: 'Bimbingan Konseling' }, 
+                  { page: Page.Keasramaan, icon: 'bi-building-fill', show: canAccess('keasramaan') },
+              ]
+          },
+          {
+              title: "Administrasi & Umum",
+              key: "administrasi",
+              items: [
+                  { page: Page.BukuTamu, icon: 'bi-person-rolodex', show: canAccess('bukutamu'), label: 'Buku Tamu' },
+                  { page: Page.PSB, icon: 'bi-person-plus-fill', show: canAccess('psb') },
+                  { page: Page.WhatsApp, icon: 'bi-whatsapp', show: canAccess('whatsapp'), label: 'WhatsApp Center' },
+                  { page: Page.Surat, icon: 'bi-envelope-paper-fill', show: canAccess('surat') },
+                  { page: Page.Laporan, icon: 'bi-printer-fill', show: canAccess('laporan') },
+              ]
+          },
+          {
+              title: "Pendidikan",
+              key: "pendidikan",
+              items: [
+                  { page: Page.Kurikulum, icon: 'bi-mortarboard-fill', show: canAccess('akademik'), label: 'Kurikulum' },
+                  { page: Page.Rapor, icon: 'bi-journal-check', show: canAccess('akademik'), label: 'Rapor' },
+                  { page: Page.Sertifikat, icon: 'bi-patch-check-fill', show: canAccess('sertifikat'), label: 'Sertifikat & Piagam' },
+                  { page: Page.Perpustakaan, icon: 'bi-book-half', show: canAccess('perpustakaan') },
+                  { page: Page.Kalender, icon: 'bi-calendar-event-fill', show: canAccess('kalender') },
+                  { page: Page.DataMaster, icon: 'bi-database-fill', show: canAccess('datamaster') },
+              ]
+          },
+          {
+              title: "Keuangan & Aset",
+              key: "keuangan",
+              items: [
+                  { page: Page.Keuangan, icon: 'bi-cash-coin', show: canAccess('keuangan') },
+                  { page: Page.BukuKas, icon: 'bi-journal-album', show: canAccess('bukukas') },
+                  { page: Page.Koperasi, icon: 'bi-shop', show: canAccess('koperasi') || canAccess('koperasi_manajer'), label: 'Koperasi / Mart' },
+                  { page: Page.Sarpras, icon: 'bi-box-seam-fill', show: canAccess('sarpras') },
+              ]
+          },
+          {
+              title: "Sistem",
+              key: "sistem",
+              items: [
+                  { page: Page.AuditLog, icon: 'bi-activity', show: canAccess('auditlog') },
+                  { page: Page.PortalWali, icon: 'bi-globe2', show: canAccess('portalwali') || canAccess('pengaturan'), label: 'Portal Wali' },
+                  { page: Page.Pengaturan, icon: 'bi-gear-fill', show: canAccess('pengaturan') },
+                  { page: Page.SyncAdmin, icon: 'bi-cloud-check-fill', show: canManageSync },
+                  { page: Page.Tentang, icon: 'bi-info-circle-fill', show: true },
+              ]
+          }
+      ];
+  }, [currentUser]);
 
   // Efek untuk membuka grup secara otomatis berdasarkan halaman aktif saat ini
   useEffect(() => {
-      const activeGroup = navStructure.find(group => group.items.some(item => item.page === currentPage));
-      if (activeGroup) {
-          setExpandedGroups(prev => ({ ...prev, [activeGroup.key]: true }));
+      const groupKey = PAGE_TO_GROUP_KEY[currentPage];
+      if (groupKey) {
+          setExpandedGroups(prev => (prev[groupKey] ? prev : { ...prev, [groupKey]: true }));
       }
   }, [currentPage]);
 
@@ -166,6 +195,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentPage, setPage, isSidebarOpen }
                                     <a 
                                         key={item.page}
                                         href="#" 
+                                        aria-current={currentPage === item.page ? 'page' : undefined}
                                         onClick={(e) => { e.preventDefault(); handleNavClick(item); }} 
                                         className={`group flex items-center rounded-[18px] p-3 transition-colors duration-200 ${currentPage === item.page ? 'border border-white/15 bg-white/16 text-white shadow-soft' : 'text-teal-50/80 hover:bg-white/10 hover:text-white'}`}
                                     >
@@ -176,6 +206,8 @@ const Sidebar: React.FC<SidebarProps> = ({ currentPage, setPage, isSidebarOpen }
                             ) : (
                                 <>
                                     <button 
+                                        type="button"
+                                        aria-expanded={!!isExpanded}
                                         onClick={() => toggleGroup(group.key)}
                                         className={`flex w-full items-center rounded-[18px] px-3 py-2.5 text-left transition-colors duration-200 ${isActiveGroup ? 'bg-white/10 text-white' : 'text-teal-50/80 hover:bg-white/10 hover:text-white'}`}
                                     >
@@ -189,6 +221,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentPage, setPage, isSidebarOpen }
                                                 <li key={item.page}>
                                                     <a 
                                                         href="#" 
+                                                        aria-current={currentPage === item.page ? 'page' : undefined}
                                                         onClick={(e) => { e.preventDefault(); handleNavClick(item); }} 
                                                         className={`group flex items-center rounded-[16px] p-2.5 transition-colors duration-200 ${currentPage === item.page ? 'border border-white/15 bg-white/16 font-medium text-white shadow-soft' : 'text-teal-100/75 hover:bg-white/10 hover:text-white'}`}
                                                     >

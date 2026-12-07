@@ -792,13 +792,13 @@ export const TabTranskripNilai: React.FC<TabTranskripNilaiProps> = ({
     const liveBundle = useLiveQuery(
         async () => {
             if (cohortStudentIds.length === 0) {
-                const assets = await db.digitalAssets.toArray();
+                const assets = await db.digitalAssets.filter(a => !a.deleted).toArray();
                 return { raporRecords: [], tahfizhRecords: [], digitalAssets: assets };
             }
             const [raporRecords, tahfizhRecords, digitalAssets] = await Promise.all([
                 db.raporRecords.where('santriId').anyOf(cohortStudentIds).filter(r => !r.deleted).toArray(),
                 db.tahfizh.where('santriId').anyOf(cohortStudentIds).filter(t => !t.deleted).toArray(),
-                db.digitalAssets.toArray()
+                db.digitalAssets.filter(a => !a.deleted).toArray()
             ]);
             return { raporRecords, tahfizhRecords, digitalAssets };
         },

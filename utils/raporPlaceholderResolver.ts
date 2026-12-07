@@ -707,7 +707,7 @@ export const isTtdMediaCellValue = (value?: string | null, digitalAssets?: Digit
         if (n.startsWith('$TTD_')) return true;
         if (n.startsWith('$ASSET_') && digitalAssets && digitalAssets.length > 0) {
             const assetId = n.slice(7);
-            const found = digitalAssets.find(a => a.id === assetId);
+            const found = digitalAssets.find(a => !a.deleted && a.id === assetId);
             return found?.type === 'ttd';
         }
         return false;
@@ -718,7 +718,8 @@ export const isTtdMediaCellValue = (value?: string | null, digitalAssets?: Digit
 };
 
 export const getMediaTagImageSrc = (tag: string, context: RaporResolveContext): string | null => {
-    const { settings, santri, digitalAssets = [] } = context;
+    const { settings, santri, digitalAssets: rawDigitalAssets = [] } = context;
+    const digitalAssets = rawDigitalAssets.filter((a) => !a.deleted);
     const t = normalizeMediaTag(tag);
     if (!t) return null;
 
@@ -851,7 +852,8 @@ export const resolveCellMediaVisual = (
     const rawVal = (cell.value || '').trim();
     if (!rawVal || !isMediaTag(rawVal)) return null;
 
-    const { settings, santri, digitalAssets = [] } = context;
+    const { settings, santri, digitalAssets: rawDigitalAssets = [] } = context;
+    const digitalAssets = rawDigitalAssets.filter((a) => !a.deleted);
     const overlayCfg: StempelOverlayConfig | undefined = cell.stempelOverlay;
     const position: 'left' | 'center' | 'right' = overlayCfg?.position || 'left';
     const size: 'sm' | 'md' | 'lg' = overlayCfg?.size || 'md';

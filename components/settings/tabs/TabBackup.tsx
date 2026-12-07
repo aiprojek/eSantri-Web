@@ -458,11 +458,16 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
             backupSettingsArr?.[0]?.psbConfig?.cloudAdminKey ||
             backupSettingsArr?.[0]?.portalConfig?.gasAdminKey ||
             backupSettingsArr?.[0]?.psbConfig?.cloudApiKey ||
+            backupSettingsArr?.[0]?.cloudSyncConfig?.d1OwnerKey ||
+            backupSettingsArr?.[0]?.cloudSyncConfig?.d1MemberKey ||
             backupSettingsArr?.[0]?.cloudSyncConfig?.d1ApiToken ||
-            backupSettingsArr?.[0]?.cloudSyncConfig?.r2SecretAccessKey
+            backupSettingsArr?.[0]?.cloudSyncConfig?.r2StaffKey ||
+            backupSettingsArr?.[0]?.cloudSyncConfig?.r2AdminKey ||
+            backupSettingsArr?.[0]?.cloudSyncConfig?.r2SecretAccessKey ||
+            backupSettingsArr?.[0]?.cloudSyncConfig?.supabaseAnonKey
         );
         const adminKeyRestoreNote = !hasAdminKeysInBackup
-            ? '\n\nCATATAN KUNCI ADMIN: File cadangan JSON biasa tidak menyimpan kunci rahasia admin/sync (cloudAdminKey, gasAdminKey, cloudApiKey, token R2/D1). Pada perangkat baru, kunci admin perlu dimasukkan ulang (kunci lokal yang sudah ada pada perangkat ini tetap dipertahankan).'
+            ? '\n\nCATATAN KUNCI ADMIN: File cadangan JSON biasa tidak menyimpan kunci rahasia admin/sync (cloudAdminKey, gasAdminKey, cloudApiKey, key/token R2/D1/Supabase). Pada perangkat baru, kunci admin perlu dimasukkan ulang (kunci lokal yang sudah ada pada perangkat ini tetap dipertahankan).'
             : '';
 
         showConfirmation(
@@ -731,7 +736,7 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                                 <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-[11px] text-amber-900 flex items-start gap-2">
                                     <i className="bi bi-shield-exclamation text-amber-600 shrink-0 mt-0.5 text-sm"></i>
                                     <span className="leading-relaxed">
-                                        <strong>Catatan Keamanan Cadangan:</strong> Cadangan <code>.JSON</code> biasa (tanpa enkripsi) <strong>tidak menyertakan rahasia admin/sync</strong> (<code>cloudAdminKey</code>, <code>gasAdminKey</code>, <code>cloudApiKey</code>, token D1/R2) — saat dipulihkan ke perangkat baru, <strong>kunci admin perlu dimasukkan ulang</strong>. Aktifkan enkripsi AES-GCM di bawah jika ingin menyertakan kunci secara aman.
+                                        <strong>Catatan Keamanan Cadangan:</strong> Cadangan <code>.JSON</code> biasa (tanpa enkripsi) <strong>tidak menyertakan rahasia admin/sync</strong> (<code>cloudAdminKey</code>, <code>gasAdminKey</code>, <code>cloudApiKey</code>, key/token D1/R2/Supabase) — saat dipulihkan ke perangkat baru, <strong>kunci admin perlu dimasukkan ulang</strong>. Aktifkan enkripsi AES-GCM di bawah jika ingin menyertakan kunci secara aman.
                                         {localSettings.e2eeConfig?.enabled && ' (Data lain tetap berbentuk teks biasa untuk pemulihan darurat bila tidak dienkripsi.)'}
                                     </span>
                                 </div>
@@ -800,7 +805,7 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                                     Mendukung pemulihan 40+ tabel modul secara transaksional (Atomic Transaction). Pastikan Anda telah mengunduh cadangan terbaru sebelum melakukan pemulihan.
                                 </p>
                                 <p className="text-[11px] text-amber-900 bg-amber-50/80 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                                    <strong>Catatan Restore:</strong> Jika memulihkan file JSON biasa (tanpa enkripsi) pada perangkat baru, kunci admin (PSB/Portal/Sync R2/D1) perlu dimasukkan ulang setelah pemulihan.
+                                    <strong>Catatan Restore:</strong> Jika memulihkan file JSON biasa (tanpa enkripsi) pada perangkat baru, kunci admin (PSB/Portal/Sync R2/D1/Supabase) perlu dimasukkan ulang setelah pemulihan.
                                 </p>
                             </div>
                         </div>

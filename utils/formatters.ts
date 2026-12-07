@@ -354,4 +354,37 @@ export const resolveTempatRapor = (
     return resolveTempatPesantren(settings, fallback);
 };
 
+export interface SantriPhoneLike {
+    teleponWali?: string;
+    noHpWali?: string;
+    teleponAyah?: string;
+    noHpAyah?: string;
+    teleponIbu?: string;
+    noHpIbu?: string;
+    telepon?: string;
+    noHp?: string;
+}
 
+/**
+ * Resolves the best available WhatsApp/phone number from a Santri record across
+ * current (`telepon*`) and legacy/PSB-imported (`noHp*`, `telepon`) fields.
+ */
+export const resolveSantriWaPhone = (santri?: SantriPhoneLike | null): string => {
+    if (!santri) return '';
+    const candidates = [
+        santri.teleponWali,
+        santri.noHpWali,
+        santri.teleponAyah,
+        santri.noHpAyah,
+        santri.teleponIbu,
+        santri.noHpIbu,
+        santri.telepon,
+        santri.noHp,
+    ];
+    for (const raw of candidates) {
+        if (typeof raw === 'string' && raw.trim().length > 0) {
+            return raw.trim();
+        }
+    }
+    return '';
+};

@@ -3,6 +3,7 @@ import { Buku } from '../../types';
 import { BulkBukuEditor } from './modals/BulkBukuEditor';
 import ConfirmModal from '../ConfirmModal';
 import { useAppContext } from '../../AppContext';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 
 interface KatalogBukuProps {
     bukuList: Buku[];
@@ -245,14 +246,7 @@ export const KatalogBuku: React.FC<KatalogBukuProps> = ({
 
         const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Katalog_Buku_Perpustakaan_${new Date().toISOString().split('T')[0]}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, `Katalog_Buku_Perpustakaan_${new Date().toISOString().split('T')[0]}.csv`);
         showToast(`Berhasil mengekspor ${filteredBuku.length} data buku ke CSV.`, 'success');
     };
 

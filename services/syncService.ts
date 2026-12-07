@@ -1,22 +1,73 @@
-
-import { CloudSyncConfig, E2eeConfig, SyncFileRecord, ConflictItem } from '../types';
-import { db } from '../db';
-import { createClient, WebDAVClient } from 'webdav';
+import { CloudSyncConfig, ConflictItem, E2eeConfig, SyncFileRecord } from '../types';
+import { db, ESantriDatabase } from '../db';
 import { migrateUserPermissions } from './permissionMigrationService';
 import { setAuditSyncMute } from './logService';
 import { mergePortalConfig } from './portalGasService';
-import { decryptBytesSym, E2EE_CHANGED_EVENT, encryptBytesSym, ensureDeviceVaultHydrated, isDeviceUnlockedForConfig, tryParseE2eeEnvelope } from './e2eeService';
+import {
+    decryptBytesSym,
+    E2EE_CHANGED_EVENT,
+    encryptBytesSym,
+    ensureDeviceVaultHydrated,
+    isDeviceUnlockedForConfig,
+    tryParseE2eeEnvelope,
+} from './e2eeService';
 import { sanitizePendaftar } from '../utils/sanitizePendaftar';
 import { mergeSyncedUserCredentials, sanitizeUserForExternalSync } from './authService';
 import {
     mergeSettingsPreservingLocalSecrets,
     sanitizeSettingsForExternalSync,
 } from '../utils/secretSanitizer';
+import {
+    assertAnyDataSyncSupported,
+    assertHubSpokeDataSyncSupported,
+} from './syncProviderRegistry';
+import {
+    DropboxFileStoreAdapter,
+    FileStoreAdapter,
+    MasterVersionConflictError,
+    R2WorkerFileStoreAdapter,
+    WebDavFileStoreAdapter,
+} from './syncProviders';
+import { recordServerDateHeader } from '../utils/clockSkewMonitor';
+import { autoReconcilePostSyncLedger, runPostSyncLedgerAudit } from './ledgerReconciliationService';
+
+export { MasterVersionConflictError };
 
 const MASTER_FILENAME = 'master_data.json';
 const MASTER_CONFIG_FILENAME = 'master_config.json';
 const CLOUD_ROOT = '/eSantri_Cloud';
 const INBOX_FOLDER = `${CLOUD_ROOT}/inbox_staff`;
+
+export const HUB_SPOKE_STAFF_TABLES: readonly string[] = [
+    'santri', 'settings', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo',
+    'transaksiKas', 'chartOfAccounts', 'payrollRecords', 'produkKoperasi',
+    'transaksiKoperasi', 'riwayatStok', 'keuanganKoperasi', 'suratTemplates',
+    'arsipSurat', 'pendaftar', 'auditLogs', 'users', 'raporRecords', 'absensi',
+    'jurnalMengajar', 'tahfizh', 'buku', 'sirkulasi', 'obat', 'kesehatanRecords', 'bkSessions',
+    'bukuTamu', 'inventaris', 'calendarEvents', 'jadwalPelajaran', 'arsipJadwal', 'jadwalUjian',
+    'piketSchedules', 'pendingOrders', 'diskon', 'suppliers', 'pembayaranHutang',
+    'warehouses', 'stockTransfers', 'digitalAssets',
+];
+
+export const HUB_SPOKE_MASTER_TABLES: readonly string[] = [
+    'santri', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo', 'transaksiKas', 'chartOfAccounts',
+    'payrollRecords',
+    'produkKoperasi', 'transaksiKoperasi', 'riwayatStok', 'keuanganKoperasi',
+    'suratTemplates', 'arsipSurat', 'pendaftar', 'raporRecords', 'absensi', 'jurnalMengajar',
+    'tahfizh', 'buku', 'sirkulasi', 'obat', 'kesehatanRecords', 'bkSessions', 'bukuTamu',
+    'inventaris', 'calendarEvents', 'jadwalPelajaran', 'arsipJadwal', 'jadwalUjian', 'piketSchedules',
+    'pendingOrders', 'diskon', 'suppliers', 'pembayaranHutang', 'warehouses', 'stockTransfers',
+    'digitalAssets', 'settings', 'users', 'auditLogs',
+];
+
+export interface SyncServiceDeps {
+    adapter?: FileStoreAdapter;
+    database?: ESantriDatabase;
+    now?: () => number;
+}
+
+const getDb = (deps?: SyncServiceDeps): ESantriDatabase => deps?.database ?? db;
+const getNow = (deps?: SyncServiceDeps): number => (deps?.now ? deps.now() : Date.now());
 
 // --- HELPER: COMPRESSION & DECOMPRESSION ---
 
@@ -24,13 +75,17 @@ const INBOX_FOLDER = `${CLOUD_ROOT}/inbox_staff`;
  * Mengompresi objek JSON menjadi GZIP ArrayBuffer.
  * Jika E2EE modul Sync aktif, hasil GZIP dienkripsi AES-256-GCM sebelum diupload ke cloud.
  */
-const compressData = async (data: any, options?: { attachPublicE2eeMeta?: E2eeConfig }): Promise<ArrayBuffer> => {
+const compressData = async (
+    data: any,
+    options?: { attachPublicE2eeMeta?: E2eeConfig },
+    database: ESantriDatabase = db
+): Promise<ArrayBuffer> => {
     const jsonString = JSON.stringify(data);
     const stream = new Blob([jsonString]).stream();
     const compressedStream = stream.pipeThrough(new CompressionStream('gzip'));
     const gzipBuffer = await new Response(compressedStream).arrayBuffer();
 
-    const settingsList = await db.settings.toArray();
+    const settingsList = await database.settings.toArray();
     const e2eeConfig = settingsList[0]?.e2eeConfig;
     if (e2eeConfig?.enabled && e2eeConfig?.modules?.sync) {
         await ensureDeviceVaultHydrated();
@@ -59,9 +114,9 @@ export class E2eePlaintextRejectedError extends Error {
     }
 }
 
-const isSyncE2eeActive = async (): Promise<boolean> => {
+const isSyncE2eeActive = async (database: ESantriDatabase = db): Promise<boolean> => {
     try {
-        const settingsList = await db.settings.toArray();
+        const settingsList = await database.settings.toArray();
         const cfg = settingsList[0]?.e2eeConfig;
         return Boolean(cfg?.enabled && cfg?.modules?.sync);
     } catch {
@@ -70,18 +125,20 @@ const isSyncE2eeActive = async (): Promise<boolean> => {
 };
 
 /**
- * Mendekompresi ArrayBuffer/String. 
+ * Mendekompresi ArrayBuffer/Uint8Array/String.
  * Mendukung E2EE envelope + GZIP + Backward Compatibility JSON lama.
  * Saat rejectPlaintext=true (E2EE modul Sync aktif), payload tanpa amplop E2EE ditolak tanpa dihapus dari cloud.
  */
 const decompressData = async (
-    input: ArrayBuffer | string,
+    input: ArrayBuffer | Uint8Array | string,
     onLockedWithMeta?: (meta: E2eeConfig) => Promise<void>,
     options?: { rejectPlaintext?: boolean }
 ): Promise<any> => {
     let buffer: ArrayBuffer;
     if (typeof input === 'string') {
         buffer = new TextEncoder().encode(input).buffer;
+    } else if (input instanceof Uint8Array) {
+        buffer = input.slice().buffer;
     } else {
         buffer = input;
     }
@@ -137,13 +194,13 @@ const decompressData = async (
         const stream = new Blob([buffer]).stream();
         const decompressedStream = stream.pipeThrough(new DecompressionStream('gzip'));
         decodedPayload = await new Response(decompressedStream).json();
-    } catch (e) {
+    } catch {
         try {
             const text = new TextDecoder().decode(buffer);
             decodedPayload = JSON.parse(text);
         } catch (jsonError) {
-            console.error("Gagal dekompresi dan gagal parsing JSON biasa:", jsonError);
-            throw new Error("File rusak atau format tidak dikenali.");
+            console.error('Gagal dekompresi dan gagal parsing JSON biasa:', jsonError);
+            throw new Error('File rusak atau format tidak dikenali.');
         }
     }
 
@@ -157,15 +214,15 @@ const decompressData = async (
 };
 
 export const decodeSyncPayload = async (
-    input: ArrayBuffer | string,
+    input: ArrayBuffer | Uint8Array | string,
     options?: { rejectPlaintext?: boolean }
 ): Promise<any> => {
     return await decompressData(input, undefined, options);
 };
 
-const syncLockedE2eeMetaToLocal = async (meta?: E2eeConfig) => {
+const syncLockedE2eeMetaToLocal = async (meta?: E2eeConfig, database: ESantriDatabase = db) => {
     if (!meta || !meta.enabled) return;
-    const localSettings = await db.settings.toArray();
+    const localSettings = await database.settings.toArray();
     if (localSettings.length > 0) {
         const localCfg = localSettings[0].e2eeConfig;
         if (localCfg && localCfg.enabled === false && localCfg.keyId === meta.keyId) {
@@ -176,10 +233,10 @@ const syncLockedE2eeMetaToLocal = async (meta?: E2eeConfig) => {
             }
         }
         if (!localCfg?.enabled || localCfg.keyId !== meta.keyId) {
-            await db.settings.update(localSettings[0].id!, { e2eeConfig: meta });
+            await database.settings.update(localSettings[0].id!, { e2eeConfig: meta });
         }
     } else {
-        await db.settings.add({ e2eeConfig: meta } as any);
+        await database.settings.add({ e2eeConfig: meta } as any);
     }
     if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(E2EE_CHANGED_EVENT));
@@ -197,6 +254,10 @@ const getTime = (val: any) => {
 const fetchWithRetry = async (url: string, options: RequestInit, retries: number = 3, backoff: number = 500): Promise<Response> => {
     try {
         const response = await fetch(url, options);
+        const dateHeader = response?.headers?.get?.('date');
+        if (dateHeader) {
+            recordServerDateHeader(dateHeader, 'Dropbox');
+        }
         if (response.ok) return response;
 
         let detailMessage = '';
@@ -220,7 +281,7 @@ const fetchWithRetry = async (url: string, options: RequestInit, retries: number
     } catch (error) {
         if (retries > 0) {
             console.warn(`Fetch failed, retrying in ${backoff}ms... (${retries} left)`, error);
-            await new Promise(resolve => setTimeout(resolve, backoff));
+            await new Promise((resolve) => setTimeout(resolve, backoff));
             return fetchWithRetry(url, options, retries - 1, backoff * 2);
         }
         throw error;
@@ -229,19 +290,16 @@ const fetchWithRetry = async (url: string, options: RequestInit, retries: number
 
 const validateSyncData = (data: any): boolean => {
     if (!data || typeof data !== 'object') return false;
-    
-    // Check essential tables
+
     const requiredTables = ['santri', 'tagihan', 'pembayaran'];
-    if (!data.data && !data.santri) return false; // Accepts both payload formats (inbox payload or direct master)
-    
-    // If it's inbox payload
+    if (!data.data && !data.santri) return false;
+
     if (data.sender && data.timestamp && data.data) {
-         return requiredTables.every(t => Array.isArray(data.data[t]));
+        return requiredTables.every((t) => Array.isArray(data.data[t]));
     }
-    
-    // If it's master payload
+
     if (data.timestamp && data.santri) {
-         return requiredTables.every(t => Array.isArray(data[t]));
+        return requiredTables.every((t) => Array.isArray(data[t]));
     }
 
     return false;
@@ -291,27 +349,12 @@ const mergeInventarisSubLogs = (baseWinner: any, secondaryItem: any) => {
 
     return merged;
 };
-const getWebDAVClient = (config: CloudSyncConfig): WebDAVClient => {
-    if (!config.webdavUrl || !config.webdavUsername || !config.webdavPassword) {
-        throw new Error("Konfigurasi WebDAV belum lengkap.");
-    }
-    return createClient(config.webdavUrl, {
-        username: config.webdavUsername,
-        password: config.webdavPassword
-    });
-};
 
-const ensureWebDAVFolders = async (client: WebDAVClient) => {
-    if (!(await client.exists(CLOUD_ROOT))) {
-        await client.createDirectory(CLOUD_ROOT);
-    }
-    if (!(await client.exists(INBOX_FOLDER))) {
-        await client.createDirectory(INBOX_FOLDER);
-    }
-};
-
-export const getValidDropboxToken = async (config: CloudSyncConfig): Promise<string> => {
-    const savedSettings = (await db.settings.toArray())[0];
+export const getValidDropboxToken = async (
+    config: CloudSyncConfig,
+    database: ESantriDatabase = db
+): Promise<string> => {
+    const savedSettings = (await database.settings.toArray())[0];
     const mergedConfig: CloudSyncConfig = {
         ...config,
         dropboxRefreshToken: config.dropboxRefreshToken || savedSettings?.cloudSyncConfig?.dropboxRefreshToken,
@@ -322,19 +365,18 @@ export const getValidDropboxToken = async (config: CloudSyncConfig): Promise<str
     };
 
     if (!mergedConfig.dropboxRefreshToken || !mergedConfig.dropboxAppKey) {
-        throw new Error("Dropbox belum dikonfigurasi sepenuhnya. Silakan cek menu Pengaturan > Sync Cloud.");
+        throw new Error('Dropbox belum dikonfigurasi sepenuhnya. Silakan cek menu Pengaturan > Sync Cloud.');
     }
     if (mergedConfig.dropboxToken && mergedConfig.dropboxTokenExpiresAt && Date.now() < mergedConfig.dropboxTokenExpiresAt - 300000) {
         return mergedConfig.dropboxToken;
     }
-    
+
     const params: Record<string, string> = {
         grant_type: 'refresh_token',
         refresh_token: mergedConfig.dropboxRefreshToken,
         client_id: mergedConfig.dropboxAppKey,
     };
-    
-    // Add Client Secret if available (Confidential Client flow)
+
     if (mergedConfig.dropboxAppSecret) {
         params.client_secret = mergedConfig.dropboxAppSecret;
     }
@@ -344,7 +386,7 @@ export const getValidDropboxToken = async (config: CloudSyncConfig): Promise<str
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams(params),
     });
-    
+
     const data = await response.json();
     return data.access_token;
 };
@@ -355,7 +397,7 @@ export const exchangeCodeForToken = async (appKey: string, appSecret: string, co
         code,
         grant_type: 'authorization_code',
         client_id: appKey,
-        client_secret: appSecret
+        client_secret: appSecret,
     };
     if (redirectUri) {
         params.redirect_uri = redirectUri;
@@ -366,7 +408,7 @@ export const exchangeCodeForToken = async (appKey: string, appSecret: string, co
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams(params),
     });
-    
+
     if (!response.ok) {
         const err = await response.json();
         throw new Error(err.error_description || 'Gagal menukar token');
@@ -374,33 +416,27 @@ export const exchangeCodeForToken = async (appKey: string, appSecret: string, co
     return await response.json();
 };
 
-export const getCloudStorageStats = async (config: CloudSyncConfig) => {
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        const response = await fetchWithRetry('https://api.dropboxapi.com/2/users/get_space_usage', {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
-        const data = await response.json();
-        const used = data.used || 0;
-        const total = data.allocation?.allocated || 0;
-        return { used, total, percent: total > 0 ? (used / total) * 100 : 0 };
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        try {
-            const quota = await client.getQuota() as any;
-            if (quota) {
-                 const used = typeof quota.used === 'number' ? quota.used : 0;
-                 const available = typeof quota.available === 'number' ? quota.available : 0;
-                 const total = used + available; 
-                 return { used, total, percent: total > 0 ? (used / total) * 100 : 0 };
-            }
-        } catch (e) {
-            console.warn("WebDAV quota check failed", e);
-        }
-        return { used: 0, total: 0, percent: 0 };
+const resolveFileStoreAdapter = (config: CloudSyncConfig, deps?: SyncServiceDeps): FileStoreAdapter => {
+    const provider = assertHubSpokeDataSyncSupported(config?.provider);
+    if (deps?.adapter) return deps.adapter;
+    const database = getDb(deps);
+    if (provider === 'dropbox') {
+        return new DropboxFileStoreAdapter(
+            config,
+            (cfg) => getValidDropboxToken(cfg, database),
+            fetchWithRetry
+        );
     }
-    return null;
+    if (provider === 'cloudflare_r2') {
+        return new R2WorkerFileStoreAdapter(config);
+    }
+    return new WebDavFileStoreAdapter(config);
+};
+
+export const getCloudStorageStats = async (config: CloudSyncConfig, deps?: SyncServiceDeps) => {
+    const adapter = resolveFileStoreAdapter(config, deps);
+    if (!adapter.getStorageStats) return null;
+    return await adapter.getStorageStats();
 };
 
 export interface FetchPsbFromDropboxReport {
@@ -416,20 +452,20 @@ export const fetchPsbFromDropboxWithReport = async (
         const response = await fetchWithRetry('https://api.dropboxapi.com/2/files/list_folder', {
             method: 'POST',
             headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ path: INBOX_FOLDER })
+            body: JSON.stringify({ path: INBOX_FOLDER }),
         });
-        
+
         const listData = await response.json();
-        
+
         const files = listData.entries
             .filter((e: any) => e['.tag'] === 'file' && e.name.endsWith('.json'))
             .sort((a: any, b: any) => new Date(b.client_modified).getTime() - new Date(a.client_modified).getTime())
             .slice(0, 10);
 
-        let allPendaftar: any[] = [];
+        const allPendaftar: any[] = [];
         const rejectedPlaintextFiles: string[] = [];
         const seenIds = new Set();
         const settingsRows = await db.settings.toArray();
@@ -441,18 +477,18 @@ export const fetchPsbFromDropboxWithReport = async (
         let firstLockedError: Error | null = null;
 
         for (const file of files) {
-             const dlResponse = await fetchWithRetry('https://content.dropboxapi.com/2/files/download', {
+            const dlResponse = await fetchWithRetry('https://content.dropboxapi.com/2/files/download', {
                 method: 'POST',
                 headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Dropbox-API-Arg': JSON.stringify({ path: file.path_lower })
-                }
+                    Authorization: `Bearer ${token}`,
+                    'Dropbox-API-Arg': JSON.stringify({ path: file.path_lower }),
+                },
             });
             if (dlResponse.ok) {
                 const buffer = await dlResponse.arrayBuffer();
                 let json: any;
                 try {
-                    json = await decompressData(buffer, syncLockedE2eeMetaToLocal, { rejectPlaintext });
+                    json = await decompressData(buffer, (meta) => syncLockedE2eeMetaToLocal(meta, db), { rejectPlaintext });
                 } catch (fileErr: any) {
                     if (fileErr instanceof E2eePlaintextRejectedError || fileErr?.code === 'E2EE_PLAINTEXT_REJECTED') {
                         rejectedPlaintextFiles.push(file.name);
@@ -473,15 +509,15 @@ export const fetchPsbFromDropboxWithReport = async (
                     console.warn(`Lewati file inbox PSB rusak (${file.name}):`, msg);
                     continue;
                 }
-                
+
                 if (json.data && Array.isArray(json.data.pendaftar)) {
                     json.data.pendaftar.forEach((p: any) => {
-                         const itemToPush = tryParseE2eeEnvelope(p) ? p : sanitizePendaftar(p);
-                         const key = `${String(itemToPush.tahunAjaran || '').trim().toLowerCase()}|${String(itemToPush.namaLengkap || '').trim().toLowerCase()}|${String(itemToPush.nik || itemToPush.nomorHpWali || itemToPush.tanggalLahir || itemToPush.id || '').trim().toLowerCase()}`;
-                         if (!seenIds.has(key)) {
-                             allPendaftar.push(itemToPush);
-                             seenIds.add(key);
-                         }
+                        const itemToPush = tryParseE2eeEnvelope(p) ? p : sanitizePendaftar(p);
+                        const key = `${String(itemToPush.tahunAjaran || '').trim().toLowerCase()}|${String(itemToPush.namaLengkap || '').trim().toLowerCase()}|${String(itemToPush.nik || itemToPush.nomorHpWali || itemToPush.tanggalLahir || itemToPush.id || '').trim().toLowerCase()}`;
+                        if (!seenIds.has(key)) {
+                            allPendaftar.push(itemToPush);
+                            seenIds.add(key);
+                        }
                     });
                 }
             }
@@ -490,14 +526,14 @@ export const fetchPsbFromDropboxWithReport = async (
         if (encryptedFileCount > 0 && lockedErrorCount === encryptedFileCount && allPendaftar.length === 0 && firstLockedError) {
             throw firstLockedError;
         }
-        
+
         return { rows: allPendaftar, rejectedPlaintextFiles };
     } catch (error: any) {
-        console.error("Error fetching PSB from Cloud:", error);
+        console.error('Error fetching PSB from Cloud:', error);
         if (error?.message?.includes('E2EE_LOCKED')) {
             throw error;
         }
-        throw new Error("Gagal mengambil data dari Dropbox. Cek koneksi internet.");
+        throw new Error('Gagal mengambil data dari Dropbox. Cek koneksi internet.');
     }
 };
 
@@ -507,8 +543,8 @@ export const fetchPsbFromDropbox = async (token: string): Promise<any[]> => {
 };
 
 // Helper to filter data for incremental sync
-const getIncrementalData = async (tableName: string, since?: number) => {
-    const table = (db as any)[tableName];
+const getIncrementalData = async (database: ESantriDatabase, tableName: string, since?: number) => {
+    const table = (database as any)[tableName];
     if (!since) return await table.toArray();
     return await table.where('lastModified').above(since).toArray();
 };
@@ -523,47 +559,48 @@ export const getEffectivePushBaseline = (config?: CloudSyncConfig): number => {
 };
 
 // ... uploadStaffChanges ...
-export const uploadStaffChanges = async (config: CloudSyncConfig, username: string, forceFull: boolean = false) => {
+export const uploadStaffChanges = async (
+    config: CloudSyncConfig,
+    username: string,
+    forceFull: boolean = false,
+    deps?: SyncServiceDeps
+) => {
+    const adapter = resolveFileStoreAdapter(config, deps);
+    const database = getDb(deps);
+    const nowMs = getNow(deps);
     const lastSyncTime = !forceFull ? getEffectivePushBaseline(config) : 0;
-    
-    const data: any = {};
-    const tablesToSync = [
-        'santri', 'settings', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo', 
-        'transaksiKas', 'chartOfAccounts', 'payrollRecords', 'produkKoperasi', 
-        'transaksiKoperasi', 'riwayatStok', 'keuanganKoperasi', 'suratTemplates', 
-        'arsipSurat', 'pendaftar', 'auditLogs', 'users', 'raporRecords', 'absensi', 
-        'jurnalMengajar', 'tahfizh', 'buku', 'sirkulasi', 'obat', 'kesehatanRecords', 'bkSessions', 
-        'bukuTamu', 'inventaris', 'calendarEvents', 'jadwalPelajaran', 'arsipJadwal', 'jadwalUjian',
-        'piketSchedules', 'pendingOrders', 'diskon', 'suppliers', 'pembayaranHutang',
-        'warehouses', 'stockTransfers', 'digitalAssets'
-    ];
 
-    for (const table of tablesToSync) {
-        data[table] = await getIncrementalData(table, lastSyncTime);
+    const data: any = {};
+    const tableEntries = await Promise.all(
+        HUB_SPOKE_STAFF_TABLES.map(async (table) => [table, await getIncrementalData(database, table, lastSyncTime)] as const)
+    );
+    for (const [table, rows] of tableEntries) {
+        data[table] = rows;
     }
     const changedTableEntries = Object.entries(data)
         .map(([table, rows]: [string, any]) => ({ table, count: Array.isArray(rows) ? rows.length : 0 }))
-        .filter(item => item.count > 0);
+        .filter((item) => item.count > 0);
     const totalChanges = changedTableEntries.reduce((acc, item) => acc + item.count, 0);
 
-    // Always include settings if there's any update or force
     if (data.settings.length === 0 && !forceFull) {
-        // Option: skip if no changes across most important tables? 
-        // For now, let's check if all tables are empty
         if (totalChanges === 0) {
-            return { skipped: true, timestamp: new Date().toISOString(), totalChanges: 0, changedTables: [] as { table: string; count: number }[] };
+            return {
+                skipped: true,
+                timestamp: new Date(nowMs).toISOString(),
+                totalChanges: 0,
+                changedTables: [] as { table: string; count: number }[],
+            };
         }
     }
 
     const payload = {
         sender: username,
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(nowMs).toISOString(),
         isIncremental: lastSyncTime > 0,
-        data
+        data,
     };
-    
-    // UPDATE: Compress Payload before upload
-    const settingsRows = await db.settings.toArray();
+
+    const settingsRows = await database.settings.toArray();
     const e2eeMeta = settingsRows[0]?.e2eeConfig;
     const e2eeSyncEnabled = Boolean(e2eeMeta?.enabled && e2eeMeta?.modules?.sync);
     if (Array.isArray(data.users)) {
@@ -575,109 +612,68 @@ export const uploadStaffChanges = async (config: CloudSyncConfig, username: stri
 
     const compressedBuffer = await compressData(
         payload,
-        e2eeSyncEnabled ? { attachPublicE2eeMeta: e2eeMeta } : undefined
+        e2eeSyncEnabled ? { attachPublicE2eeMeta: e2eeMeta } : undefined,
+        database
     );
 
-    const filename = `${new Date().getTime()}_${username.replace(/\s+/g, '_')}.json`;
+    const filename = `${nowMs}_${username.replace(/\s+/g, '_')}.json`;
     const fullPath = `${INBOX_FOLDER}/${filename}`;
 
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        await fetchWithRetry('https://content.dropboxapi.com/2/files/upload', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Dropbox-API-Arg': JSON.stringify({
-                    path: fullPath,
-                    mode: 'add',
-                    autorename: true,
-                    mute: true
-                }),
-                'Content-Type': 'application/octet-stream'
-            },
-            body: compressedBuffer
-        });
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        await ensureWebDAVFolders(client);
-        await client.putFileContents(fullPath, compressedBuffer);
-    } else {
-        throw new Error("Provider tidak valid");
-    }
-    
-    return { filename, timestamp: payload.timestamp, totalChanges, changedTables: changedTableEntries };
+    await adapter.putFile(fullPath, new Uint8Array(compressedBuffer), {
+        overwrite: false,
+        autorename: true,
+    });
+
+    return {
+        filename,
+        timestamp: payload.timestamp,
+        totalChanges,
+        changedTables: changedTableEntries,
+    };
 };
 
-// ... downloadAndMergeMaster (updated) ...
+// ... downloadAndMergeMaster ...
 export const downloadAndMergeMaster = async (
     config: CloudSyncConfig,
-    options?: { allowPlaintext?: boolean }
+    options?: { allowPlaintext?: boolean; skipAutoReconcile?: boolean },
+    deps?: SyncServiceDeps
 ) => {
-    let masterData;
-    const rejectPlaintext = (await isSyncE2eeActive()) && !options?.allowPlaintext;
+    const adapter = resolveFileStoreAdapter(config, deps);
+    const database = getDb(deps);
+    const nowMs = getNow(deps);
+    const rejectPlaintext = (await isSyncE2eeActive(database)) && !options?.allowPlaintext;
 
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        const response = await fetchWithRetry('https://content.dropboxapi.com/2/files/download', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Dropbox-API-Arg': JSON.stringify({ path: `${CLOUD_ROOT}/${MASTER_FILENAME}` })
-            }
-        });
-
-        if (!response.ok) {
-            if (response.status === 409) return { status: 'no_master' };
-            throw new Error('Gagal download Master Data dari Cloud Storage (Dropbox)');
-        }
-        
-        // UPDATE: Handle Decompression
-        const buffer = await response.arrayBuffer();
-        masterData = await decompressData(buffer, syncLockedE2eeMetaToLocal, { rejectPlaintext });
-
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        if (!(await client.exists(`${CLOUD_ROOT}/${MASTER_FILENAME}`))) {
-             return { status: 'no_master' };
-        }
-        const contents = await client.getFileContents(`${CLOUD_ROOT}/${MASTER_FILENAME}`);
-        // WebDAV client might return string or buffer. decompressData handles both.
-        masterData = await decompressData(contents as any, syncLockedE2eeMetaToLocal, { rejectPlaintext });
-    } else {
-         throw new Error("Provider tidak valid");
+    const masterFile = await adapter.getFile(`${CLOUD_ROOT}/${MASTER_FILENAME}`);
+    if (!masterFile) {
+        return { status: 'no_master' as const };
     }
+
+    const masterData = await decompressData(
+        masterFile.bytes,
+        (meta) => syncLockedE2eeMetaToLocal(meta, database),
+        { rejectPlaintext }
+    );
 
     if (!validateSyncData(masterData)) {
-        throw new Error("Format data master tidak valid atau rusak.");
+        throw new Error('Format data master tidak valid atau rusak.');
     }
-    
-    const tablesToMerge = [
-        'santri', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo', 'transaksiKas', 'chartOfAccounts',
-        'payrollRecords',
-        'produkKoperasi', 'transaksiKoperasi', 'riwayatStok', 'keuanganKoperasi',
-        'suratTemplates', 'arsipSurat', 'pendaftar', 'raporRecords', 'absensi', 'jurnalMengajar',
-        'tahfizh', 'buku', 'sirkulasi', 'obat', 'kesehatanRecords', 'bkSessions', 'bukuTamu',
-        'inventaris', 'calendarEvents', 'jadwalPelajaran', 'arsipJadwal', 'jadwalUjian', 'piketSchedules',
-        'pendingOrders', 'diskon', 'suppliers', 'pembayaranHutang', 'warehouses', 'stockTransfers',
-        'digitalAssets', 'settings', 'users', 'auditLogs'
-    ];
 
     const effectivePushBaseline = getEffectivePushBaseline(config);
-    const parsedMasterTs = masterData.timestamp ? new Date(masterData.timestamp).getTime() : Date.now();
-    const masterTimestampMs = Number.isFinite(parsedMasterTs) ? parsedMasterTs : Date.now();
+    const parsedMasterTs = masterData.timestamp ? new Date(masterData.timestamp).getTime() : nowMs;
+    const masterTimestampMs = Number.isFinite(parsedMasterTs) ? parsedMasterTs : nowMs;
     const newWatermarkMs = Math.max(effectivePushBaseline, masterTimestampMs);
     let preservedLocalChanges = 0;
 
-    await (db as any).transaction('rw', tablesToMerge.map(t => (db as any)[t]), async () => {
+    await (database as any).transaction('rw', HUB_SPOKE_MASTER_TABLES.map((t) => (database as any)[t]), async () => {
         const mergeTable = async (tableName: string, masterItems: any[]) => {
-            const table = (db as any)[tableName];
+            const table = (database as any)[tableName];
             const localItems = await table.toArray();
             const localMap = new Map(localItems.map((i: any) => [getRecordKey(tableName, i), i]));
             const safeMasterItems = Array.isArray(masterItems) ? masterItems : [];
             const masterMap = new Map(safeMasterItems.map((i: any) => [getRecordKey(tableName, i), i]));
-            
+
             const itemsToPut: any[] = [];
-            
+
             for (const mItem of safeMasterItems) {
                 const key = getRecordKey(tableName, mItem);
                 if (key === undefined) continue;
@@ -702,8 +698,6 @@ export const downloadAndMergeMaster = async (
                 }
             }
 
-            // Preserve unpushed local records (created/edited after last push) so advancing watermark to Master timestamp
-            // never hides local changes that the staff forgot to push in a previous session.
             if (effectivePushBaseline > 0) {
                 for (const lItem of localItems) {
                     const key = getRecordKey(tableName, lItem);
@@ -727,7 +721,7 @@ export const downloadAndMergeMaster = async (
                     }
                 }
             }
-            
+
             if (itemsToPut.length > 0) {
                 setAuditSyncMute(true);
                 try {
@@ -738,21 +732,20 @@ export const downloadAndMergeMaster = async (
             }
         };
 
-        for (const tableName of tablesToMerge) {
+        for (const tableName of HUB_SPOKE_MASTER_TABLES) {
             if (tableName === 'settings' && masterData.settings) {
-                // Special handle for settings singleton
                 const mSettings = masterData.settings[0];
                 if (mSettings) {
-                    const localSettings = await db.settings.toArray();
+                    const localSettings = await database.settings.toArray();
                     if (localSettings.length > 0) {
                         const lSettings = localSettings[0];
                         if (getTime(mSettings.lastModified) >= getTime(lSettings.lastModified)) {
                             const { id: _, ...rest } = mSettings;
                             const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
-                            await db.settings.update(lSettings.id!, mergedSettings);
+                            await database.settings.update(lSettings.id!, mergedSettings);
                         }
                     } else {
-                        await db.settings.add(mSettings);
+                        await database.settings.add(mSettings);
                     }
                 }
             } else {
@@ -761,54 +754,30 @@ export const downloadAndMergeMaster = async (
         }
     });
 
+    if (!options?.skipAutoReconcile) {
+        await autoReconcilePostSyncLedger(database).catch(() => undefined);
+    }
+
     return {
-        status: 'merged',
+        status: 'merged' as const,
         timestamp: masterData.timestamp,
         effectiveWatermark: new Date(newWatermarkMs).toISOString(),
-        preservedLocalChanges
+        preservedLocalChanges,
+        masterVersionTag: masterFile.etag,
     };
 };
 
-export const listInboxFiles = async (config: CloudSyncConfig): Promise<SyncFileRecord[]> => {
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        const response = await fetchWithRetry('https://api.dropboxapi.com/2/files/list_folder', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                path: INBOX_FOLDER,
-                recursive: false
-            })
-        });
-        
-        const data = await response.json();
-        return data.entries.filter((e: any) => e['.tag'] === 'file' && e.name.endsWith('.json')).map((e: any) => ({
-            id: e.id,
-            name: e.name,
-            path_lower: e.path_lower,
-            client_modified: e.client_modified,
-            size: e.size,
-            status: 'pending' 
-        }));
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        await ensureWebDAVFolders(client);
-        const files = await client.getDirectoryContents(INBOX_FOLDER);
-        return (files as any[])
-            .filter(f => f.type === 'file' && f.basename.endsWith('.json'))
-            .map(f => ({
-                id: f.filename,
-                name: f.basename,
-                path_lower: f.filename,
-                client_modified: f.lastmod,
-                size: f.size,
-                status: 'pending'
-            }));
-    }
-    return [];
+export const listInboxFiles = async (config: CloudSyncConfig, deps?: SyncServiceDeps): Promise<SyncFileRecord[]> => {
+    const adapter = resolveFileStoreAdapter(config, deps);
+    const entries = await adapter.listFiles(INBOX_FOLDER);
+    return entries.map((e) => ({
+        id: e.id,
+        name: e.name,
+        path_lower: e.path,
+        client_modified: e.lastModified,
+        size: e.size,
+        status: 'pending',
+    }));
 };
 
 export interface InboxFileInspection {
@@ -860,38 +829,32 @@ const TABLE_LABELS: Record<string, string> = {
     warehouses: 'Gudang Koperasi',
     stockTransfers: 'Transfer Stok Gudang',
     digitalAssets: 'Aset Tanda Tangan & Stempel',
-    settings: 'Pengaturan Pondok'
+    settings: 'Pengaturan Pondok',
 };
 
 export const inspectInboxFile = async (
     config: CloudSyncConfig,
     file: SyncFileRecord,
-    options?: { allowPlaintext?: boolean }
+    options?: { allowPlaintext?: boolean },
+    deps?: SyncServiceDeps
 ): Promise<InboxFileInspection> => {
-    let fileContent;
-    const rejectPlaintext = (await isSyncE2eeActive()) && !options?.allowPlaintext;
+    const adapter = resolveFileStoreAdapter(config, deps);
+    const database = getDb(deps);
+    const rejectPlaintext = (await isSyncE2eeActive(database)) && !options?.allowPlaintext;
 
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        const response = await fetchWithRetry('https://content.dropboxapi.com/2/files/download', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Dropbox-API-Arg': JSON.stringify({ path: file.path_lower })
-            }
-        });
-        const buffer = await response.arrayBuffer();
-        fileContent = await decompressData(buffer, syncLockedE2eeMetaToLocal, { rejectPlaintext });
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        const contents = await client.getFileContents(file.path_lower);
-        fileContent = await decompressData(contents as any, syncLockedE2eeMetaToLocal, { rejectPlaintext });
-    } else {
-        throw new Error("Provider tidak valid");
+    const fileRes = await adapter.getFile(file.path_lower);
+    if (!fileRes) {
+        throw new Error('File dari staff tidak ditemukan di Cloud Storage.');
     }
 
+    const fileContent = await decompressData(
+        fileRes.bytes,
+        (meta) => syncLockedE2eeMetaToLocal(meta, database),
+        { rejectPlaintext }
+    );
+
     if (!validateSyncData(fileContent)) {
-        throw new Error("File dari staff rusak atau format tidak dikenali.");
+        throw new Error('File dari staff rusak atau format tidak dikenali.');
     }
 
     const data = fileContent.data || {};
@@ -903,7 +866,7 @@ export const inspectInboxFile = async (
             tableBreakdown.push({
                 tableName,
                 label: TABLE_LABELS[tableName] || tableName,
-                count: items.length
+                count: items.length,
             });
             totalRecords += items.length;
         }
@@ -916,7 +879,7 @@ export const inspectInboxFile = async (
         timestamp: fileContent.timestamp || file.client_modified,
         isIncremental: Boolean(fileContent.isIncremental),
         totalRecords,
-        tableBreakdown
+        tableBreakdown,
     };
 };
 
@@ -925,52 +888,33 @@ export const processInboxFile = async (
     config: CloudSyncConfig,
     file: SyncFileRecord,
     resolvedConflicts?: ConflictItem[],
-    options?: { allowPlaintext?: boolean }
+    options?: { allowPlaintext?: boolean; skipAutoReconcile?: boolean },
+    deps?: SyncServiceDeps
 ) => {
-    let fileContent;
-    const rejectPlaintext = (await isSyncE2eeActive()) && !options?.allowPlaintext;
+    const adapter = resolveFileStoreAdapter(config, deps);
+    const database = getDb(deps);
+    const rejectPlaintext = (await isSyncE2eeActive(database)) && !options?.allowPlaintext;
 
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        const response = await fetchWithRetry('https://content.dropboxapi.com/2/files/download', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Dropbox-API-Arg': JSON.stringify({ path: file.path_lower })
-            }
-        });
-        // UPDATE: Handle Decompression
-        const buffer = await response.arrayBuffer();
-        fileContent = await decompressData(buffer, syncLockedE2eeMetaToLocal, { rejectPlaintext });
-
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        const contents = await client.getFileContents(file.path_lower);
-        // WebDAV client returns string or buffer
-        fileContent = await decompressData(contents as any, syncLockedE2eeMetaToLocal, { rejectPlaintext });
-    } else {
-        throw new Error("Provider tidak valid");
+    const fileRes = await adapter.getFile(file.path_lower);
+    if (!fileRes) {
+        throw new Error('File dari staff tidak ditemukan di Cloud Storage.');
     }
+
+    const fileContent = await decompressData(
+        fileRes.bytes,
+        (meta) => syncLockedE2eeMetaToLocal(meta, database),
+        { rejectPlaintext }
+    );
 
     if (!validateSyncData(fileContent)) {
-        throw new Error("File dari staff rusak atau tidak valid.");
+        throw new Error('File dari staff rusak atau tidak valid.');
     }
-    
+
     const data = fileContent.data;
     const conflicts: ConflictItem[] = [];
-    
-    const tablesToMerge = [
-        'santri', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo', 'transaksiKas', 'chartOfAccounts',
-        'payrollRecords',
-        'produkKoperasi', 'transaksiKoperasi', 'riwayatStok', 'keuanganKoperasi',
-        'suratTemplates', 'arsipSurat', 'pendaftar', 'auditLogs', 'users', 'raporRecords', 'absensi', 'jurnalMengajar',
-        'tahfizh', 'buku', 'sirkulasi', 'obat', 'kesehatanRecords', 'bkSessions', 'bukuTamu',
-        'inventaris', 'calendarEvents', 'jadwalPelajaran', 'arsipJadwal', 'jadwalUjian', 'piketSchedules',
-        'pendingOrders', 'diskon', 'suppliers', 'pembayaranHutang', 'warehouses', 'stockTransfers', 'digitalAssets', 'settings'
-    ];
 
     if (resolvedConflicts) {
-        resolvedConflicts.forEach(rc => {
+        resolvedConflicts.forEach((rc) => {
             if (rc.resolved) {
                 const targetList = data[rc.tableName];
                 if (targetList) {
@@ -985,30 +929,29 @@ export const processInboxFile = async (
 
     let recordCount = 0;
 
-    await (db as any).transaction('rw', tablesToMerge.map(t => (db as any)[t]), async () => {
+    await (database as any).transaction('rw', HUB_SPOKE_MASTER_TABLES.map((t) => (database as any)[t]), async () => {
         const stagedPuts: { tableName: string; items: any[] }[] = [];
         let stagedSettingsUpdate: { id?: number; data: any; isNew: boolean } | null = null;
 
         const checkTableConflicts = async (tableName: string, incomingItems: any[]) => {
             if (!incomingItems || incomingItems.length === 0) return;
-            const table = (db as any)[tableName];
+            const table = (database as any)[tableName];
             const localItems = await table.toArray();
             const localMap = new Map(localItems.map((i: any) => [getRecordKey(tableName, i), i]));
-            
             const itemsToPut: any[] = [];
-            
+
             for (const incItem of incomingItems) {
                 const recKey = getRecordKey(tableName, incItem);
                 if (recKey === undefined) continue;
                 const locItem = localMap.get(recKey) as any;
-                
+
                 if (locItem) {
                     const effectiveIncItem = tableName === 'users' ? mergeSyncedUserCredentials(incItem, locItem) : incItem;
                     const incTime = effectiveIncItem.lastModified || 0;
                     const locTime = locItem.lastModified || 0;
-                    
-                    const { lastModified: t1, ...contentInc } = effectiveIncItem;
-                    const { lastModified: t2, ...contentLoc } = locItem;
+
+                    const { lastModified: _t1, ...contentInc } = effectiveIncItem;
+                    const { lastModified: _t2, ...contentLoc } = locItem;
                     const isDiff = JSON.stringify(contentInc) !== JSON.stringify(contentLoc);
 
                     if (isDiff) {
@@ -1016,40 +959,40 @@ export const processInboxFile = async (
                             const chosen = tableName === 'inventaris' ? mergeInventarisSubLogs(effectiveIncItem, locItem) : effectiveIncItem;
                             itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(chosen) : chosen);
                         } else {
-                             const alreadyResolved = resolvedConflicts?.find(r => r.tableName === tableName && r.recordId === recKey);
-                             if (!alreadyResolved) {
-                                 conflicts.push({
-                                     id: `${tableName}-${recKey}`,
-                                     tableName,
-                                     recordId: recKey,
-                                     localData: locItem,
-                                     cloudData: effectiveIncItem,
-                                     resolved: false
-                                 });
-                             } else {
-                                 const chosen = tableName === 'inventaris' ? mergeInventarisSubLogs(effectiveIncItem, locItem) : effectiveIncItem;
-                                 itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(chosen) : chosen); 
-                             }
+                            const alreadyResolved = resolvedConflicts?.find((r) => r.tableName === tableName && r.recordId === recKey);
+                            if (!alreadyResolved) {
+                                conflicts.push({
+                                    id: `${tableName}-${recKey}`,
+                                    tableName,
+                                    recordId: recKey,
+                                    localData: locItem,
+                                    cloudData: effectiveIncItem,
+                                    resolved: false,
+                                });
+                            } else {
+                                const chosen = tableName === 'inventaris' ? mergeInventarisSubLogs(effectiveIncItem, locItem) : effectiveIncItem;
+                                itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(chosen) : chosen);
+                            }
                         }
                     }
                 } else {
                     itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(incItem) : incItem);
                 }
             }
-            
+
             if (itemsToPut.length > 0) {
                 stagedPuts.push({ tableName, items: itemsToPut });
             }
         };
-        
-        for (const tableName of tablesToMerge) {
+
+        for (const tableName of HUB_SPOKE_MASTER_TABLES) {
             if (tableName === 'users' && data.users) {
                 const staffUpdates = data.users.filter((u: any) => !u.isDefaultAdmin);
                 await checkTableConflicts('users', staffUpdates);
             } else if (tableName === 'settings' && data.settings) {
                 const incomingSettings = data.settings[0];
                 if (incomingSettings) {
-                    const localSettings = await db.settings.toArray();
+                    const localSettings = await database.settings.toArray();
                     if (localSettings.length > 0) {
                         const local = localSettings[0];
                         if (getTime(incomingSettings.lastModified) > getTime(local.lastModified)) {
@@ -1066,20 +1009,19 @@ export const processInboxFile = async (
             }
         }
 
-        // Only write to DB if all tables have 0 unresolved conflicts
         if (conflicts.length === 0) {
             setAuditSyncMute(true);
             try {
                 for (const batch of stagedPuts) {
-                    const table = (db as any)[batch.tableName];
+                    const table = (database as any)[batch.tableName];
                     await table.bulkPut(batch.items);
                     recordCount += batch.items.length;
                 }
                 if (stagedSettingsUpdate) {
                     if (stagedSettingsUpdate.isNew) {
-                        await db.settings.add(stagedSettingsUpdate.data);
+                        await database.settings.add(stagedSettingsUpdate.data);
                     } else if (stagedSettingsUpdate.id !== undefined) {
-                        await db.settings.update(stagedSettingsUpdate.id, stagedSettingsUpdate.data);
+                        await database.settings.update(stagedSettingsUpdate.id, stagedSettingsUpdate.data);
                     }
                 }
             } finally {
@@ -1092,28 +1034,22 @@ export const processInboxFile = async (
         return { success: false, conflicts, recordCount: 0 };
     }
 
+    if (!options?.skipAutoReconcile) {
+        await autoReconcilePostSyncLedger(database).catch(() => undefined);
+    }
+
     return { success: true, recordCount, sender: fileContent.sender };
 };
 
 // ... publishMasterData, updateAccountFromCloud ...
-export const getPendingChangesCount = async (config: CloudSyncConfig) => {
-    if (!config || config.provider === 'none') return 0;
+export const getPendingChangesCount = async (config: CloudSyncConfig, deps?: SyncServiceDeps) => {
+    assertHubSpokeDataSyncSupported(config?.provider);
+    const database = getDb(deps);
     const lastSyncTime = getEffectivePushBaseline(config);
-    
-    const tablesToSync = [
-        'santri', 'tagihan', 'pembayaran', 'saldoSantri', 'transaksiSaldo', 
-        'transaksiKas', 'chartOfAccounts', 'payrollRecords', 'produkKoperasi', 
-        'transaksiKoperasi', 'riwayatStok', 'keuanganKoperasi', 'suratTemplates', 
-        'arsipSurat', 'pendaftar', 'auditLogs', 'raporRecords', 'absensi', 
-        'jurnalMengajar', 'tahfizh', 'buku', 'sirkulasi', 'obat', 'kesehatanRecords', 'bkSessions', 
-        'bukuTamu', 'inventaris', 'calendarEvents', 'jadwalPelajaran', 'arsipJadwal', 'jadwalUjian',
-        'piketSchedules', 'pendingOrders', 'diskon', 'suppliers', 'pembayaranHutang',
-        'warehouses', 'stockTransfers', 'digitalAssets', 'users', 'settings'
-    ];
 
     const counts = await Promise.all(
-        tablesToSync.map(async (tableName) => {
-            const table = (db as any)[tableName];
+        HUB_SPOKE_STAFF_TABLES.map(async (tableName) => {
+            const table = (database as any)[tableName];
             if (!table) return 0;
             return table.where('lastModified').above(lastSyncTime).count();
         })
@@ -1121,133 +1057,245 @@ export const getPendingChangesCount = async (config: CloudSyncConfig) => {
     return counts.reduce((sum, c) => sum + c, 0);
 };
 
-export const publishMasterData = async (config: CloudSyncConfig) => {
-    const settingsRows = await db.settings.toArray();
+export const publishMasterData = async (config: CloudSyncConfig, deps?: SyncServiceDeps) => {
+    const adapter = resolveFileStoreAdapter(config, deps);
+    const database = getDb(deps);
+    const nowMs = getNow(deps);
+
+    const [
+        settingsRows,
+        santriRows,
+        tagihanRows,
+        pembayaranRows,
+        saldoSantriRows,
+        transaksiSaldoRows,
+        transaksiKasRows,
+        chartOfAccountsRows,
+        payrollRecordsRows,
+        produkKoperasiRows,
+        transaksiKoperasiRows,
+        riwayatStokRows,
+        keuanganKoperasiRows,
+        suratTemplatesRows,
+        arsipSuratRows,
+        pendaftarRows,
+        auditLogsRows,
+        raporRecordsRows,
+        absensiRows,
+        jurnalMengajarRows,
+        tahfizhRows,
+        bukuRows,
+        sirkulasiRows,
+        obatRows,
+        kesehatanRecordsRows,
+        bkSessionsRows,
+        bukuTamuRows,
+        inventarisRows,
+        calendarEventsRows,
+        jadwalPelajaranRows,
+        arsipJadwalRows,
+        jadwalUjianRows,
+        piketSchedulesRows,
+        pendingOrdersRows,
+        diskonRows,
+        suppliersRows,
+        pembayaranHutangRows,
+        warehousesRows,
+        stockTransfersRows,
+        digitalAssetsRows,
+        userRows,
+    ] = await Promise.all([
+        database.settings.toArray(),
+        database.santri.toArray(),
+        database.tagihan.toArray(),
+        database.pembayaran.toArray(),
+        database.saldoSantri.toArray(),
+        database.transaksiSaldo.toArray(),
+        database.transaksiKas.toArray(),
+        database.chartOfAccounts.toArray(),
+        database.payrollRecords.toArray(),
+        database.produkKoperasi.toArray(),
+        database.transaksiKoperasi.toArray(),
+        database.riwayatStok.toArray(),
+        database.keuanganKoperasi.toArray(),
+        database.suratTemplates.toArray(),
+        database.arsipSurat.toArray(),
+        database.pendaftar.toArray(),
+        database.auditLogs.toArray(),
+        database.raporRecords.toArray(),
+        database.absensi.toArray(),
+        database.jurnalMengajar.toArray(),
+        database.tahfizh.toArray(),
+        database.buku.toArray(),
+        database.sirkulasi.toArray(),
+        database.obat.toArray(),
+        database.kesehatanRecords.toArray(),
+        database.bkSessions.toArray(),
+        database.bukuTamu.toArray(),
+        database.inventaris.toArray(),
+        database.calendarEvents.toArray(),
+        database.jadwalPelajaran.toArray(),
+        database.arsipJadwal.toArray(),
+        database.jadwalUjian.toArray(),
+        database.piketSchedules.toArray(),
+        database.pendingOrders.toArray(),
+        database.diskon.toArray(),
+        database.suppliers.toArray(),
+        database.pembayaranHutang.toArray(),
+        database.warehouses.toArray(),
+        database.stockTransfers.toArray(),
+        database.digitalAssets.toArray(),
+        database.users.toArray(),
+    ]);
+
     const sanitizedSettingsRows = settingsRows.map((s) => sanitizeSettingsForExternalSync(s));
+    const publishTimestamp = new Date(nowMs).toISOString();
 
     const masterData = {
-        timestamp: new Date().toISOString(),
-        santri: await db.santri.toArray(),
-        tagihan: await db.tagihan.toArray(),
-        pembayaran: await db.pembayaran.toArray(),
-        saldoSantri: await db.saldoSantri.toArray(),
-        transaksiSaldo: await db.transaksiSaldo.toArray(),
-        transaksiKas: await db.transaksiKas.toArray(),
-        chartOfAccounts: await db.chartOfAccounts.toArray(),
-        payrollRecords: await db.payrollRecords.toArray(),
-        produkKoperasi: await db.produkKoperasi.toArray(),
-        transaksiKoperasi: await db.transaksiKoperasi.toArray(),
-        riwayatStok: await db.riwayatStok.toArray(),
-        keuanganKoperasi: await db.keuanganKoperasi.toArray(),
-        suratTemplates: await db.suratTemplates.toArray(),
-        arsipSurat: await db.arsipSurat.toArray(),
-        pendaftar: await db.pendaftar.toArray(),
-        auditLogs: await db.auditLogs.toArray(),
-        raporRecords: await db.raporRecords.toArray(),
-        absensi: await db.absensi.toArray(),
-        jurnalMengajar: await db.jurnalMengajar.toArray(),
-        tahfizh: await db.tahfizh.toArray(),
-        buku: await db.buku.toArray(),
-        sirkulasi: await db.sirkulasi.toArray(),
-        obat: await db.obat.toArray(),
-        kesehatanRecords: await db.kesehatanRecords.toArray(),
-        bkSessions: await db.bkSessions.toArray(),
-        bukuTamu: await db.bukuTamu.toArray(),
-        inventaris: await db.inventaris.toArray(),
-        calendarEvents: await db.calendarEvents.toArray(),
-        jadwalPelajaran: await db.jadwalPelajaran.toArray(),
-        arsipJadwal: await db.arsipJadwal.toArray(),
-        jadwalUjian: await db.jadwalUjian.toArray(),
-        piketSchedules: await db.piketSchedules.toArray(),
-        pendingOrders: await db.pendingOrders.toArray(),
-        diskon: await db.diskon.toArray(),
-        suppliers: await db.suppliers.toArray(),
-        pembayaranHutang: await db.pembayaranHutang.toArray(),
-        warehouses: await db.warehouses.toArray(),
-        stockTransfers: await db.stockTransfers.toArray(),
-        digitalAssets: await db.digitalAssets.toArray(),
-        settings: sanitizedSettingsRows
+        timestamp: publishTimestamp,
+        santri: santriRows,
+        tagihan: tagihanRows,
+        pembayaran: pembayaranRows,
+        saldoSantri: saldoSantriRows,
+        transaksiSaldo: transaksiSaldoRows,
+        transaksiKas: transaksiKasRows,
+        chartOfAccounts: chartOfAccountsRows,
+        payrollRecords: payrollRecordsRows,
+        produkKoperasi: produkKoperasiRows,
+        transaksiKoperasi: transaksiKoperasiRows,
+        riwayatStok: riwayatStokRows,
+        keuanganKoperasi: keuanganKoperasiRows,
+        suratTemplates: suratTemplatesRows,
+        arsipSurat: arsipSuratRows,
+        pendaftar: pendaftarRows,
+        auditLogs: auditLogsRows,
+        raporRecords: raporRecordsRows,
+        absensi: absensiRows,
+        jurnalMengajar: jurnalMengajarRows,
+        tahfizh: tahfizhRows,
+        buku: bukuRows,
+        sirkulasi: sirkulasiRows,
+        obat: obatRows,
+        kesehatanRecords: kesehatanRecordsRows,
+        bkSessions: bkSessionsRows,
+        bukuTamu: bukuTamuRows,
+        inventaris: inventarisRows,
+        calendarEvents: calendarEventsRows,
+        jadwalPelajaran: jadwalPelajaranRows,
+        arsipJadwal: arsipJadwalRows,
+        jadwalUjian: jadwalUjianRows,
+        piketSchedules: piketSchedulesRows,
+        pendingOrders: pendingOrdersRows,
+        diskon: diskonRows,
+        suppliers: suppliersRows,
+        pembayaranHutang: pembayaranHutangRows,
+        warehouses: warehousesRows,
+        stockTransfers: stockTransfersRows,
+        digitalAssets: digitalAssetsRows,
+        settings: sanitizedSettingsRows,
     };
 
     const e2eeMeta = settingsRows[0]?.e2eeConfig;
     const e2eeSyncEnabled = Boolean(e2eeMeta?.enabled && e2eeMeta?.modules?.sync);
 
     const masterConfig = {
-        timestamp: new Date().toISOString(),
-        users: (await db.users.toArray()).map((u) => sanitizeUserForExternalSync(u, e2eeSyncEnabled)),
-        settings: sanitizedSettingsRows
+        timestamp: publishTimestamp,
+        users: userRows.map((u) => sanitizeUserForExternalSync(u, e2eeSyncEnabled)),
+        settings: sanitizedSettingsRows,
     };
 
-    // UPDATE: Compress Data (and encrypt if E2EE sync enabled) before Upload
     const compressOpts = e2eeSyncEnabled ? { attachPublicE2eeMeta: e2eeMeta } : undefined;
-    const compressedMaster = await compressData(masterData, compressOpts);
-    const compressedConfig = await compressData(masterConfig, compressOpts);
+    const compressedMaster = await compressData(masterData, compressOpts, database);
+    const compressedConfig = await compressData(masterConfig, compressOpts, database);
 
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        await fetchWithRetry('https://content.dropboxapi.com/2/files/upload', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Dropbox-API-Arg': JSON.stringify({ path: `${CLOUD_ROOT}/${MASTER_FILENAME}`, mode: 'overwrite', mute: true }),
-                'Content-Type': 'application/octet-stream'
-            },
-            body: compressedMaster
-        });
-        await fetchWithRetry('https://content.dropboxapi.com/2/files/upload', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Dropbox-API-Arg': JSON.stringify({ path: `${CLOUD_ROOT}/${MASTER_CONFIG_FILENAME}`, mode: 'overwrite', mute: true }),
-                'Content-Type': 'application/octet-stream'
-            },
-            body: compressedConfig
-        });
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        await ensureWebDAVFolders(client);
-        await client.putFileContents(`${CLOUD_ROOT}/${MASTER_FILENAME}`, compressedMaster);
-        await client.putFileContents(`${CLOUD_ROOT}/${MASTER_CONFIG_FILENAME}`, compressedConfig);
+    const masterPath = `${CLOUD_ROOT}/${MASTER_FILENAME}`;
+    const configPath = `${CLOUD_ROOT}/${MASTER_CONFIG_FILENAME}`;
+
+    // Optimistic concurrency control (Bagian 6.2)
+    // Jika tidak memiliki ETag/rev, tapi pernah mencatat masterVersionTimestamp, cek file remote terlebih dahulu.
+    if (!config.masterVersionTag && config.masterVersionTimestamp) {
+        const remoteMaster = await adapter.getFile(masterPath);
+        if (remoteMaster) {
+            if (remoteMaster.etag) {
+                throw new MasterVersionConflictError('Master di cloud berubah, tarik dan proses inbox dulu.');
+            }
+            const parsedRemote = await decompressData(remoteMaster.bytes, undefined, { rejectPlaintext: false });
+            const remoteTs = Date.parse(parsedRemote?.timestamp || '') || 0;
+            const localKnownTs = Date.parse(config.masterVersionTimestamp) || 0;
+            if (remoteTs > localKnownTs) {
+                throw new MasterVersionConflictError('Master di cloud berubah, tarik dan proses inbox dulu.');
+            }
+        }
     }
-    
-    return { timestamp: masterData.timestamp };
+
+    const masterPutRes = await adapter.putFile(masterPath, new Uint8Array(compressedMaster), {
+        overwrite: true,
+        ifMatch: config.masterVersionTag || undefined,
+    });
+    await adapter.putFile(configPath, new Uint8Array(compressedConfig), {
+        overwrite: true,
+    });
+
+    return {
+        timestamp: masterData.timestamp,
+        masterVersionTag: masterPutRes.etag,
+    };
 };
 
-export const acceptAndReencryptMasterFromCloud = async (config: CloudSyncConfig) => {
+export const acceptAndReencryptMasterFromCloud = async (config: CloudSyncConfig, deps?: SyncServiceDeps) => {
+    assertHubSpokeDataSyncSupported(config?.provider);
+    const database = getDb(deps);
     await ensureDeviceVaultHydrated();
-    const settingsRows = await db.settings.toArray();
+    const settingsRows = await database.settings.toArray();
     const cfg = settingsRows[0]?.e2eeConfig;
     if (cfg?.enabled && !isDeviceUnlockedForConfig(cfg)) {
         throw new Error('E2EE_LOCKED: Buka kunci Master Password E2EE terlebih dahulu sebelum menerima & mengenkripsi ulang data.');
     }
-    const merged = await downloadAndMergeMaster(config, { allowPlaintext: true });
+    const merged = await downloadAndMergeMaster(config, { allowPlaintext: true }, deps);
     if (merged.status === 'merged') {
-        await publishMasterData(config);
+        const rePublish = await publishMasterData(
+            {
+                ...config,
+                masterVersionTag: merged.masterVersionTag ?? config.masterVersionTag,
+                masterVersionTimestamp: merged.timestamp ?? config.masterVersionTimestamp,
+            },
+            deps
+        );
+        return {
+            ...merged,
+            masterVersionTag: rePublish.masterVersionTag ?? merged.masterVersionTag,
+            timestamp: rePublish.timestamp,
+        };
     }
     return merged;
 };
 
 export const updateAccountFromCloud = async (
     config: CloudSyncConfig,
-    options?: { allowPlaintext?: boolean }
+    options?: { allowPlaintext?: boolean },
+    deps?: SyncServiceDeps
 ) => {
+    const validProvider = assertAnyDataSyncSupported(config?.provider);
+    const database = getDb(deps);
     let data: any = null;
-    const rejectPlaintext = (await isSyncE2eeActive()) && !options?.allowPlaintext;
-    
+    const rejectPlaintext = (await isSyncE2eeActive(database)) && !options?.allowPlaintext;
+
     const handleLockedWithMeta = async (meta?: E2eeConfig) => {
-        await syncLockedE2eeMetaToLocal(meta);
-        throw new Error('E2EE_LOCKED: Konfigurasi E2EE telah dimuat ke perangkat ini. Silakan masukkan Master Password E2EE pada banner/Pengaturan > User & Keamanan lalu ulangi sync.');
+        await syncLockedE2eeMetaToLocal(meta, database);
+        throw new Error(
+            'E2EE_LOCKED: Konfigurasi E2EE telah dimuat ke perangkat ini. Silakan masukkan Master Password E2EE pada banner/Pengaturan > User & Keamanan lalu ulangi sync.'
+        );
     };
 
-    if (config.provider === 'firebase') {
+    if (validProvider === 'firebase') {
         const tenantId = config.firebasePairedTenantId;
-        if (!tenantId) throw new Error("Tenant ID tidak ditemukan. Harap hubungkan Firebase terlebih dahulu.");
-        
+        if (!tenantId) throw new Error('Tenant ID tidak ditemukan. Harap hubungkan Firebase terlebih dahulu.');
+
         const { db: fdb, collection, getDocs, query, doc, getDoc } = await import('../firebase');
         const path = `tenants/${tenantId}/users`;
         const q = query(collection(fdb, path));
         const snapshot = await getDocs(q);
-        const rawUserDocs = snapshot.docs.map(d => ({ id: d.id, data: d.data() }));
+        const rawUserDocs = snapshot.docs.map((d) => ({ id: d.id, data: d.data() }));
 
         let rawSettingsDoc: any = null;
         try {
@@ -1256,7 +1304,7 @@ export const updateAccountFromCloud = async (
                 rawSettingsDoc = settingsSnap.data();
             }
         } catch (sErr) {
-            console.warn("Could not fetch remote settings during updateAccountFromCloud:", sErr);
+            console.warn('Could not fetch remote settings during updateAccountFromCloud:', sErr);
         }
 
         const { decryptAnyEnvelope } = await import('./e2eeService');
@@ -1303,31 +1351,50 @@ export const updateAccountFromCloud = async (
             users: decryptedUsers.length > 0 ? decryptedUsers : undefined,
             settings: rawSettingsDoc ? [rawSettingsDoc] : undefined,
         };
-    } else if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        const response = await fetchWithRetry('https://content.dropboxapi.com/2/files/download', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Dropbox-API-Arg': JSON.stringify({ path: `${CLOUD_ROOT}/${MASTER_CONFIG_FILENAME}` })
-            }
-        });
-        
-        const buffer = await response.arrayBuffer();
-        data = await decompressData(buffer, handleLockedWithMeta, { rejectPlaintext });
-
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        if (!(await client.exists(`${CLOUD_ROOT}/${MASTER_CONFIG_FILENAME}`))) {
-            throw new Error("File konfigurasi akun tidak ditemukan di server WebDAV.");
+    } else if (validProvider === 'cloudflare_d1') {
+        const { D1RecordStoreAdapter } = await import('./syncProviders/d1Adapter');
+        const { pullRecordStoreChanges } = await import('./recordStoreSync');
+        const adapter = D1RecordStoreAdapter.fromCloudConfig(config);
+        const who = await adapter.whoami();
+        if (who.role === 'staff' || who.role === 'viewer') {
+            throw new Error(
+                `Perangkat dengan role "${who.role}" tidak mengunduh tabel pengguna lokal. Gunakan tombol "Masuk dengan Kunci Perangkat D1".`
+            );
         }
-        const contents = await client.getFileContents(`${CLOUD_ROOT}/${MASTER_CONFIG_FILENAME}`);
-        data = await decompressData(contents as any, handleLockedWithMeta, { rejectPlaintext });
+        await pullRecordStoreChanges(adapter, {
+            tenantId: config.d1TenantId || who.tenantId || 'default',
+            role: who.role,
+            database,
+        });
+        return true;
+    } else if (validProvider === 'supabase') {
+        const { SupabaseRecordStoreAdapter } = await import('./syncProviders/supabaseAdapter');
+        const { pullRecordStoreChanges } = await import('./recordStoreSync');
+        const adapter = SupabaseRecordStoreAdapter.fromCloudConfig(config);
+        const who = await adapter.whoami();
+        if (who.role === 'staff' || who.role === 'viewer') {
+            throw new Error(
+                `Perangkat dengan role "${who.role}" tidak mengunduh tabel pengguna lokal. Gunakan login akun Supabase.`
+            );
+        }
+        await pullRecordStoreChanges(adapter, {
+            tenantId: config.supabasePairedTenantId || who.tenantId || 'default',
+            role: who.role,
+            database,
+        });
+        return true;
+    } else {
+        const adapter = resolveFileStoreAdapter(config, deps);
+        const configFile = await adapter.getFile(`${CLOUD_ROOT}/${MASTER_CONFIG_FILENAME}`);
+        if (!configFile) {
+            throw new Error('File konfigurasi akun tidak ditemukan di Cloud Storage.');
+        }
+        data = await decompressData(configFile.bytes, handleLockedWithMeta, { rejectPlaintext });
     }
 
     if (data) {
         if (data.users) {
-            const existingUsers = await db.users.toArray();
+            const existingUsers = await database.users.toArray();
             const existingById = new Map(existingUsers.map((u) => [u.id, u]));
             const existingByUsername = new Map(existingUsers.map((u) => [String(u.username || '').toLowerCase(), u]));
             const normalizedUsers = (data.users as any[]).map((rawUser) => {
@@ -1337,15 +1404,15 @@ export const updateAccountFromCloud = async (
                 const migrated = migrateUserPermissions(rawUser as any).user;
                 return mergeSyncedUserCredentials(migrated, localMatch);
             });
-            await db.users.clear();
-            await db.users.bulkPut(normalizedUsers);
+            await database.users.clear();
+            await database.users.bulkPut(normalizedUsers);
         }
         if (data.settings && data.settings.length > 0) {
-            const localSettings = await db.settings.toArray();
+            const localSettings = await database.settings.toArray();
             const cloudSettings = data.settings[0];
-            
+
             if (localSettings.length > 0) {
-                const { id, ...rest } = cloudSettings;
+                const { id: _id, ...rest } = cloudSettings;
                 const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, localSettings[0], mergePortalConfig);
                 if (!mergedSettings.cloudSyncConfig?.firebasePairedTenantId && config.firebasePairedTenantId) {
                     mergedSettings.cloudSyncConfig = {
@@ -1354,53 +1421,32 @@ export const updateAccountFromCloud = async (
                         provider: mergedSettings.cloudSyncConfig?.provider || config.provider || 'firebase',
                     };
                 }
-                await db.settings.update(localSettings[0].id!, mergedSettings);
+                await database.settings.update(localSettings[0].id!, mergedSettings);
             } else {
-                await db.settings.add(cloudSettings);
+                await database.settings.add(cloudSettings);
             }
         }
     }
     return true;
 };
 
-export const deleteInboxFile = async (config: CloudSyncConfig, path: string) => {
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        await fetchWithRetry('https://api.dropboxapi.com/2/files/delete_v2', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ path })
-        });
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        await client.deleteFile(path);
-    }
+export const deleteInboxFile = async (config: CloudSyncConfig, path: string, deps?: SyncServiceDeps) => {
+    const adapter = resolveFileStoreAdapter(config, deps);
+    await adapter.deleteFile(path);
 };
 
-export const deleteMultipleInboxFiles = async (config: CloudSyncConfig, paths: string[]) => {
+export const deleteMultipleInboxFiles = async (config: CloudSyncConfig, paths: string[], deps?: SyncServiceDeps) => {
+    const adapter = resolveFileStoreAdapter(config, deps);
     if (paths.length === 0) return;
-    if (config.provider === 'dropbox') {
-        const token = await getValidDropboxToken(config);
-        const entries = paths.map(path => ({ path }));
-        await fetchWithRetry('https://api.dropboxapi.com/2/files/delete_batch', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ entries })
-        });
-    } else if (config.provider === 'webdav') {
-        const client = getWebDAVClient(config);
-        for (const path of paths) {
-            try {
-                await client.deleteFile(path);
-            } catch (e) {
-                console.warn(`Failed to delete ${path}`, e);
-            }
+    if (adapter.deleteMany) {
+        await adapter.deleteMany(paths);
+        return;
+    }
+    for (const path of paths) {
+        try {
+            await adapter.deleteFile(path);
+        } catch (e) {
+            console.warn(`Failed to delete ${path}`, e);
         }
     }
 };

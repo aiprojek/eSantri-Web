@@ -4,9 +4,17 @@ import { migrateUserPermissions } from './permissionMigrationService';
 import { setAuditSyncMute } from './logService';
 import { encodePortalKey, mergePortalConfig } from './portalGasService';
 import { isFirebaseClientConfigReady } from '../firebaseApp';
-import { computePublicKeyFingerprint, decryptAnyEnvelope, E2EE_CHANGED_EVENT, encryptObjectSym, ensureDeviceVaultHydrated, isDeviceUnlockedForConfig, isE2eeEnvelope, tryParseE2eeEnvelope } from './e2eeService';
+import { computePublicKeyFingerprint, E2EE_CHANGED_EVENT, ensureDeviceVaultHydrated, isDeviceUnlockedForConfig, tryParseE2eeEnvelope } from './e2eeService';
+import { unwrapSyncRecordEnvelope, wrapSyncRecordWithE2ee } from './syncRecordEnvelope';
+import { autoReconcilePostSyncLedger, runPostSyncLedgerAudit } from './ledgerReconciliationService';
 import { sanitizePendaftar } from '../utils/sanitizePendaftar';
 import { mergeSyncedUserCredentials, sanitizeUserForExternalSync } from './authService';
+import {
+    extractAuditLogEntries,
+    isAuditLogBundle,
+    packAuditLogBundles,
+    resolveAuditLogSyncIntervalMs,
+} from './auditLogBatchUtils';
 import {
     mergeSettingsPreservingLocalSecrets,
     sanitizePortalConfigForPublic,
@@ -99,8 +107,23 @@ let registeredHooks: HookRegistryItem[] = [];
 let currentSyncSession = 0;
 let activeRoleDetails: ResolvedMemberRoleDetails | null = null;
 let activeSyncTenantId: string | null = null;
+let realtimeLedgerAuditTimer: ReturnType<typeof setTimeout> | null = null;
+let activeAuditIntervalMs = 0;
+let fbAuditFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let isFlushingFbAudit = false;
+
+const LEDGER_AUDIT_TABLES = new Set(['saldoSantri', 'transaksiSaldo', 'produkKoperasi', 'riwayatStok']);
+
+const scheduleRealtimeLedgerAudit = () => {
+    if (realtimeLedgerAuditTimer) clearTimeout(realtimeLedgerAuditTimer);
+    realtimeLedgerAuditTimer = setTimeout(() => {
+        realtimeLedgerAuditTimer = null;
+        void autoReconcilePostSyncLedger(db).catch(() => undefined);
+    }, 600);
+};
 
 export const ESANTRI_FB_RUNTIME_ROLE_CHANGED_EVENT = 'esantri:fb-runtime-role-changed';
+export const ESANTRI_FB_AUDIT_PENDING_CHANGED_EVENT = 'esantri:fb-audit-pending-changed';
 
 const isSettingsCloudConfigOnlyUpdate = (mods: any): boolean => {
     if (!mods || typeof mods !== 'object') return false;
@@ -280,6 +303,240 @@ const enqueuePendingFbOp = (tenantId: string, op: 'upsert' | 'delete', tableName
     writePendingFbQueueMap(map);
 };
 
+const ESANTRI_FB_AUDIT_BATCH_KEY = 'esantri_fb_audit_batch_v1';
+
+interface PendingFbAuditBucket {
+    docIds: Record<string, true>;
+    firstQueuedAt: number;
+}
+
+const emitFbAuditPendingChanged = () => {
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(ESANTRI_FB_AUDIT_PENDING_CHANGED_EVENT));
+    }
+};
+
+const readPendingFbAuditMap = (): Record<string, PendingFbAuditBucket> => {
+    try {
+        const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(ESANTRI_FB_AUDIT_BATCH_KEY) : null;
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+};
+
+const writePendingFbAuditMap = (map: Record<string, PendingFbAuditBucket>) => {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        const cleanEntries = Object.entries(map).filter(
+            ([, bucket]) => bucket && Object.keys(bucket.docIds || {}).length > 0
+        );
+        if (cleanEntries.length === 0) {
+            localStorage.removeItem(ESANTRI_FB_AUDIT_BATCH_KEY);
+        } else {
+            localStorage.setItem(ESANTRI_FB_AUDIT_BATCH_KEY, JSON.stringify(Object.fromEntries(cleanEntries)));
+        }
+    } catch {
+        // ignore quota errors
+    } finally {
+        emitFbAuditPendingChanged();
+    }
+};
+
+export const getFirebasePendingAuditCount = (tenantId?: string): number => {
+    const map = readPendingFbAuditMap();
+    if (tenantId) {
+        return Object.keys(map[tenantId]?.docIds || {}).length;
+    }
+    return Object.values(map).reduce((sum, bucket) => sum + Object.keys(bucket?.docIds || {}).length, 0);
+};
+
+const enqueuePendingFbAuditLog = (tenantId: string, docId: string) => {
+    if (!tenantId || !docId) return;
+    const map = readPendingFbAuditMap();
+    const existing = map[tenantId];
+    const bucket: PendingFbAuditBucket = existing
+        ? {
+              docIds: { ...(existing.docIds || {}), [docId]: true },
+              firstQueuedAt: Number.isFinite(existing.firstQueuedAt) && existing.firstQueuedAt > 0
+                  ? existing.firstQueuedAt
+                  : Date.now(),
+          }
+        : {
+              docIds: { [docId]: true },
+              firstQueuedAt: Date.now(),
+          };
+    map[tenantId] = bucket;
+    writePendingFbAuditMap(map);
+};
+
+const removePendingFbAuditIds = (tenantId: string, idsToRemove: string[]) => {
+    if (!tenantId || idsToRemove.length === 0) return;
+    const map = readPendingFbAuditMap();
+    const bucket = map[tenantId];
+    if (!bucket?.docIds) return;
+    const nextIds = { ...bucket.docIds };
+    for (const id of idsToRemove) {
+        delete nextIds[id];
+    }
+    if (Object.keys(nextIds).length === 0) {
+        delete map[tenantId];
+    } else {
+        map[tenantId] = {
+            docIds: nextIds,
+            firstQueuedAt: bucket.firstQueuedAt || Date.now(),
+        };
+    }
+    writePendingFbAuditMap(map);
+};
+
+const clearFbAuditTimer = () => {
+    if (fbAuditFlushTimer) {
+        clearTimeout(fbAuditFlushTimer);
+        fbAuditFlushTimer = null;
+    }
+};
+
+const scheduleFbAuditTimer = (tenantId: string) => {
+    clearFbAuditTimer();
+    if (activeAuditIntervalMs <= 0 || !activeSyncTenantId || activeSyncTenantId !== tenantId) {
+        return;
+    }
+    const bucket = readPendingFbAuditMap()[tenantId];
+    const pendingCount = Object.keys(bucket?.docIds || {}).length;
+    if (pendingCount === 0) return;
+    const firstAt = bucket?.firstQueuedAt || Date.now();
+    const dueAt = firstAt + activeAuditIntervalMs;
+    const delay = Math.max(50, dueAt - Date.now());
+    fbAuditFlushTimer = setTimeout(() => {
+        fbAuditFlushTimer = null;
+        void flushPendingFirebaseAuditBatch(tenantId).catch(() => undefined);
+    }, delay);
+};
+
+const refreshFirebaseAuditIntervalFromSettings = async (tenantId: string): Promise<void> => {
+    try {
+        const rows = await db.settings.toArray();
+        activeAuditIntervalMs = resolveAuditLogSyncIntervalMs(rows[0]?.cloudSyncConfig);
+        if (activeSyncTenantId !== tenantId) return;
+        const count = getFirebasePendingAuditCount(tenantId);
+        if (count === 0) {
+            clearFbAuditTimer();
+            return;
+        }
+        if (activeAuditIntervalMs <= 0) {
+            clearFbAuditTimer();
+            await flushPendingFirebaseAuditBatch(tenantId).catch(() => undefined);
+        } else {
+            scheduleFbAuditTimer(tenantId);
+        }
+    } catch {
+        // ignore transient settings read failures
+    }
+};
+
+export const flushPendingFirebaseAuditBatch = async (
+    tenantId: string,
+    roleDetailsOverride?: ResolvedMemberRoleDetails
+): Promise<{ flushedCount: number; bundleCount: number }> => {
+    if (!tenantId || isFlushingFbAudit) {
+        return { flushedCount: 0, bundleCount: 0 };
+    }
+    const map = readPendingFbAuditMap();
+    const bucket = map[tenantId];
+    const queuedIds = Object.keys(bucket?.docIds || {});
+    if (queuedIds.length === 0) {
+        return { flushedCount: 0, bundleCount: 0 };
+    }
+
+    const roleDetails = roleDetailsOverride || (await getEffectiveRoleDetails(tenantId));
+    if (
+        roleDetails.readFailed ||
+        roleDetails.isRevoked ||
+        isFirebasePushBlocked() ||
+        !canRoleWriteTable(roleDetails.role, 'auditLogs', 'create')
+    ) {
+        return { flushedCount: 0, bundleCount: 0 };
+    }
+
+    await ensureDeviceVaultHydrated();
+    const e2eeCfg = await getLocalSyncE2eeConfig();
+    if (e2eeCfg && !isDeviceUnlockedForConfig(e2eeCfg)) {
+        return { flushedCount: 0, bundleCount: 0 };
+    }
+
+    isFlushingFbAudit = true;
+    clearFbAuditTimer();
+    let flushedCount = 0;
+    let bundleCount = 0;
+    try {
+        const rows = await db.auditLogs.bulkGet(queuedIds);
+        const foundLogs: any[] = [];
+        const missingIds: string[] = [];
+        queuedIds.forEach((id, idx) => {
+            const row = rows[idx];
+            if (row && row.id) {
+                foundLogs.push(row);
+            } else {
+                missingIds.push(id);
+            }
+        });
+        if (missingIds.length > 0) {
+            removePendingFbAuditIds(tenantId, missingIds);
+        }
+        if (foundLogs.length === 0) {
+            return { flushedCount: 0, bundleCount: 0 };
+        }
+
+        const bundles = packAuditLogBundles(foundLogs);
+        for (const { bundle, sourceIds } of bundles) {
+            const docPath = `tenants/${tenantId}/auditLogs`;
+            try {
+                const prepared = await prepareFirestoreDocForPush('auditLogs', bundle, bundle.id);
+                await setDoc(doc(fdb, docPath, bundle.id), prepared, { merge: false });
+                removePendingFbAuditIds(tenantId, sourceIds);
+                flushedCount += sourceIds.length;
+                bundleCount += 1;
+            } catch (err) {
+                if ((err as Error)?.message?.includes('E2EE_LOCKED')) {
+                    break;
+                }
+                if (isFirestorePermissionDenied(err)) {
+                    recordFirebaseSyncNotice(
+                        'write:auditLogs:bundle-denied',
+                        'auditLogs',
+                        `Pengiriman batch log audit ditolak aturan Firestore (permission-denied) untuk role "${roleDetails.role}".`,
+                        'warning'
+                    );
+                    removePendingFbAuditIds(tenantId, sourceIds);
+                    continue;
+                }
+                console.warn('Gagal mengirim batch log audit ke Firebase (akan dicoba ulang):', err);
+            }
+        }
+        return { flushedCount, bundleCount };
+    } finally {
+        isFlushingFbAudit = false;
+        if (activeSyncTenantId === tenantId && getFirebasePendingAuditCount(tenantId) > 0 && activeAuditIntervalMs > 0) {
+            scheduleFbAuditTimer(tenantId);
+        }
+    }
+};
+
+export const flushActiveFirebaseAuditLogs = async (): Promise<void> => {
+    if (!isFirebaseClientConfigReady) return;
+    if (activeSyncTenantId) {
+        await flushPendingFirebaseAuditBatch(activeSyncTenantId).catch(() => undefined);
+        return;
+    }
+    const tenantIds = Object.keys(readPendingFbAuditMap());
+    for (const tid of tenantIds) {
+        await flushPendingFirebaseAuditBatch(tid).catch(() => undefined);
+    }
+};
+
 const flushPendingFbE2eeQueue = async (
     tenantId: string,
     roleDetailsOverride?: ResolvedMemberRoleDetails
@@ -391,31 +648,12 @@ const prepareFirestoreDocForPush = async (tableName: string, payload: any, docId
     }
 
     const resolvedDocId = docId || (tableName === 'settings' ? 'main' : (payload?.id ?? payload?.santriId)?.toString());
-    const envelope = await encryptObjectSym(
-        safePayload,
-        e2eeCfg,
-        `fs-${tableName}`,
-        resolvedDocId ? { docId: String(resolvedDocId) } : undefined
-    );
-    if (tableName === 'settings') {
-        return sanitizeForFirestore({
-            id: 'main',
-            lastModified: payload.lastModified || Date.now(),
-            e2eeConfig: e2eeCfg,
-            ...envelope,
-        });
-    }
-
-    const topMeta: Record<string, any> = {
-        lastModified: payload.lastModified || Date.now(),
-        ...envelope,
-    };
-    if (tableName === 'saldoSantri' && payload.santriId !== undefined) {
-        topMeta.santriId = payload.santriId;
-    } else if (payload.id !== undefined) {
-        topMeta.id = payload.id;
-    }
-    return sanitizeForFirestore(topMeta);
+    const wrapped = await wrapSyncRecordWithE2ee(safePayload, e2eeCfg, {
+        context: `fs-${tableName}`,
+        docId: resolvedDocId ? String(resolvedDocId) : undefined,
+        includePublicSettingsMeta: tableName === 'settings',
+    });
+    return sanitizeForFirestore(wrapped);
 };
 
 export type FirestoreUnwrapResult =
@@ -427,64 +665,40 @@ export const unwrapFirestoreDocFromCloud = async (
     rawData: any,
     aadCheck?: { expectedContext?: string; expectedDocId?: string; rejectPlaintext?: boolean }
 ): Promise<FirestoreUnwrapResult> => {
-    if (isE2eeEnvelope(rawData)) {
-        try {
-            const decrypted = await decryptAnyEnvelope(
-                rawData,
-                rawData.mode === 'hybrid_rsa' ? { expectedContext: 'psb' } : aadCheck
-            );
-            return { ok: true, data: decrypted };
-        } catch {
-            return {
-                ok: false,
-                locked: true,
-                e2eeConfig: (rawData as any)?.e2eeConfig,
-            };
-        }
-    }
-
     // Dekripsi hybrid biodata PSB publik (__e2ee_bio di dalam customData) bila berasal dari Portal PSB Firebase
     if (rawData && typeof rawData.customData === 'string' && rawData.customData.includes('__e2ee_bio')) {
         try {
             const parsedCustom = JSON.parse(rawData.customData);
             const env = tryParseE2eeEnvelope(parsedCustom?.__e2ee_bio);
             if (env) {
-                try {
-                    const bio = await decryptAnyEnvelope<Record<string, any>>(env, { expectedContext: 'psb' });
-                    const { __e2ee_bio: _removed, ...restCustom } = parsedCustom;
-                    const mergedCustom: Record<string, any> = { ...restCustom };
-                    const topKeys = new Set(Object.keys(rawData));
-                    for (const [bk, bv] of Object.entries(bio || {})) {
-                        if (!topKeys.has(bk) && mergedCustom[bk] === undefined && bk !== 'namaLengkap' && bk !== 'nomorRegistrasi') {
-                            mergedCustom[bk] = bv;
-                        }
-                    }
-                    return {
-                        ok: true,
-                        data: {
-                            ...rawData,
-                            ...bio,
-                            customData: JSON.stringify(mergedCustom),
-                        },
-                    };
-                } catch {
+                const unwrappedBio = await unwrapSyncRecordEnvelope(env, { expectedContext: 'psb' });
+                if (!unwrappedBio.ok) {
                     return { ok: false, locked: true };
                 }
+                const bio = unwrappedBio.data as Record<string, any>;
+                const { __e2ee_bio: _removed, ...restCustom } = parsedCustom;
+                const mergedCustom: Record<string, any> = { ...restCustom };
+                const topKeys = new Set(Object.keys(rawData));
+                for (const [bk, bv] of Object.entries(bio || {})) {
+                    if (!topKeys.has(bk) && mergedCustom[bk] === undefined && bk !== 'namaLengkap' && bk !== 'nomorRegistrasi') {
+                        mergedCustom[bk] = bv;
+                    }
+                }
+                return {
+                    ok: true,
+                    data: {
+                        ...rawData,
+                        ...bio,
+                        customData: JSON.stringify(mergedCustom),
+                    },
+                };
             }
         } catch {
-            // Biarkan lanjut ke pemeriksaan plaintext di bawah jika JSON tidak valid
+            // Biarkan lanjut ke unwrap standar di bawah jika JSON tidak valid
         }
     }
 
-    if (aadCheck?.rejectPlaintext) {
-        return {
-            ok: false,
-            plaintextRejected: true,
-            rawData,
-        };
-    }
-
-    return { ok: true, data: rawData };
+    return await unwrapSyncRecordEnvelope(rawData, aadCheck);
 };
 
 const syncLockedE2eeMetaToLocal = async (meta?: E2eeConfig) => {
@@ -653,6 +867,10 @@ export const startFirebaseSync = (tenantId: string) => {
         activeRoleDetails = roleDetails;
         activeSyncTenantId = actualId;
 
+        const initialSettingsRows = await db.settings.toArray().catch(() => []);
+        if (sessionToken !== currentSyncSession) return;
+        activeAuditIntervalMs = resolveAuditLogSyncIntervalMs(initialSettingsRows[0]?.cloudSyncConfig);
+
         const isViewer = roleDetails.role === 'viewer' && !roleDetails.readFailed && !roleDetails.isRevoked;
         const pushBlocked = roleDetails.readFailed || roleDetails.isRevoked || roleDetails.role === 'viewer';
 
@@ -692,24 +910,60 @@ export const startFirebaseSync = (tenantId: string) => {
             const onE2eeUnlock = async () => {
                 if (sessionToken !== currentSyncSession) return;
                 const needsFlush = !pushBlocked && hasPendingFbOps(actualId);
-                if (!hadLockedDocs && !needsFlush) return;
+                const auditBucket = readPendingFbAuditMap()[actualId];
+                const hasDueAudit =
+                    !pushBlocked &&
+                    Boolean(auditBucket && Object.keys(auditBucket.docIds || {}).length > 0) &&
+                    (activeAuditIntervalMs <= 0 || Date.now() - (auditBucket?.firstQueuedAt || 0) >= activeAuditIntervalMs);
+                if (!hadLockedDocs && !needsFlush && !hasDueAudit) return;
                 const rows = await db.settings.toArray();
                 const activeCfg = rows[0]?.e2eeConfig;
                 if (!activeCfg?.enabled || isDeviceUnlockedForConfig(activeCfg)) {
                     hadLockedDocs = false;
                     if (!pushBlocked) {
                         await flushPendingFbE2eeQueue(actualId, roleDetails).catch(() => {});
+                        if (hasDueAudit) {
+                            await flushPendingFirebaseAuditBatch(actualId, roleDetails).catch(() => {});
+                        }
                     }
                     await downloadAllFromFirebase(actualId).catch(() => {});
                 }
             };
             window.addEventListener(E2EE_CHANGED_EVENT, onE2eeUnlock);
             unsubscribers.push(() => window.removeEventListener(E2EE_CHANGED_EVENT, onE2eeUnlock));
+
+            const handlePageHide = () => {
+                if (sessionToken !== currentSyncSession || pushBlocked) return;
+                if (getFirebasePendingAuditCount(actualId) > 0) {
+                    void flushPendingFirebaseAuditBatch(actualId, roleDetails).catch(() => {});
+                }
+            };
+            const handleVisibilityChange = () => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                    handlePageHide();
+                }
+            };
+            if (typeof document !== 'undefined') {
+                document.addEventListener('visibilitychange', handleVisibilityChange);
+                unsubscribers.push(() => document.removeEventListener('visibilitychange', handleVisibilityChange));
+            }
+            window.addEventListener('pagehide', handlePageHide);
+            unsubscribers.push(() => window.removeEventListener('pagehide', handlePageHide));
         }
 
         if (!pushBlocked && hasPendingFbOps(actualId)) {
             await flushPendingFbE2eeQueue(actualId, roleDetails).catch(() => {});
             if (sessionToken !== currentSyncSession) return;
+        }
+
+        if (!pushBlocked && getFirebasePendingAuditCount(actualId) > 0) {
+            const auditBucket = readPendingFbAuditMap()[actualId];
+            if (activeAuditIntervalMs <= 0 || Date.now() - (auditBucket?.firstQueuedAt || 0) >= activeAuditIntervalMs) {
+                await flushPendingFirebaseAuditBatch(actualId, roleDetails).catch(() => {});
+                if (sessionToken !== currentSyncSession) return;
+            } else {
+                scheduleFbAuditTimer(actualId);
+            }
         }
 
         // Pantau perubahan role / pencabutan akses secara runtime pada memberLinks/{uid}
@@ -905,6 +1159,7 @@ export const startFirebaseSync = (tenantId: string) => {
                                     } else {
                                         await db.settings.add(result);
                                     }
+                                    void refreshFirebaseAuditIntervalFromSettings(actualId);
                                 }
                             }
                         } else {
@@ -915,7 +1170,29 @@ export const startFirebaseSync = (tenantId: string) => {
                                 const data = change.doc.data();
                                 if (change.type === 'added' || change.type === 'modified') {
                                     const result = await processDoc(data, change.doc.id);
-                                    if (result) batch.push(result);
+                                    if (result) {
+                                        if (tableName === 'auditLogs' && isAuditLogBundle(result)) {
+                                            const entries = extractAuditLogEntries(result);
+                                            if (entries.length > 0) {
+                                                const entryIds = entries.map((e) => e.id).filter(Boolean);
+                                                const existingRows = entryIds.length > 0
+                                                    ? await db.auditLogs.bulkGet(entryIds)
+                                                    : [];
+                                                const existingMap = new Map<string, any>();
+                                                existingRows.forEach((row) => {
+                                                    if (row?.id) existingMap.set(row.id, row);
+                                                });
+                                                for (const entry of entries) {
+                                                    const localEntry = existingMap.get(entry.id);
+                                                    if (!localEntry || getTime(entry.lastModified) > getTime(localEntry.lastModified)) {
+                                                        batch.push(entry);
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            batch.push(result);
+                                        }
+                                    }
                                 } else if (change.type === 'removed') {
                                     const rawDelId = data?.id ?? data?.santriId ?? change.doc.id;
                                     const delTargetId = isNum && rawDelId !== undefined && !isNaN(Number(rawDelId)) ? Number(rawDelId) : rawDelId;
@@ -925,6 +1202,9 @@ export const startFirebaseSync = (tenantId: string) => {
 
                             if (batch.length > 0) await (db as any)[tableName].bulkPut(batch);
                             if (idsToDelete.length > 0) await (db as any)[tableName].bulkDelete(idsToDelete);
+                            if ((batch.length > 0 || idsToDelete.length > 0) && LEDGER_AUDIT_TABLES.has(tableName)) {
+                                scheduleRealtimeLedgerAudit();
+                            }
                         }
                     } finally {
                         endCloudSync();
@@ -1000,6 +1280,17 @@ export const startFirebaseSync = (tenantId: string) => {
                         ...(normalizedKey !== undefined && tableName !== 'saldoSantri' ? { id: normalizedKey } : {}),
                         ...(tableName === 'saldoSantri' && normalizedKey !== undefined ? { santriId: normalizedKey } : {})
                     };
+                    if (tableName === 'settings') {
+                        setTimeout(() => void refreshFirebaseAuditIntervalFromSettings(actualId), 0);
+                    }
+                    if (tableName === 'auditLogs' && activeAuditIntervalMs > 0) {
+                        const auditId = payload.id ? String(payload.id) : '';
+                        if (auditId) {
+                            enqueuePendingFbAuditLog(actualId, auditId);
+                            scheduleFbAuditTimer(actualId);
+                            return;
+                        }
+                    }
                     void syncLocalToFirebase(actualId, tableName, payload, 'create');
                 };
 
@@ -1022,6 +1313,9 @@ export const startFirebaseSync = (tenantId: string) => {
             };
             const updatingHook = (mods: any, primKey: any, obj: any) => {
                 if (isSyncingFromCloud) return;
+                if (tableName === 'settings') {
+                    setTimeout(() => void refreshFirebaseAuditIntervalFromSettings(actualId), 0);
+                }
                 if (tableName === 'settings' && isSettingsCloudConfigOnlyUpdate(mods)) return;
                 guardViewerOrBlocked('update', mods);
                 if (!canRoleWriteTable(roleDetails.role, tableName, 'update')) {
@@ -1207,6 +1501,13 @@ export const downloadAllFromFirebase = async (tenantId: string) => {
                     }
                     clearQuarantineKeyIfPresent(tableName, String(_docId));
                     const item = unwrapped.data;
+                    if (tableName === 'auditLogs' && isAuditLogBundle(item)) {
+                        const entries = extractAuditLogEntries(item);
+                        for (const entry of entries) {
+                            normalizedItems.push(entry);
+                        }
+                        continue;
+                    }
                     const rawId = item.id ?? item.santriId ?? _docId;
                     let normItem: any;
                     if (isNum && rawId !== undefined && !isNaN(Number(rawId))) {
@@ -1236,6 +1537,7 @@ export const downloadAllFromFirebase = async (tenantId: string) => {
                 `E2EE_LOCKED: Konfigurasi E2EE dimuat ke perangkat ini (${lockedSkipCount} dokumen terenkripsi menunggu). Masukkan Master Password E2EE pada banner atas lalu sinkronkan ulang Firebase.`
             );
         }
+        await autoReconcilePostSyncLedger(db).catch(() => undefined);
     } catch (error) {
         if (!(error as Error)?.message?.includes('E2EE_LOCKED')) {
             console.error('Error downloading all from Firebase:', error);
@@ -1248,6 +1550,13 @@ export const downloadAllFromFirebase = async (tenantId: string) => {
 
 export const stopFirebaseSync = () => {
     currentSyncSession += 1;
+    clearFbAuditTimer();
+    isFlushingFbAudit = false;
+    activeAuditIntervalMs = 0;
+    if (realtimeLedgerAuditTimer) {
+        clearTimeout(realtimeLedgerAuditTimer);
+        realtimeLedgerAuditTimer = null;
+    }
     unsubscribers.forEach((unsub) => {
         try {
             unsub();
@@ -1404,6 +1713,9 @@ export const pushAllToFirebase = async (tenantId: string) => {
         );
     }
 
+    const settingsRowsForAudit = await db.settings.toArray().catch(() => []);
+    const pushAuditIntervalMs = resolveAuditLogSyncIntervalMs(settingsRowsForAudit[0]?.cloudSyncConfig);
+
     for (const tableName of TABLES_TO_SYNC) {
         if (tableName === 'settings') continue; // Handled explicitly below as 'main'
         if (!canRolePushTableAny(roleDetails.role, tableName)) {
@@ -1415,7 +1727,13 @@ export const pushAllToFirebase = async (tenantId: string) => {
             );
             continue;
         }
-        const items = await (db as any)[tableName].toArray();
+        const rawItems = await (db as any)[tableName].toArray();
+        const isBundledAuditPush = tableName === 'auditLogs' && pushAuditIntervalMs > 0 && rawItems.length > 0;
+        const packedBundles = isBundledAuditPush ? packAuditLogBundles(rawItems) : [];
+        const items = isBundledAuditPush ? packedBundles.map((p) => p.bundle) : rawItems;
+        const sourceIdsByBundleId = new Map<string, string[]>(
+            packedBundles.map((p) => [p.bundle.id, p.sourceIds])
+        );
 
         for (let i = 0; i < items.length; i += 500) {
             const chunk = items.slice(i, i + 500);
@@ -1432,6 +1750,14 @@ export const pushAllToFirebase = async (tenantId: string) => {
 
             try {
                 await subBatch.commit();
+                if (isBundledAuditPush) {
+                    const clearedIds = chunk.flatMap((bundle: any) =>
+                        sourceIdsByBundleId.get(String(bundle?.id || '')) || []
+                    );
+                    if (clearedIds.length > 0) {
+                        removePendingFbAuditIds(tenantId, clearedIds);
+                    }
+                }
             } catch (batchErr) {
                 if (isFirestorePermissionDenied(batchErr)) {
                     recordFirebaseSyncNotice(
@@ -1444,6 +1770,12 @@ export const pushAllToFirebase = async (tenantId: string) => {
                 }
                 throw batchErr;
             }
+        }
+        if (tableName === 'auditLogs' && !isBundledAuditPush && rawItems.length > 0) {
+            removePendingFbAuditIds(
+                tenantId,
+                rawItems.map((row: any) => String(row?.id || '')).filter(Boolean)
+            );
         }
     }
 

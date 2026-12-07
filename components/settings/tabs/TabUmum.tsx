@@ -184,7 +184,7 @@ const LogoUploader: React.FC<{
 
 export const TabUmum: React.FC<TabUmumProps> = ({ localSettings, handleInputChange, activeTeachers }) => {
     const { showToast } = useAppContext();
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
     const selectedMudirTeacher = useMemo(
         () => localSettings.tenagaPengajar.find((t) => t.id === localSettings.mudirAamId),
         [localSettings.tenagaPengajar, localSettings.mudirAamId]

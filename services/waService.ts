@@ -235,7 +235,7 @@ export const dispatchWhatsAppMessage = async (
     return { success: true, channel: 'manual', message: 'Tautan WhatsApp Web/App telah dibuka' };
 };
 
-export const triggerAutoNotif = async (type: keyof typeof WA_TEMPLATES, data: any, settings: PondokSettings) => {
-    console.log(`Auto-notif triggered for ${type}`, data);
+export const triggerAutoNotif = async (_type: keyof typeof WA_TEMPLATES, _data: any, _settings: PondokSettings) => {
+    // Reserved hook for future automatic WA notifications without leaking payload to browser console.
 };
 

@@ -8,6 +8,11 @@ import { ProdukKoperasi, RiwayatStok, GrosirTier, VarianProduk } from '../../typ
 import { formatRupiah, formatDateTime } from '../../utils/formatters';
 import { BulkProductEditor } from './modals/BulkProductEditor';
 import { generateKoperasiId } from './Shared';
+import {
+    detectKoperasiStokDiscrepancies,
+    LEDGER_AUDIT_UPDATED_EVENT,
+    type PostSyncStokAuditResult,
+} from '../../services/ledgerReconciliationService';
 
 export const ProductManager: React.FC = () => {
     const { showToast, showConfirmation, currentUser } = useAppContext();
@@ -17,7 +22,27 @@ export const ProductManager: React.FC = () => {
     const suppliers = useLiveQuery(() => db.suppliers.filter(s => !s.deleted).toArray(), []) || [];
     const warehouses = useLiveQuery(() => db.warehouses.filter(w => !w.deleted).toArray(), []) || [];
     const history = useLiveQuery(() => db.riwayatStok.orderBy('tanggal').reverse().filter(r => !r.deleted).limit(200).toArray(), []) || [];
-    
+    const [stokAudit, setStokAudit] = useState<PostSyncStokAuditResult | null>(null);
+
+    useEffect(() => {
+        let active = true;
+        const refreshStokAudit = async () => {
+            try {
+                const res = await detectKoperasiStokDiscrepancies();
+                if (active) setStokAudit(res);
+            } catch {
+                // ignore
+            }
+        };
+        void refreshStokAudit();
+        const handler = () => { void refreshStokAudit(); };
+        window.addEventListener(LEDGER_AUDIT_UPDATED_EVENT, handler);
+        return () => {
+            active = false;
+            window.removeEventListener(LEDGER_AUDIT_UPDATED_EVENT, handler);
+        };
+    }, [products.length, history.length]);
+
     // Tab State
     const [activeTab, setActiveTab] = useState<'manage' | 'log'>('manage');
 
@@ -486,6 +511,28 @@ export const ProductManager: React.FC = () => {
                     </div>
                 )}
             </div>
+
+            {stokAudit && stokAudit.discrepancies.length > 0 && (
+                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                    <div className="font-bold flex items-center gap-1.5 text-amber-900">
+                        <i className="bi bi-exclamation-triangle-fill text-amber-600"></i>
+                        <span>Peringatan Audit Stok Koperasi ({stokAudit.discrepancies.length} Produk Tidak Cocok)</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-amber-900">
+                        Terdapat perbedaan antara angka stok tersimpan dengan riwayat mutasi atau total stok varian (misalnya akibat sinkronisasi konkuren). Silakan lakukan <strong>Stok Opname</strong> untuk menyelaraskan stok fisik:
+                    </p>
+                    <ul className="mt-1.5 list-disc list-inside text-[11px] text-amber-900 space-y-0.5">
+                        {stokAudit.discrepancies.slice(0, 5).map((d) => (
+                            <li key={d.produkId}>
+                                <strong>{d.produkNama}</strong>: {d.reason}
+                            </li>
+                        ))}
+                        {stokAudit.discrepancies.length > 5 && (
+                            <li>...dan {stokAudit.discrepancies.length - 5} produk lainnya.</li>
+                        )}
+                    </ul>
+                </div>
+            )}
 
             {activeTab === 'manage' ? (
                 <>

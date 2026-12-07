@@ -215,10 +215,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, [initializeAuthState]);
 
     const logout = React.useCallback(async () => {
+        const { flushActiveFirebaseAuditLogs, stopFirebaseSync } = await loadFirebaseRealtimeRuntime();
+        await flushActiveFirebaseAuditLogs().catch(() => undefined);
         const { logout: firebaseLogout } = await import('../firebaseAuth');
         await firebaseLogout();
         localStorage.removeItem(FIREBASE_AUTH_HINT_KEY);
-        const { stopFirebaseSync } = await loadFirebaseRealtimeRuntime();
         stopFirebaseSync();
         setCurrentMemberRole(null);
         setMemberRoleDetails(null);

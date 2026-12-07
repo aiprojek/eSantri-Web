@@ -5,6 +5,7 @@ import { generateContactCsv } from '../../services/csvService';
 import { exportSantriToExcel, exportContactsToExcel, exportArusKasToExcel, exportFinanceSummaryToExcel, exportEmisTemplate } from '../../services/excelService';
 import { printExportFacade } from '../../utils/printExportFacade';
 import { buildStandardExportFileName } from '../../utils/exportFileName';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 
 interface ReportPreviewPanelProps {
     previewContent: React.ReactNode | null;
@@ -199,13 +200,8 @@ export const ReportPreviewPanel: React.FC<ReportPreviewPanelProps> = ({ previewC
 
     const handleDownloadCsv = () => {
         const csvContent = generateContactCsv(filteredSantri, settings);
-        const link = document.createElement("a");
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        link.setAttribute("href", url);
-        link.setAttribute("download", `${getBaseFileName()}.csv`);
-        document.body.appendChild(link); link.click(); document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, `${getBaseFileName()}.csv`);
         setIsDownloadMenuOpen(false);
         triggerSuccessDownload('CSV berhasil diunduh.');
     };

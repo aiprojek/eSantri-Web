@@ -1014,7 +1014,7 @@ export const TabCetakRapor: React.FC<TabCetakRaporProps> = ({ onNavigateToTab, i
         return settings.jenjang.filter(j => allowedWaliJenjangIds.has(j.id));
     }, [isWaliKelas, settings.jenjang, allowedWaliJenjangIds]);
 
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
 
     useEffect(() => {
         reconcileDigitalAssetsWithSettings(settings).catch(() => {});

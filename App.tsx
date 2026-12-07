@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import { AppProvider, useAppContext, ToastData } from './AppContext';
 import { SantriProvider } from './contexts/SantriContext';
 import { FinanceProvider } from './contexts/FinanceContext';
@@ -21,6 +21,12 @@ import { LoadingFallback } from './components/common/LoadingFallback';
 import { E2eeUnlockBanner } from './components/common/E2eeUnlockBanner';
 import { FirebaseRoleBanner } from './components/common/FirebaseRoleBanner';
 import { ensureDeviceVaultHydrated } from './services/e2eeService';
+import {
+    getSyncProviderLabel,
+    isDataSyncSupportedProvider,
+    isHubSpokeProvider,
+    isRealtimeProvider,
+} from './services/syncProviderRegistry';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
 // --- Lazy Load Pages with Retry ---
@@ -358,8 +364,23 @@ const AppContent: React.FC = () => {
             return;
         }
 
+        let isDisposed = false;
+        let intervalId: ReturnType<typeof setInterval> | null = null;
+        let cleanupTargetReg: ServiceWorkerRegistration | null = null;
+        const onVisibilityChange = () => {
+            if (document.visibilityState === 'visible') {
+                cleanupTargetReg?.update().catch(() => {});
+            }
+        };
+        const onWindowFocus = () => {
+            cleanupTargetReg?.update().catch(() => {});
+        };
+
         // Register with updateViaCache: 'none' to ensure browser checks server directly for sw.js updates
         navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(registration => {
+            if (isDisposed) return;
+            cleanupTargetReg = registration;
+
             // Check if there is already a waiting service worker from an earlier background download
             if (registration.waiting) {
                 setWaitingWorker(registration.waiting);
@@ -383,25 +404,13 @@ const AppContent: React.FC = () => {
             registration.update().catch(() => {});
 
             // Check for updates when user returns to the tab
-            const onVisibilityChange = () => {
-                if (document.visibilityState === 'visible') {
-                    registration.update().catch(() => {});
-                }
-            };
             document.addEventListener('visibilitychange', onVisibilityChange);
-            window.addEventListener('focus', () => {
-                registration.update().catch(() => {});
-            });
+            window.addEventListener('focus', onWindowFocus);
 
             // Periodic update check every 15 minutes
-            const intervalId = setInterval(() => {
+            intervalId = setInterval(() => {
                 registration.update().catch(() => {});
             }, 15 * 60 * 1000);
-
-            return () => {
-                document.removeEventListener('visibilitychange', onVisibilityChange);
-                clearInterval(intervalId);
-            };
         }).catch(error => {
             console.warn('Service Worker registration failed:', error);
         });
@@ -416,6 +425,10 @@ const AppContent: React.FC = () => {
         navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
         return () => {
+            isDisposed = true;
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            window.removeEventListener('focus', onWindowFocus);
+            if (intervalId) clearInterval(intervalId);
             navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
         };
     }, []);
@@ -535,7 +548,7 @@ const AppContent: React.FC = () => {
         window.location.reload();
     };
 
-    const handleSyncClick = () => {
+    const handleSyncClick = async () => {
         const config = settings.cloudSyncConfig;
         if (!config || config.provider === 'none') {
             showToast('Fitur Cloud belum aktif. Silakan hubungkan Cloud Storage di menu Pengaturan.', 'error');
@@ -546,8 +559,27 @@ const AppContent: React.FC = () => {
             return;
         }
 
-        if (config.provider === 'firebase') {
-            showToast('Firebase Real-time aktif. Data disinkronkan secara otomatis.', 'info');
+        const {
+            isDataSyncSupportedProvider,
+            isRealtimeProvider,
+            getUnsupportedSyncProviderMessage,
+        } = await import('./services/syncProviderRegistry');
+
+        if (!isDataSyncSupportedProvider(config.provider)) {
+            showToast(getUnsupportedSyncProviderMessage(config.provider), 'error');
+            setCurrentPage(Page.Pengaturan);
+            setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('change-settings-tab', { detail: 'cloud' }));
+            }, 0);
+            return;
+        }
+
+        if (isRealtimeProvider(config.provider)) {
+            if (config.provider === 'cloudflare_d1' || config.provider === 'supabase') {
+                await triggerManualSync('down', false);
+            } else {
+                showToast('Firebase Real-time aktif. Data disinkronkan secara otomatis.', 'info');
+            }
             return;
         }
 
@@ -606,7 +638,7 @@ const AppContent: React.FC = () => {
             );
             return;
         }
-        const isHubSpoke = settings.cloudSyncConfig?.provider === 'dropbox' || settings.cloudSyncConfig?.provider === 'webdav';
+        const isHubSpoke = isHubSpokeProvider(settings.cloudSyncConfig?.provider);
         if (isHubSpoke && pendingChanges > 0) {
             showConfirmation(
                 'Masih Ada Data Belum Disetor!',
@@ -629,7 +661,17 @@ const AppContent: React.FC = () => {
     };
 
     const renderSyncButtonLabel = () => {
-        if (settings.cloudSyncConfig?.provider === 'firebase') {
+        const prov = settings.cloudSyncConfig?.provider;
+        if (prov && prov !== 'none' && !isDataSyncSupportedProvider(prov)) {
+            return <i className="bi bi-exclamation-triangle-fill text-amber-600"></i>;
+        }
+        if (isRealtimeProvider(prov)) {
+            if (syncStatus === 'syncing') {
+                return <span className="h-4 w-4 animate-spin rounded-full border-2 border-app-textMuted border-t-transparent"></span>;
+            }
+            if (syncStatus === 'error') {
+                return <i className="bi bi-exclamation-triangle-fill text-app-danger"></i>;
+            }
             return <i className="bi bi-cloud-check-fill text-app-success"></i>;
         }
         if (syncStatus === 'syncing') {
@@ -642,11 +684,32 @@ const AppContent: React.FC = () => {
     };
 
     const getSyncSummary = () => {
-        if (!settings.cloudSyncConfig?.provider || settings.cloudSyncConfig.provider === 'none') {
+        const prov = settings.cloudSyncConfig?.provider;
+        if (!prov || prov === 'none') {
             return { title: 'Cloud belum aktif', detail: 'Hubungkan penyimpanan' };
         }
-        if (settings.cloudSyncConfig.provider === 'firebase') {
-            return { title: 'Firebase aktif', detail: 'Sinkron otomatis' };
+        if (!isDataSyncSupportedProvider(prov)) {
+            return { title: 'Penyedia segera hadir', detail: 'Belum mendukung sinkron data' };
+        }
+        if (isRealtimeProvider(prov)) {
+            if (syncStatus === 'error') {
+                return { title: `${getSyncProviderLabel(prov)} bermasalah`, detail: 'Periksa kunci atau koneksi' };
+            }
+            if (pendingChanges > 0) {
+                return {
+                    title: `${pendingChanges > 99 ? '99+' : pendingChanges} antrean`,
+                    detail: `${prov === 'cloudflare_d1' ? 'D1' : prov === 'supabase' ? 'Supabase' : 'Firebase'} siap sinkron`,
+                };
+            }
+            return {
+                title:
+                    prov === 'cloudflare_d1'
+                        ? 'Cloudflare D1 aktif'
+                        : prov === 'supabase'
+                        ? 'Supabase aktif'
+                        : 'Firebase aktif',
+                detail: 'Sinkron otomatis',
+            };
         }
         if (syncStatus === 'syncing') {
             return { title: 'Menyinkronkan', detail: 'Sedang memproses data' };
@@ -741,19 +804,22 @@ const AppContent: React.FC = () => {
             </Suspense>
         );
     };
-    const searchParams = new URLSearchParams(window.location.search);
-    const hashStr = window.location.hash || '';
-    const isPortal =
-        window.location.pathname.startsWith('/portal/') ||
-        window.location.pathname.startsWith('/psb/') ||
-        searchParams.get('portal') === 'true' ||
-        searchParams.has('portal') ||
-        searchParams.get('psb') === 'true' ||
-        searchParams.has('psb') ||
-        hashStr.startsWith('#/portal/') ||
-        hashStr.startsWith('#/psb/') ||
-        hashStr.includes('psb=true') ||
-        hashStr.includes('portal=true');
+    const isPortal = useMemo(() => {
+        const searchParams = new URLSearchParams(window.location.search);
+        const hashStr = window.location.hash || '';
+        return (
+            window.location.pathname.startsWith('/portal/') ||
+            window.location.pathname.startsWith('/psb/') ||
+            searchParams.get('portal') === 'true' ||
+            searchParams.has('portal') ||
+            searchParams.get('psb') === 'true' ||
+            searchParams.has('psb') ||
+            hashStr.startsWith('#/portal/') ||
+            hashStr.startsWith('#/psb/') ||
+            hashStr.includes('psb=true') ||
+            hashStr.includes('portal=true')
+        );
+    }, []);
     const syncSummary = getSyncSummary();
     const currentQuickHelpSlide = QUICK_HELP_SLIDES[quickHelpIndex];
 

@@ -17,6 +17,8 @@ import { SectionCard } from './common/SectionCard';
 import { EmptyState } from './common/EmptyState';
 import { buildStandardExportFileName } from '../utils/exportFileName';
 import { generateSyncSafeId } from '../utils/idGenerator';
+import { resolveSantriWaPhone } from '../utils/formatters';
+import { triggerBlobDownload } from '../utils/blobDownload';
 
 const SantriList: React.FC = () => {
     const { settings, showToast, showConfirmation, currentUser } = useAppContext();
@@ -55,6 +57,30 @@ const SantriList: React.FC = () => {
     }, []);
 
     const [sortOrder, setSortOrder] = useState<'newest' | 'name-asc' | 'nis-asc'>('newest');
+
+    const kelasNameMap = useMemo(() => {
+        const map = new Map<number, string>();
+        settings.kelas.forEach(k => map.set(Number(k.id), k.nama));
+        return map;
+    }, [settings.kelas]);
+
+    const rombelNameMap = useMemo(() => {
+        const map = new Map<number, string>();
+        settings.rombel.forEach(r => map.set(Number(r.id), r.nama));
+        return map;
+    }, [settings.rombel]);
+
+    const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+    // Prune stale IDs if santri were deleted or removed via sync
+    useEffect(() => {
+        if (selectedIds.length === 0) return;
+        const activeIds = new Set(santriList.map(s => s.id));
+        const pruned = selectedIds.filter(id => activeIds.has(id));
+        if (pruned.length !== selectedIds.length) {
+            setSelectedIds(pruned);
+        }
+    }, [santriList, selectedIds]);
 
     useEffect(() => {
         setCurrentPage(1);
@@ -110,6 +136,7 @@ const SantriList: React.FC = () => {
         if (!canWrite) return;
         showConfirmation('Hapus Santri?', 'Data santri akan dihapus permanen (soft delete).', async () => {
             await onDeleteSantri(id);
+            setSelectedIds(prev => prev.filter(selectedId => selectedId !== id));
             showToast('Santri berhasil dihapus', 'success');
         }, { confirmColor: 'red' });
     };
@@ -139,16 +166,16 @@ const SantriList: React.FC = () => {
 
     const handleSelectOne = (id: number) => {
         if (!canWrite) return;
-        if (selectedIds.includes(id)) {
-            setSelectedIds(selectedIds.filter(i => i !== id));
+        if (selectedIdSet.has(id)) {
+            setSelectedIds(prev => prev.filter(i => i !== id));
         } else {
-            setSelectedIds([...selectedIds, id]);
+            setSelectedIds(prev => [...prev, id]);
         }
     };
 
     const handleBulkStatusSave = async (newStatus: Santri['status'], date?: string) => {
         if (!canWrite) return;
-        const updates = santriList.filter(s => selectedIds.includes(s.id)).map(s => ({
+        const updates = santriList.filter(s => selectedIdSet.has(s.id)).map(s => ({
             ...s,
             status: newStatus,
             tanggalStatus: date || s.tanggalStatus,
@@ -167,14 +194,14 @@ const SantriList: React.FC = () => {
         meta?: { jenis: 'Kenaikan Kelas' | 'Pindah Rombel'; tanggal: string; catatan: string }
     ) => {
         if (!canWrite) return;
-        const targetKelasName = settings.kelas.find(k => k.id === kelasId)?.nama || '-';
-        const targetRombelName = settings.rombel.find(r => r.id === rombelId)?.nama || '-';
+        const targetKelasName = kelasNameMap.get(Number(kelasId)) || '-';
+        const targetRombelName = rombelNameMap.get(Number(rombelId)) || '-';
         const jenisLabel = meta?.jenis || 'Pindah Rombel';
         const effectiveDate = meta?.tanggal || new Date().toISOString().split('T')[0];
 
-        const updates = santriList.filter(s => selectedIds.includes(s.id)).map(s => {
-            const oldKelasName = settings.kelas.find(k => k.id === s.kelasId)?.nama || '-';
-            const oldRombelName = settings.rombel.find(r => r.id === s.rombelId)?.nama || '-';
+        const updates = santriList.filter(s => selectedIdSet.has(s.id)).map(s => {
+            const oldKelasName = kelasNameMap.get(Number(s.kelasId)) || '-';
+            const oldRombelName = rombelNameMap.get(Number(s.rombelId)) || '-';
             const ketParts = [`${jenisLabel}: ${oldKelasName} (${oldRombelName}) → ${targetKelasName} (${targetRombelName})`];
             if (meta?.catatan) ketParts.push(meta.catatan);
 
@@ -202,7 +229,7 @@ const SantriList: React.FC = () => {
 
     const handleBulkEditSelected = () => {
         if (!canWrite) return;
-        const selectedSantri = santriList.filter(s => selectedIds.includes(s.id));
+        const selectedSantri = santriList.filter(s => selectedIdSet.has(s.id));
         if (selectedSantri.length === 0) {
             showToast('Pilih santri terlebih dahulu.', 'info');
             return;
@@ -247,32 +274,24 @@ const SantriList: React.FC = () => {
     const handleDownloadTemplate = () => {
         const csv = generateSantriCsvTemplate();
         const blob = new Blob([csv], { type: 'text/csv' });
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${buildStandardExportFileName('template-santri', [
+        const filename = `${buildStandardExportFileName('template-santri', [
             santriFilters.jenjang || 'semua-marhalah',
             santriFilters.kelas || 'semua-kelas',
             santriFilters.rombel || 'semua-rombel',
         ])}.csv`;
-        a.click();
-        window.URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, filename);
         setIsOptionsMenuOpen(false);
     };
 
     const handleDownloadData = () => {
         const csv = generateSantriCsvForUpdate(filteredSantri);
         const blob = new Blob([csv], { type: 'text/csv' });
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${buildStandardExportFileName('backup-santri', [
+        const filename = `${buildStandardExportFileName('backup-santri', [
             santriFilters.jenjang || 'semua-marhalah',
             santriFilters.kelas || 'semua-kelas',
             santriFilters.rombel || 'semua-rombel',
         ])}.csv`;
-        a.click();
-        window.URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, filename);
         setIsOptionsMenuOpen(false);
     }
     
@@ -292,7 +311,7 @@ const SantriList: React.FC = () => {
       };
 
     const handleQuickWA = (santri: Santri) => {
-        const phone = santri.teleponAyah || santri.teleponIbu || santri.teleponWali;
+        const phone = resolveSantriWaPhone(santri);
         if (!phone) {
             showToast('Nomor telepon tidak tersedia', 'error');
             return;
@@ -432,7 +451,7 @@ const SantriList: React.FC = () => {
                                     <input 
                                         type="checkbox" 
                                         onChange={handleSelectAll} 
-                                        checked={paginatedSantri.length > 0 && paginatedSantri.every(s => selectedIds.includes(s.id))} 
+                                        checked={paginatedSantri.length > 0 && paginatedSantri.every(s => selectedIdSet.has(s.id))} 
                                         className="w-4 h-4 text-teal-600 rounded focus:ring-teal-500 cursor-pointer" 
                                     />
                                 </th>
@@ -447,9 +466,9 @@ const SantriList: React.FC = () => {
                     </thead>
                     <tbody className="divide-y divide-slate-100 bg-white">
                         {paginatedSantri.map(s => (
-                            <tr key={s.id} className={`transition-colors hover:bg-teal-50/50 ${selectedIds.includes(s.id) ? 'bg-teal-50/40' : ''}`}>
+                            <tr key={s.id} className={`transition-colors hover:bg-teal-50/50 ${selectedIdSet.has(s.id) ? 'bg-teal-50/40' : ''}`}>
                                 {canWrite && (
-                                    <td className="p-4 text-center"><input type="checkbox" checked={selectedIds.includes(s.id)} onChange={() => handleSelectOne(s.id)} className="w-4 h-4 text-teal-600 rounded focus:ring-teal-500 cursor-pointer" /></td>
+                                    <td className="p-4 text-center"><input type="checkbox" checked={selectedIdSet.has(s.id)} onChange={() => handleSelectOne(s.id)} className="w-4 h-4 text-teal-600 rounded focus:ring-teal-500 cursor-pointer" /></td>
                                 )}
                                 <td className="flex items-center gap-3 p-4 font-bold text-slate-800">
                                     <div className="h-8 w-8 flex-shrink-0 overflow-hidden rounded-full border border-teal-100 bg-teal-50">
@@ -459,8 +478,8 @@ const SantriList: React.FC = () => {
                                 </td>
                                 <td className="p-4 font-mono text-xs text-slate-500">{s.nis || '-'} <br/> {s.nisn}</td>
                                 <td className="p-4">
-                                    <div className="font-medium text-slate-900">{settings.kelas.find(k=>k.id===s.kelasId)?.nama || '-'}</div>
-                                    <div className="text-xs text-slate-500">{settings.rombel.find(r=>r.id===s.rombelId)?.nama}</div>
+                                    <div className="font-medium text-slate-900">{kelasNameMap.get(Number(s.kelasId)) || '-'}</div>
+                                    <div className="text-xs text-slate-500">{rombelNameMap.get(Number(s.rombelId))}</div>
                                 </td>
                                 <td className="p-4 text-center"><span className={`px-2 py-0.5 rounded text-xs font-bold ${s.jenisKelamin === 'Laki-laki' ? 'bg-blue-100 text-blue-700' : 'bg-pink-100 text-pink-700'}`}>{s.jenisKelamin === 'Laki-laki' ? 'L' : 'P'}</span></td>
                                 <td className="p-4"><StatusBadge status={s.status} /></td>
@@ -516,7 +535,7 @@ const SantriList: React.FC = () => {
                         <input
                             type="checkbox"
                             onChange={handleSelectAll}
-                            checked={paginatedSantri.length > 0 && paginatedSantri.every(s => selectedIds.includes(s.id))}
+                            checked={paginatedSantri.length > 0 && paginatedSantri.every(s => selectedIdSet.has(s.id))}
                             className="h-4 w-4 cursor-pointer rounded text-teal-600 focus:ring-teal-500"
                         />
                         Pilih semua data di halaman ini
@@ -524,12 +543,12 @@ const SantriList: React.FC = () => {
                 )}
 
                 {paginatedSantri.map((s) => (
-                    <article key={s.id} className={`rounded-2xl border p-4 shadow-sm ${selectedIds.includes(s.id) ? 'border-teal-300 bg-teal-50/40' : 'border-app-border bg-white'}`}>
+                    <article key={s.id} className={`rounded-2xl border p-4 shadow-sm ${selectedIdSet.has(s.id) ? 'border-teal-300 bg-teal-50/40' : 'border-app-border bg-white'}`}>
                         <div className="mb-3 flex items-start gap-3">
                             {canWrite && (
                                 <input
                                     type="checkbox"
-                                    checked={selectedIds.includes(s.id)}
+                                    checked={selectedIdSet.has(s.id)}
                                     onChange={() => handleSelectOne(s.id)}
                                     className="mt-1 h-4 w-4 cursor-pointer rounded text-teal-600 focus:ring-teal-500"
                                 />
@@ -549,8 +568,8 @@ const SantriList: React.FC = () => {
                         <div className="grid grid-cols-2 gap-3 text-xs">
                             <div className="rounded-lg border border-slate-100 bg-slate-50 p-2">
                                 <div className="text-[10px] uppercase tracking-wide text-slate-500">Kelas</div>
-                                <div className="mt-0.5 font-semibold text-slate-800">{settings.kelas.find(k => k.id === s.kelasId)?.nama || '-'}</div>
-                                <div className="text-slate-500">{settings.rombel.find(r => r.id === s.rombelId)?.nama || '-'}</div>
+                                <div className="mt-0.5 font-semibold text-slate-800">{kelasNameMap.get(Number(s.kelasId)) || '-'}</div>
+                                <div className="text-slate-500">{rombelNameMap.get(Number(s.rombelId)) || '-'}</div>
                             </div>
                             <div className="rounded-lg border border-slate-100 bg-slate-50 p-2">
                                 <div className="text-[10px] uppercase tracking-wide text-slate-500">Gender</div>

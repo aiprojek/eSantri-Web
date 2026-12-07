@@ -8,6 +8,7 @@ import { extractTemplateKeys, getTemplateSheets } from '../../services/raporExce
 import { findMapelInMasterPool } from '../../utils/raporFormulaUtils';
 import { getAcademicYearOptions, getDefaultAcademicYear } from '../../utils/academicYear';
 import { buildStandardExportFileName } from '../../utils/exportFileName';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 import {
     RAPOR_UNIFIED_GAS_SCRIPT_V3,
     generateRaporAuditPortalHtml
@@ -554,9 +555,6 @@ export const TabGeneratorFormulir: React.FC<TabGeneratorFormulirProps> = ({
             await persistRaporCloudConfig(true);
 
             const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
 
             const targetJenjang =
                 genJenjangId > 0 ? settings.jenjang.find(j => j.id === genJenjangId)?.nama : 'semua-marhalah';
@@ -590,11 +588,7 @@ export const TabGeneratorFormulir: React.FC<TabGeneratorFormulirProps> = ({
                     genTahunAjaran
                 ].filter(Boolean)
             );
-            a.download = `${filename}.html`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            triggerBlobDownload(blob, `${filename}.html`);
             showToast(`Formulir Ledger berhasil diunduh (${targetSantriList.length} santri aktif).`, 'success');
         } catch (e) {
             showAlert('Gagal Generate', (e as Error).message);
@@ -661,9 +655,6 @@ export const TabGeneratorFormulir: React.FC<TabGeneratorFormulirProps> = ({
             await persistRaporCloudConfig(true);
 
             const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
 
             const jenjangLabel =
                 portalJenjangId > 0
@@ -673,11 +664,7 @@ export const TabGeneratorFormulir: React.FC<TabGeneratorFormulirProps> = ({
                 'portal-audit-leger',
                 [jenjangLabel, genSemester, genTahunAjaran].filter(Boolean)
             );
-            a.download = `${filename}.html`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            triggerBlobDownload(blob, `${filename}.html`);
             showToast('File Portal Audit & Rekap Leger (.html) berhasil diunduh.', 'success');
         } catch (e) {
             showAlert('Gagal Generate Portal Audit', (e as Error).message);

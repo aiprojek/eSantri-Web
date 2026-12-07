@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { PondokSettings, PsbDesignStyle, PsbConfig, PsbPosterTemplate } from '../../types';
 import { useAppContext } from '../../AppContext';
 import { generatePosterImage, generatePosterPrompt } from '../../services/aiService';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 
 interface PsbPosterMakerProps {
     config: PsbConfig;
@@ -91,14 +92,7 @@ export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings
         try {
             const res = await fetch(generatedImageUrl);
             const blob = await res.blob();
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `poster-psb-${Date.now()}.png`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            triggerBlobDownload(blob, `poster-psb-${Date.now()}.png`);
         } catch {
             showToast('Gagal mengunduh gambar poster.', 'error');
         }

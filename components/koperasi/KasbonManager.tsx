@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
 import { TransaksiKoperasi } from '../../types';
-import { formatRupiah } from '../../utils/formatters';
+import { formatRupiah, resolveSantriWaPhone } from '../../utils/formatters';
 import { KasbonDetailModal } from './modals/KasbonDetailModal';
 import { exportToExcel } from '../../utils/exportUtils';
 import { useSantriContext } from '../../contexts/SantriContext';
@@ -18,6 +18,12 @@ const formatWaNumber = (phone: string): string => {
 export const KasbonManager: React.FC = () => {
     const { santriList } = useSantriContext();
     const { settings, showToast } = useAppContext();
+
+    const santriById = useMemo(() => {
+        const map = new Map<number, (typeof santriList)[number]>();
+        santriList.forEach(s => map.set(Number(s.id), s));
+        return map;
+    }, [santriList]);
 
     // Get all unpaid active transactions
     const unpaidTransactions = useLiveQuery(
@@ -88,8 +94,8 @@ export const KasbonManager: React.FC = () => {
     const handleSendWaReminder = (person: { name: string, type: string, santriId?: number, count: number, totalDebt: number, transactions: TransaksiKoperasi[] }) => {
         let phone = '';
         if (person.type === 'Santri' && person.santriId) {
-            const s = santriList.find(st => st.id === person.santriId);
-            phone = s?.teleponWali || s?.teleponAyah || s?.teleponIbu || '';
+            const s = santriById.get(Number(person.santriId));
+            phone = resolveSantriWaPhone(s);
         }
         if (!phone) {
             setWaPhoneInput('');

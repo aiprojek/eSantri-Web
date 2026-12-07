@@ -4,10 +4,11 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { PondokSettings, BackupModalState } from '../types';
 import { db, PondokSettingsWithId } from '../db';
 import { initialSettings, initialSantri } from '../data/mock';
-import { logActivity as logActivityHelper } from '../services/logService';
+import { logActivity as logActivityHelper, resolveActiveUsername } from '../services/logService';
 import { CURRENT_PERMISSION_VERSION, migrateUserPermissions } from '../services/permissionMigrationService';
 import { encryptBackupPayload } from '../utils/encryptedBackup';
 import { sanitizeSettingsForPlainBackup } from '../utils/secretSanitizer';
+import { triggerBlobDownload } from '../utils/blobDownload';
 
 export const prepareJsonBackupOutput = async (
     rawData: Record<string, any> & { settings: any[] },
@@ -25,12 +26,16 @@ export const prepareJsonBackupOutput = async (
     };
 };
 
+interface SaveSettingsOptions {
+    skipAudit?: boolean;
+}
+
 interface SettingsContextType {
     settings: PondokSettingsWithId;
     isLoading: boolean;
     backupModal: BackupModalState;
-    onSaveSettings: (newSettings: PondokSettings) => Promise<void>;
-    onUpdateSettings: (newSettings: PondokSettings) => Promise<void>;
+    onSaveSettings: (newSettings: PondokSettings, options?: SaveSettingsOptions) => Promise<void>;
+    onUpdateSettings: (newSettings: PondokSettings, options?: SaveSettingsOptions) => Promise<void>;
     downloadBackup: (options?: { password?: string }) => Promise<void>;
     triggerBackupCheck: (forceAction?: boolean) => void;
     closeBackupModal: () => void;
@@ -157,8 +162,9 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         await logActivityHelper(operation, tableName, recordId, oldData, newData, 'Admin/System');
     }, []);
 
-    const onSaveSettings = useCallback(async (newSettings: PondokSettings) => {
+    const onSaveSettings = useCallback(async (newSettings: PondokSettings, options?: SaveSettingsOptions) => {
         const id = settings.id;
+        const previousSettings = settingsList[0] || null;
         const settingsWithId = { ...newSettings, id, lastModified: Date.now() };
         await db.settings.put(settingsWithId);
         
@@ -176,55 +182,145 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             localStorage.removeItem('esantri_custom_firebase_config');
         }
 
-        await logActivity('settings', 'UPDATE', id?.toString() || '1', null, newSettings);
-    }, [settings.id, logActivity]);
+        if (!options?.skipAudit) {
+            await logActivityHelper('UPDATE', 'settings', id?.toString() || '1', previousSettings, newSettings, resolveActiveUsername());
+        }
+    }, [settings.id, settingsList]);
 
     const onUpdateSettings = onSaveSettings;
 
     const downloadBackup = useCallback(async (options?: { password?: string }) => {
+        const [
+            settingsRows,
+            santriRows,
+            tagihanRows,
+            pembayaranRows,
+            saldoSantriRows,
+            transaksiSaldoRows,
+            transaksiKasRows,
+            chartOfAccountsRows,
+            suratTemplatesRows,
+            arsipSuratRows,
+            pendaftarRows,
+            auditLogsRows,
+            usersRows,
+            syncHistoryRows,
+            raporRecordsRows,
+            absensiRows,
+            jurnalMengajarRows,
+            tahfizhRows,
+            bukuRows,
+            sirkulasiRows,
+            obatRows,
+            kesehatanRecordsRows,
+            bkSessionsRows,
+            bukuTamuRows,
+            inventarisRows,
+            calendarEventsRows,
+            jadwalPelajaranRows,
+            arsipJadwalRows,
+            jadwalUjianRows,
+            payrollRecordsRows,
+            piketSchedulesRows,
+            produkKoperasiRows,
+            transaksiKoperasiRows,
+            riwayatStokRows,
+            keuanganKoperasiRows,
+            pendingOrdersRows,
+            diskonRows,
+            suppliersRows,
+            pembayaranHutangRows,
+            warehousesRows,
+            stockTransfersRows,
+            digitalAssetsRows,
+        ] = await Promise.all([
+            db.settings.toArray(),
+            db.santri.toArray(),
+            db.tagihan.toArray(),
+            db.pembayaran.toArray(),
+            db.saldoSantri.toArray(),
+            db.transaksiSaldo.toArray(),
+            db.transaksiKas.toArray(),
+            db.chartOfAccounts.toArray(),
+            db.suratTemplates.toArray(),
+            db.arsipSurat.toArray(),
+            db.pendaftar.toArray(),
+            db.auditLogs.toArray(),
+            db.users.toArray(),
+            db.syncHistory.toArray(),
+            db.raporRecords.toArray(),
+            db.absensi.toArray(),
+            db.jurnalMengajar.toArray(),
+            db.tahfizh.toArray(),
+            db.buku.toArray(),
+            db.sirkulasi.toArray(),
+            db.obat.toArray(),
+            db.kesehatanRecords.toArray(),
+            db.bkSessions.toArray(),
+            db.bukuTamu.toArray(),
+            db.inventaris.toArray(),
+            db.calendarEvents.toArray(),
+            db.jadwalPelajaran.toArray(),
+            db.arsipJadwal.toArray(),
+            db.jadwalUjian.toArray(),
+            db.payrollRecords.toArray(),
+            db.piketSchedules.toArray(),
+            db.produkKoperasi.toArray(),
+            db.transaksiKoperasi.toArray(),
+            db.riwayatStok.toArray(),
+            db.keuanganKoperasi.toArray(),
+            db.pendingOrders.toArray(),
+            db.diskon.toArray(),
+            db.suppliers.toArray(),
+            db.pembayaranHutang.toArray(),
+            db.warehouses.toArray(),
+            db.stockTransfers.toArray(),
+            db.digitalAssets.toArray(),
+        ]);
+
         const data = {
-            settings: await db.settings.toArray(), 
-            santri: await db.santri.toArray(), 
-            tagihan: await db.tagihan.toArray(), 
-            pembayaran: await db.pembayaran.toArray(), 
-            saldoSantri: await db.saldoSantri.toArray(), 
-            transaksiSaldo: await db.transaksiSaldo.toArray(), 
-            transaksiKas: await db.transaksiKas.toArray(), 
-            chartOfAccounts: await db.chartOfAccounts.toArray(),
-            suratTemplates: await db.suratTemplates.toArray(), 
-            arsipSurat: await db.arsipSurat.toArray(), 
-            pendaftar: await db.pendaftar.toArray(), 
-            auditLogs: await db.auditLogs.toArray(), 
-            users: await db.users.toArray(), 
-            syncHistory: await db.syncHistory.toArray(),
-            raporRecords: await db.raporRecords.toArray(), 
-            absensi: await db.absensi.toArray(),
-            jurnalMengajar: await db.jurnalMengajar.toArray(),
-            tahfizh: await db.tahfizh.toArray(),
-            buku: await db.buku.toArray(),
-            sirkulasi: await db.sirkulasi.toArray(),
-            obat: await db.obat.toArray(),
-            kesehatanRecords: await db.kesehatanRecords.toArray(),
-            bkSessions: await db.bkSessions.toArray(),
-            bukuTamu: await db.bukuTamu.toArray(),
-            inventaris: await db.inventaris.toArray(),
-            calendarEvents: await db.calendarEvents.toArray(),
-            jadwalPelajaran: await db.jadwalPelajaran.toArray(),
-            arsipJadwal: await db.arsipJadwal.toArray(),
-            jadwalUjian: await db.jadwalUjian.toArray(),
-            payrollRecords: await db.payrollRecords.toArray(),
-            piketSchedules: await db.piketSchedules.toArray(),
-            produkKoperasi: await db.produkKoperasi.toArray(),
-            transaksiKoperasi: await db.transaksiKoperasi.toArray(),
-            riwayatStok: await db.riwayatStok.toArray(),
-            keuanganKoperasi: await db.keuanganKoperasi.toArray(),
-            pendingOrders: await db.pendingOrders.toArray(),
-            diskon: await db.diskon.toArray(),
-            suppliers: await db.suppliers.toArray(),
-            pembayaranHutang: await db.pembayaranHutang.toArray(),
-            warehouses: await db.warehouses.toArray(),
-            stockTransfers: await db.stockTransfers.toArray(),
-            digitalAssets: await db.digitalAssets.toArray(),
+            settings: settingsRows,
+            santri: santriRows,
+            tagihan: tagihanRows,
+            pembayaran: pembayaranRows,
+            saldoSantri: saldoSantriRows,
+            transaksiSaldo: transaksiSaldoRows,
+            transaksiKas: transaksiKasRows,
+            chartOfAccounts: chartOfAccountsRows,
+            suratTemplates: suratTemplatesRows,
+            arsipSurat: arsipSuratRows,
+            pendaftar: pendaftarRows,
+            auditLogs: auditLogsRows,
+            users: usersRows,
+            syncHistory: syncHistoryRows,
+            raporRecords: raporRecordsRows,
+            absensi: absensiRows,
+            jurnalMengajar: jurnalMengajarRows,
+            tahfizh: tahfizhRows,
+            buku: bukuRows,
+            sirkulasi: sirkulasiRows,
+            obat: obatRows,
+            kesehatanRecords: kesehatanRecordsRows,
+            bkSessions: bkSessionsRows,
+            bukuTamu: bukuTamuRows,
+            inventaris: inventarisRows,
+            calendarEvents: calendarEventsRows,
+            jadwalPelajaran: jadwalPelajaranRows,
+            arsipJadwal: arsipJadwalRows,
+            jadwalUjian: jadwalUjianRows,
+            payrollRecords: payrollRecordsRows,
+            piketSchedules: piketSchedulesRows,
+            produkKoperasi: produkKoperasiRows,
+            transaksiKoperasi: transaksiKoperasiRows,
+            riwayatStok: riwayatStokRows,
+            keuanganKoperasi: keuanganKoperasiRows,
+            pendingOrders: pendingOrdersRows,
+            diskon: diskonRows,
+            suppliers: suppliersRows,
+            pembayaranHutang: pembayaranHutangRows,
+            warehouses: warehousesRows,
+            stockTransfers: stockTransfersRows,
+            digitalAssets: digitalAssetsRows,
             
             version: '3.0',
             timestamp: new Date().toISOString(),
@@ -241,9 +337,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             : `backup_esantri_${dateStamp}.json`;
 
         const blob = new Blob([JSON.stringify(outputObj, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a'); link.href = url; link.download = fileName;
-        document.body.appendChild(link); link.click(); document.body.removeChild(link); URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, fileName);
         
         const newSettings = { ...settings, backupConfig: { ...settings.backupConfig, lastBackup: new Date().toISOString() } };
         onSaveSettings(newSettings);

@@ -9,6 +9,7 @@ import { PageHeader } from './common/PageHeader';
 import { HeaderTabs } from './common/HeaderTabs';
 import { isSantriPutra, isSantriPutri } from '../utils/formatters';
 import { matchesPsbTahunAjaran } from './psb/utils/psbUtils';
+import { buildSantriByJenjangBreakdown } from '../utils/dashboardStats';
 
 const ExecutiveDashboard = lazy(() =>
   import('./dashboard/ExecutiveDashboard').then((module) => ({
@@ -155,9 +156,11 @@ const Dashboard: React.FC<DashboardProps> = ({ navigateTo }) => {
   const canViewPsb = hasPerm('psb');
   const activePsbTa = settings.psbConfig?.tahunAjaranAktif || '';
 
+  const isIkhtisar = activeTab === 'ikhtisar';
+
   const totalTunggakan = useLiveQuery(
       async () => {
-          if (!canViewFinance) return 0;
+          if (!isIkhtisar || !canViewFinance) return 0;
           const tagihan = await db.tagihan
               .where('status')
               .equals('Belum Lunas')
@@ -165,13 +168,13 @@ const Dashboard: React.FC<DashboardProps> = ({ navigateTo }) => {
               .toArray();
           return tagihan.reduce((sum, t) => sum + (t.nominal || 0), 0);
       },
-      [canViewFinance],
+      [isIkhtisar, canViewFinance],
       0
   );
 
   const psbSummary = useLiveQuery(
       async () => {
-          if (!canViewPsb) return { total: 0, baru: 0 };
+          if (!isIkhtisar || !canViewPsb) return { total: 0, baru: 0 };
           const all = await db.pendaftar.filter(p => !p.deleted).toArray();
           const scoped = activePsbTa ? all.filter(p => matchesPsbTahunAjaran(p, activePsbTa, activePsbTa)) : all;
           return {
@@ -179,32 +182,56 @@ const Dashboard: React.FC<DashboardProps> = ({ navigateTo }) => {
               baru: scoped.filter(p => p.status === 'Baru').length,
           };
       },
-      [canViewPsb, activePsbTa],
+      [isIkhtisar, canViewPsb, activePsbTa],
       { total: 0, baru: 0 }
   );
 
-  // Total counts across entire database
+  // Single-pass summary across entire santriList
   const totalSantri = santriList.length;
-  const activeSantri = useMemo(() => santriList.filter(s => s.status === 'Aktif'), [santriList]);
-  const activeSantriCount = activeSantri.length;
-  
-  const activePutraCount = useMemo(() => activeSantri.filter(s => isSantriPutra(s)).length, [activeSantri]);
-  const activePutriCount = useMemo(() => activeSantri.filter(s => isSantriPutri(s)).length, [activeSantri]);
+  const {
+      activeSantri,
+      activePutraCount,
+      activePutriCount,
+      allPutraCount,
+      allPutriCount,
+      statusCounts,
+  } = useMemo(() => {
+      const active: Santri[] = [];
+      const counts = {} as Record<Santri['status'], number>;
+      let aPutra = 0;
+      let aPutri = 0;
+      let tPutra = 0;
+      let tPutri = 0;
 
-  const allPutraCount = useMemo(() => santriList.filter(s => isSantriPutra(s)).length, [santriList]);
-  const allPutriCount = useMemo(() => santriList.filter(s => isSantriPutri(s)).length, [santriList]);
+      for (const s of santriList) {
+          counts[s.status] = (counts[s.status] || 0) + 1;
+          const isPutra = isSantriPutra(s);
+          const isPutri = isSantriPutri(s);
+          if (isPutra) tPutra += 1;
+          if (isPutri) tPutri += 1;
+          if (s.status === 'Aktif') {
+              active.push(s);
+              if (isPutra) aPutra += 1;
+              if (isPutri) aPutri += 1;
+          }
+      }
+      return {
+          activeSantri: active,
+          activePutraCount: aPutra,
+          activePutriCount: aPutri,
+          allPutraCount: tPutra,
+          allPutriCount: tPutri,
+          statusCounts: counts,
+      };
+  }, [santriList]);
+
+  const activeSantriCount = activeSantri.length;
 
   // Current displayed santri dataset based on viewScope toggle
   const currentSantriList = viewScope === 'aktif' ? activeSantri : santriList;
   const currentTotal = currentSantriList.length;
   const currentPutra = viewScope === 'aktif' ? activePutraCount : allPutraCount;
   const currentPutri = viewScope === 'aktif' ? activePutriCount : allPutriCount;
-
-  // Status breakdown counts
-  const statusCounts = useMemo(() => santriList.reduce((acc, santri) => {
-      acc[santri.status] = (acc[santri.status] || 0) + 1;
-      return acc;
-  }, {} as Record<Santri['status'], number>), [santriList]);
   
   const statusColors: Record<Santri['status'], string> = { 
     'Aktif': 'text-teal-500', 
@@ -227,44 +254,22 @@ const Dashboard: React.FC<DashboardProps> = ({ navigateTo }) => {
     }));
   }, [statusCounts, totalSantri]);
 
-  // Distribution per Jenjang, Kelas, and Rombel (using currentSantriList and type-coercion safe matching)
-  const santriByJenjang = useMemo(() => settings.jenjang.map(jenjang => {
-        const santriInJenjang = currentSantriList.filter(s => Number(s.jenjangId) === Number(jenjang.id));
-        const total = santriInJenjang.length;
-        const putra = santriInJenjang.filter(s => isSantriPutra(s)).length;
-        const putri = santriInJenjang.filter(s => isSantriPutri(s)).length;
-        
-        const statuses = statusData.map(s => { 
-            const count = santriInJenjang.filter(santri => santri.status === s.name).length; 
-            return { ...s, count, percentage: total > 0 ? (count / total) * 100 : 0 }; 
-        });
+  const rombelNameMap = useMemo(() => {
+      const map = new Map<number, string>();
+      settings.rombel.forEach(r => map.set(Number(r.id), r.nama));
+      return map;
+  }, [settings.rombel]);
 
-        const kelasBreakdown = settings.kelas.filter(k => Number(k.jenjangId) === Number(jenjang.id)).map(kelas => {
-            const santriInKelas = santriInJenjang.filter(s => Number(s.kelasId) === Number(kelas.id));
-            const rombels = settings.rombel.filter(r => Number(r.kelasId) === Number(kelas.id)).map(rombel => {
-                 const santriInRombel = santriInKelas.filter(s => Number(s.rombelId) === Number(rombel.id));
-                 return {
-                     id: rombel.id,
-                     nama: rombel.nama,
-                     total: santriInRombel.length,
-                     putra: santriInRombel.filter(s => isSantriPutra(s)).length,
-                     putri: santriInRombel.filter(s => isSantriPutri(s)).length
-                 };
-            });
-            return { 
-                id: kelas.id, 
-                nama: kelas.nama, 
-                total: santriInKelas.length, 
-                putra: santriInKelas.filter(s => isSantriPutra(s)).length, 
-                putri: santriInKelas.filter(s => isSantriPutri(s)).length,
-                rombels
-            };
-        });
+  // Single-pass O(N) distribution per Jenjang, Kelas, and Rombel
+  const santriByJenjang = useMemo(
+      () => buildSantriByJenjangBreakdown(settings, currentSantriList, statusData),
+      [settings.jenjang, settings.kelas, settings.rombel, currentSantriList, statusData]
+  );
 
-        return { id: jenjang.id, nama: jenjang.nama, total, putra, putri, statuses, kelasBreakdown };
-  }), [settings.jenjang, settings.kelas, settings.rombel, currentSantriList, statusData]);
-  
-  const recentSantri = [...santriList].sort((a, b) => new Date(b.tanggalMasuk).getTime() - new Date(a.tanggalMasuk).getTime()).slice(0, 5);
+  const recentSantri = useMemo(
+      () => [...santriList].sort((a, b) => new Date(b.tanggalMasuk).getTime() - new Date(a.tanggalMasuk).getTime()).slice(0, 5),
+      [santriList]
+  );
 
   return (
     <div id="dashboard-container" className="printable-content-wrapper space-y-6">
@@ -439,11 +444,11 @@ const Dashboard: React.FC<DashboardProps> = ({ navigateTo }) => {
                                         </div>
                                         <div className="flex-grow min-w-0">
                                             <p className="text-sm font-semibold text-app-text truncate">{santri.namaLengkap}</p>
-                                            <p className="text-xs app-text-muted">{settings.rombel.find(r => Number(r.id) === Number(santri.rombelId))?.nama || 'N/A'}</p>
+                                            <p className="text-xs app-text-muted">{rombelNameMap.get(Number(santri.rombelId)) || 'N/A'}</p>
                                         </div>
                                         <div className="flex flex-col items-end flex-shrink-0">
                                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${santri.status === 'Aktif' ? 'bg-teal-50 text-teal-700' : 'bg-slate-100 text-slate-600'}`}>{santri.status}</span>
-                                            <span className="text-[10px] app-text-muted mt-1">{new Date(santri.tanggalMasuk).toLocaleDateString()}</span>
+                                            <span className="text-[10px] app-text-muted mt-1">{new Date(santri.tanggalMasuk).toLocaleDateString('id-ID')}</span>
                                         </div>
                                     </li>
                                 ))}

@@ -76,7 +76,7 @@ export const SuratSettingsDrawer: React.FC<SuratSettingsDrawerProps> = ({
     currentSantri
 }) => {
     const [activeSection, setActiveSection] = useState<'all' | 'kop' | 'margin' | 'ttd' | 'tanggal'>('all');
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
 
     if (!isOpen) return null;
 

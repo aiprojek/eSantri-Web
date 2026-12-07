@@ -44,9 +44,13 @@ const Settings: React.FC = () => {
                 dropboxAppKey: '',
                 dropboxAppSecret: '',
                 webdavPassword: '',
+                r2StaffKey: '',
+                r2AdminKey: '',
                 r2AccessKeyId: '',
                 r2SecretAccessKey: '',
                 supabaseAnonKey: '',
+                d1OwnerKey: '',
+                d1MemberKey: '',
                 d1ApiToken: ''
             }
         });
@@ -110,9 +114,13 @@ const Settings: React.FC = () => {
                 dropboxAppKey: localSettings.cloudSyncConfig?.dropboxAppKey || '',
                 dropboxAppSecret: localSettings.cloudSyncConfig?.dropboxAppSecret || '',
                 webdavPassword: localSettings.cloudSyncConfig?.webdavPassword || '',
+                r2StaffKey: localSettings.cloudSyncConfig?.r2StaffKey || '',
+                r2AdminKey: localSettings.cloudSyncConfig?.r2AdminKey || '',
                 r2AccessKeyId: localSettings.cloudSyncConfig?.r2AccessKeyId || '',
                 r2SecretAccessKey: localSettings.cloudSyncConfig?.r2SecretAccessKey || '',
                 supabaseAnonKey: localSettings.cloudSyncConfig?.supabaseAnonKey || '',
+                d1OwnerKey: localSettings.cloudSyncConfig?.d1OwnerKey || '',
+                d1MemberKey: localSettings.cloudSyncConfig?.d1MemberKey || '',
                 d1ApiToken: localSettings.cloudSyncConfig?.d1ApiToken || ''
             }
         };
@@ -127,9 +135,13 @@ const Settings: React.FC = () => {
                 dropboxAppKey: '',
                 dropboxAppSecret: '',
                 webdavPassword: '',
+                r2StaffKey: '',
+                r2AdminKey: '',
                 r2AccessKeyId: '',
                 r2SecretAccessKey: '',
                 supabaseAnonKey: '',
+                d1OwnerKey: '',
+                d1MemberKey: '',
                 d1ApiToken: ''
             }
         });
@@ -160,6 +172,12 @@ const Settings: React.FC = () => {
                     if (!dataToSave.cloudSyncConfig.webdavPassword && settings.cloudSyncConfig.webdavPassword) {
                         dataToSave.cloudSyncConfig.webdavPassword = settings.cloudSyncConfig.webdavPassword;
                     }
+                    if (!dataToSave.cloudSyncConfig.r2StaffKey && settings.cloudSyncConfig.r2StaffKey) {
+                        dataToSave.cloudSyncConfig.r2StaffKey = settings.cloudSyncConfig.r2StaffKey;
+                    }
+                    if (!dataToSave.cloudSyncConfig.r2AdminKey && settings.cloudSyncConfig.r2AdminKey) {
+                        dataToSave.cloudSyncConfig.r2AdminKey = settings.cloudSyncConfig.r2AdminKey;
+                    }
                     if (!dataToSave.cloudSyncConfig.r2AccessKeyId && settings.cloudSyncConfig.r2AccessKeyId) {
                         dataToSave.cloudSyncConfig.r2AccessKeyId = settings.cloudSyncConfig.r2AccessKeyId;
                     }
@@ -168,6 +186,12 @@ const Settings: React.FC = () => {
                     }
                     if (!dataToSave.cloudSyncConfig.supabaseAnonKey && settings.cloudSyncConfig.supabaseAnonKey) {
                         dataToSave.cloudSyncConfig.supabaseAnonKey = settings.cloudSyncConfig.supabaseAnonKey;
+                    }
+                    if (!dataToSave.cloudSyncConfig.d1OwnerKey && settings.cloudSyncConfig.d1OwnerKey) {
+                        dataToSave.cloudSyncConfig.d1OwnerKey = settings.cloudSyncConfig.d1OwnerKey;
+                    }
+                    if (!dataToSave.cloudSyncConfig.d1MemberKey && settings.cloudSyncConfig.d1MemberKey) {
+                        dataToSave.cloudSyncConfig.d1MemberKey = settings.cloudSyncConfig.d1MemberKey;
                     }
                     if (!dataToSave.cloudSyncConfig.d1ApiToken && settings.cloudSyncConfig.d1ApiToken) {
                         dataToSave.cloudSyncConfig.d1ApiToken = settings.cloudSyncConfig.d1ApiToken;
@@ -183,9 +207,13 @@ const Settings: React.FC = () => {
                             dropboxAppKey: '',
                             dropboxAppSecret: '',
                             webdavPassword: '',
+                            r2StaffKey: '',
+                            r2AdminKey: '',
                             r2AccessKeyId: '',
                             r2SecretAccessKey: '',
                             supabaseAnonKey: '',
+                            d1OwnerKey: '',
+                            d1MemberKey: '',
                             d1ApiToken: ''
                         }
                     }));

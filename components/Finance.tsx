@@ -56,12 +56,25 @@ const Finance: React.FC = () => {
 
     useEffect(() => {
         if (printableData || printableSuratTagihanData) {
-            const timer = setTimeout(() => {
-                window.print();
+            const clearPrintable = () => {
                 setPrintableData(null);
                 setPrintableSuratTagihanData(null);
+            };
+            let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+            const handleAfterPrint = () => {
+                if (fallbackTimer) clearTimeout(fallbackTimer);
+                clearPrintable();
+            };
+            window.addEventListener('afterprint', handleAfterPrint, { once: true });
+            const printTimer = setTimeout(() => {
+                window.print();
+                fallbackTimer = setTimeout(clearPrintable, 1500);
             }, 100);
-            return () => clearTimeout(timer);
+            return () => {
+                clearTimeout(printTimer);
+                if (fallbackTimer) clearTimeout(fallbackTimer);
+                window.removeEventListener('afterprint', handleAfterPrint);
+            };
         }
     }, [printableData, printableSuratTagihanData]);
 
@@ -81,7 +94,8 @@ const Finance: React.FC = () => {
     const handlePrintKuitansi = (pembayaran: Pembayaran) => {
         const santri = santriList.find(s => s.id === pembayaran.santriId);
         if (!santri) return;
-        const tagihanTerkait = tagihanList.filter(t => pembayaran.tagihanIds.includes(t.id));
+        const tagihanIdSet = new Set(pembayaran.tagihanIds);
+        const tagihanTerkait = tagihanList.filter(t => tagihanIdSet.has(t.id));
         setPrintableData({ pembayaran, santri, tagihanTerkait });
     };
 

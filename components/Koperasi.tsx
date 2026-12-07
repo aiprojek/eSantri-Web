@@ -16,7 +16,7 @@ import { HeaderTabs } from './common/HeaderTabs';
 type KoperasiTab = 'kasir' | 'teller' | 'produk' | 'gudang' | 'supplier' | 'kasbon' | 'riwayat' | 'keuangan' | 'pengaturan';
 
 // --- MAIN WRAPPER ---
-const Cooperativa: React.FC = () => {
+const Koperasi: React.FC = () => {
     const { currentUser } = useAppContext();
     const canManageKoperasi =
         currentUser?.role === 'admin' || currentUser?.permissions?.koperasi_manajer === 'write';
@@ -51,7 +51,7 @@ const Cooperativa: React.FC = () => {
             <PageHeader
                 eyebrow="Keuangan & Aset"
                 title="Koperasi & Kantin Santri"
-                description="Kelola POS, produk, gudang, supplier, kasbon, transaksi, dan pengaturan cooperativa dari satu workspace."
+                description="Kelola POS, produk, gudang, supplier, kasbon, transaksi, dan pengaturan koperasi dari satu workspace."
                 tabs={
                     <HeaderTabs
                         value={activeTab}
@@ -76,4 +76,4 @@ const Cooperativa: React.FC = () => {
     );
 };
 
-export default Cooperativa;
+export default Koperasi;

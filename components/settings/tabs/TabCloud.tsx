@@ -1,17 +1,40 @@
 import React, { Suspense, useState, useEffect } from 'react';
-import { PondokSettings, SyncProvider, SyncModelType, StorageStats } from '../../../types';
+import { AuditLogSyncIntervalMinutes, PondokSettings, SyncProvider, SyncModelType, StorageStats } from '../../../types';
 import { useAppContext } from '../../../AppContext';
 import { db } from '../../../db';
 import { useFirebase } from '../../../contexts/FirebaseContext';
 import type { TenantMemberInfo, TenantMemberRole } from '../../../services/firebasePairingRuntime';
+import { resolveAuditLogSyncIntervalMinutes } from '../../../services/auditLogBatchUtils';
 import { formatBytes } from '../../../utils/formatters';
 import { loadSyncService } from '../../../utils/lazyCloudServices';
 import { loadFirebaseRealtimeRuntime } from '../../../utils/lazyFirebaseRuntimes';
+import {
+    getDefaultProviderForModel,
+    getSyncModelForProvider,
+    getSyncProviderLabel,
+    getUnsupportedSyncProviderMessage,
+    isDataSyncSupportedProvider,
+    isHubSpokeProvider,
+} from '../../../services/syncProviderRegistry';
+import {
+    CLOCK_SKEW_UPDATED_EVENT,
+    getClockSkewStatus,
+    type ClockSkewStatus,
+} from '../../../utils/clockSkewMonitor';
+import { decodePairingCode, encodePairingCodeV2, generateRandomPassphrase } from '../../../utils/pairingCodeCodec';
 import { LoadingFallback } from '../../common/LoadingFallback';
 import { SectionCard } from '../../common/SectionCard';
+import {
+    evaluateEmptyDevicePublishGuard,
+    evaluateProviderSwitchRisk,
+    prepareCloudSyncConfigForSwitch,
+    type ProviderSwitchAssessment,
+} from '../../../services/syncProviderSwitchGuard';
 
 const FirebaseCloudPanel = React.lazy(() => import('../cloud/FirebaseCloudPanel').then((module) => ({ default: module.FirebaseCloudPanel })));
+import type { SupabasePairingOverride } from '../cloud/SupabaseCloudPanel';
 const SupabaseCloudPanel = React.lazy(() => import('../cloud/SupabaseCloudPanel').then((module) => ({ default: module.SupabaseCloudPanel })));
+import type { D1PairingOverride } from '../cloud/CloudflareD1Panel';
 const CloudflareD1Panel = React.lazy(() => import('../cloud/CloudflareD1Panel').then((module) => ({ default: module.CloudflareD1Panel })));
 const R2CloudPanel = React.lazy(() => import('../cloud/R2CloudPanel').then((module) => ({ default: module.R2CloudPanel })));
 const DropboxCloudPanel = React.lazy(() => import('../cloud/DropboxCloudPanel').then((module) => ({ default: module.DropboxCloudPanel })));
@@ -120,7 +143,14 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
     
     // Pairing States
     const [generatedCode, setGeneratedCode] = useState('');
+    const [generatedPassphrase, setGeneratedPassphrase] = useState('');
+    const [passphraseModalOpen, setPassphraseModalOpen] = useState(false);
+    const [pendingPairingPayload, setPendingPairingPayload] = useState<{ mode: 'session' | 'invite'; data: any } | null>(null);
+    const [adminPassphraseInput, setAdminPassphraseInput] = useState('');
     const [generatedCodeMode, setGeneratedCodeMode] = useState<'session' | 'invite'>('session');
+    const [generatedPairingProvider, setGeneratedPairingProvider] = useState<string>('');
+    const [generatedPairingRole, setGeneratedPairingRole] = useState<string>('');
+    const [generatedPairingLabel, setGeneratedPairingLabel] = useState<string>('');
     const [selectedInviteRole, setSelectedInviteRole] = useState<TenantMemberRole>('admin');
     const [isCleaningInvites, setIsCleaningInvites] = useState(false);
     const [lastCleanupDeletedCount, setLastCleanupDeletedCount] = useState<number | null>(null);
@@ -129,8 +159,20 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
     const [updatingMemberUid, setUpdatingMemberUid] = useState<string | null>(null);
     const [revokingMemberUid, setRevokingMemberUid] = useState<string | null>(null);
     const [inputPairingCode, setInputPairingCode] = useState('');
+    const [pairingPassphrase, setPairingPassphrase] = useState('');
     const [isProcessingPairing, setIsProcessingPairing] = useState(false);
-    const [pairingStep, setPairingStep] = useState(''); 
+    const [pairingStep, setPairingStep] = useState('');
+    const [clockSkew, setClockSkew] = useState<ClockSkewStatus>(() => getClockSkewStatus());
+    const [pendingSwitchAssessment, setPendingSwitchAssessment] = useState<ProviderSwitchAssessment | null>(null);
+
+    useEffect(() => {
+        const handler = (event: Event) => {
+            const detail = (event as CustomEvent<ClockSkewStatus>).detail;
+            setClockSkew(detail || getClockSkewStatus());
+        };
+        window.addEventListener(CLOCK_SKEW_UPDATED_EVENT, handler);
+        return () => window.removeEventListener(CLOCK_SKEW_UPDATED_EVENT, handler);
+    }, []);
 
     const saveSettingsSafely = async (candidate: PondokSettings) => {
         const dataToSave = { ...candidate };
@@ -143,6 +185,12 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         if (!dataToSave.cloudSyncConfig.webdavPassword && settings.cloudSyncConfig.webdavPassword) {
             dataToSave.cloudSyncConfig.webdavPassword = settings.cloudSyncConfig.webdavPassword;
         }
+        if (!dataToSave.cloudSyncConfig.r2StaffKey && settings.cloudSyncConfig.r2StaffKey) {
+            dataToSave.cloudSyncConfig.r2StaffKey = settings.cloudSyncConfig.r2StaffKey;
+        }
+        if (!dataToSave.cloudSyncConfig.r2AdminKey && settings.cloudSyncConfig.r2AdminKey) {
+            dataToSave.cloudSyncConfig.r2AdminKey = settings.cloudSyncConfig.r2AdminKey;
+        }
         if (!dataToSave.cloudSyncConfig.r2AccessKeyId && settings.cloudSyncConfig.r2AccessKeyId) {
             dataToSave.cloudSyncConfig.r2AccessKeyId = settings.cloudSyncConfig.r2AccessKeyId;
         }
@@ -151,6 +199,12 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         }
         if (!dataToSave.cloudSyncConfig.supabaseAnonKey && settings.cloudSyncConfig.supabaseAnonKey) {
             dataToSave.cloudSyncConfig.supabaseAnonKey = settings.cloudSyncConfig.supabaseAnonKey;
+        }
+        if (!dataToSave.cloudSyncConfig.d1OwnerKey && settings.cloudSyncConfig.d1OwnerKey) {
+            dataToSave.cloudSyncConfig.d1OwnerKey = settings.cloudSyncConfig.d1OwnerKey;
+        }
+        if (!dataToSave.cloudSyncConfig.d1MemberKey && settings.cloudSyncConfig.d1MemberKey) {
+            dataToSave.cloudSyncConfig.d1MemberKey = settings.cloudSyncConfig.d1MemberKey;
         }
         if (!dataToSave.cloudSyncConfig.d1ApiToken && settings.cloudSyncConfig.d1ApiToken) {
             dataToSave.cloudSyncConfig.d1ApiToken = settings.cloudSyncConfig.d1ApiToken;
@@ -161,7 +215,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
     useEffect(() => {
         const fetchStats = async () => {
             const config = settings.cloudSyncConfig;
-            if (config.provider === 'none') {
+            if (!config || !isHubSpokeProvider(config.provider) || !isDataSyncSupportedProvider(config.provider)) {
                 setStorageStats(null);
                 return;
             }
@@ -173,6 +227,9 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                     const stats = await getCloudStorageStats(config);
                     setStorageStats(stats);
                 } else if (config.provider === 'webdav' && config.webdavUrl) {
+                    const stats = await getCloudStorageStats(config);
+                    setStorageStats(stats);
+                } else if (config.provider === 'cloudflare_r2' && config.r2WorkerUrl && config.r2AdminKey) {
                     const stats = await getCloudStorageStats(config);
                     setStorageStats(stats);
                 }
@@ -218,43 +275,84 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
 
     // Current state resolution
     const currentProvider = localSettings.cloudSyncConfig?.provider || 'none';
-    const currentModel: SyncModelType = localSettings.cloudSyncConfig?.syncModel || (
-        currentProvider === 'none' ? 'none' :
-        ['firebase', 'supabase', 'cloudflare_d1'].includes(currentProvider) ? 'realtime' : 'hub_spoke'
-    );
+    const currentModel: SyncModelType =
+        localSettings.cloudSyncConfig?.syncModel || getSyncModelForProvider(currentProvider);
+    const isCurrentProviderSupported =
+        currentProvider === 'none' || isDataSyncSupportedProvider(currentProvider);
+
+    const applyConfirmedProviderSwitch = (targetProvider: SyncProvider, modelOverride?: SyncModelType) => {
+        try {
+            sessionStorage.removeItem('esantri_sync_plaintext_master_rejected');
+        } catch {
+            // ignore
+        }
+        setLocalSettings((prev) => {
+            const nextCloudConfig = prepareCloudSyncConfigForSwitch(prev.cloudSyncConfig, targetProvider);
+            if (modelOverride) {
+                nextCloudConfig.syncModel = modelOverride;
+            }
+            return {
+                ...prev,
+                cloudSyncConfig: nextCloudConfig,
+            };
+        });
+        setStorageStats(null);
+        setPendingSwitchAssessment(null);
+    };
+
+    const requestProviderSwitch = async (targetProvider: SyncProvider, modelOverride?: SyncModelType) => {
+        const assessment = await evaluateProviderSwitchRisk({
+            savedConfig: settings.cloudSyncConfig,
+            currentDraftProvider: currentProvider,
+            targetProvider,
+        });
+
+        if (assessment.requiresConfirmation) {
+            setPendingSwitchAssessment(assessment);
+            return;
+        }
+
+        applyConfirmedProviderSwitch(targetProvider, modelOverride);
+        if (assessment.localDataset.isEmpty && targetProvider !== 'none') {
+            showToast(
+                'Perangkat lokal masih kosong (0 data). Setelah tersambung ke penyedia ini, gunakan "Tarik Data / Ambil Master" lebih dahulu agar tidak menimpa data di Cloud.',
+                'info'
+            );
+        }
+    };
 
     const handleModelChange = (model: SyncModelType) => {
         let newProvider: SyncProvider = 'none';
         if (model === 'realtime') {
-            newProvider = ['firebase', 'supabase', 'cloudflare_d1'].includes(currentProvider) ? currentProvider : 'firebase';
+            newProvider =
+                getSyncModelForProvider(currentProvider) === 'realtime' &&
+                isDataSyncSupportedProvider(currentProvider)
+                    ? currentProvider
+                    : getDefaultProviderForModel('realtime');
         } else if (model === 'hub_spoke') {
-            newProvider = ['cloudflare_r2', 'dropbox', 'webdav'].includes(currentProvider) ? currentProvider : 'cloudflare_r2';
+            newProvider =
+                getSyncModelForProvider(currentProvider) === 'hub_spoke' &&
+                isDataSyncSupportedProvider(currentProvider)
+                    ? currentProvider
+                    : getDefaultProviderForModel('hub_spoke');
         } else {
             newProvider = 'none';
         }
-        setLocalSettings(prev => ({
-            ...prev,
-            cloudSyncConfig: {
-                ...prev.cloudSyncConfig,
-                syncModel: model,
-                provider: newProvider
-            }
-        }));
-        setStorageStats(null);
+        if (newProvider === currentProvider && model === currentModel) {
+            return;
+        }
+        void requestProviderSwitch(newProvider, model);
     };
 
     const handleSyncProviderChange = (provider: SyncProvider) => {
-        const model: SyncModelType = provider === 'none' ? 'none' :
-            ['firebase', 'supabase', 'cloudflare_d1'].includes(provider) ? 'realtime' : 'hub_spoke';
-        setLocalSettings(prev => ({
-            ...prev,
-            cloudSyncConfig: { 
-                ...prev.cloudSyncConfig, 
-                provider,
-                syncModel: model
-            }
-        }));
-        setStorageStats(null);
+        if (provider !== 'none' && !isDataSyncSupportedProvider(provider)) {
+            showToast(getUnsupportedSyncProviderMessage(provider), 'info');
+            return;
+        }
+        if (provider === currentProvider) {
+            return;
+        }
+        void requestProviderSwitch(provider);
     };
 
     const handleSyncConfigChange = (field: string, value: unknown) => {
@@ -342,19 +440,28 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
 
     // --- PAIRING LOGIC (Universal: Real-Time & Hub & Spoke) ---
 
-    const handleGeneratePairingCode = async () => {
+    const handleGeneratePairingCode = async (override?: D1PairingOverride | SupabasePairingOverride) => {
         const config = localSettings.cloudSyncConfig;
-        setGeneratedCodeMode('session');
-        
+        const d1Override = config.provider === 'cloudflare_d1' ? (override as D1PairingOverride | undefined) : undefined;
+        const sbOverride = config.provider === 'supabase' ? (override as SupabasePairingOverride | undefined) : undefined;
+
+        if (!config.provider || config.provider === 'none') {
+            showToast('Pilih penyedia cloud terlebih dahulu sebelum membagikan sesi.', 'error');
+            return;
+        }
+        if (!isDataSyncSupportedProvider(config.provider)) {
+            showToast(getUnsupportedSyncProviderMessage(config.provider), 'error');
+            return;
+        }
+
         const effectiveDropboxKey = config.dropboxAppKey || settings.cloudSyncConfig.dropboxAppKey;
         const effectiveDropboxSecret = config.dropboxAppSecret || settings.cloudSyncConfig.dropboxAppSecret;
         const effectiveWebdavPassword = config.webdavPassword || settings.cloudSyncConfig.webdavPassword;
-        const effectiveR2AccessKey = config.r2AccessKeyId || settings.cloudSyncConfig.r2AccessKeyId;
-        const effectiveR2SecretKey = config.r2SecretAccessKey || settings.cloudSyncConfig.r2SecretAccessKey;
-        const effectiveSupabaseAnon = config.supabaseAnonKey || settings.cloudSyncConfig.supabaseAnonKey;
-        const effectiveD1Token = config.d1ApiToken || settings.cloudSyncConfig.d1ApiToken;
 
-        let payloadString = '';
+        let payloadData: any = null;
+        let mode: 'session' | 'invite' = 'session';
+        let modalRole = '';
+        let modalLabel = '';
 
         if (config.provider === 'dropbox') {
             if (!config.dropboxRefreshToken) {
@@ -365,59 +472,131 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                 showToast('App Key atau App Secret belum diisi. Keduanya wajib ada bagi Admin untuk membagikan akses.', 'error');
                 return;
             }
-            payloadString = JSON.stringify({
+            payloadData = {
                 p: 'dropbox',
                 k: effectiveDropboxKey,
                 s: effectiveDropboxSecret,
-                r: config.dropboxRefreshToken
-            });
+                r: config.dropboxRefreshToken,
+            };
         } else if (config.provider === 'webdav') {
             if (!config.webdavUrl || !config.webdavUsername || !effectiveWebdavPassword) {
                 showToast('Konfigurasi WebDAV belum lengkap. Harap isi URL, Username, dan Password.', 'error');
                 return;
             }
-            payloadString = JSON.stringify({
+            payloadData = {
                 p: 'webdav',
                 u: config.webdavUrl,
                 n: config.webdavUsername,
-                w: effectiveWebdavPassword
-            });
+                w: effectiveWebdavPassword,
+            };
         } else if (config.provider === 'cloudflare_r2') {
-            if (!config.r2AccountId || !effectiveR2AccessKey || !effectiveR2SecretKey || !config.r2BucketName) {
-                showToast('Konfigurasi R2 belum lengkap. Harap isi Account ID, Bucket Name, dan Access Keys.', 'error');
+            const effectiveR2WorkerUrl = (config.r2WorkerUrl || settings.cloudSyncConfig.r2WorkerUrl || '').trim();
+            const effectiveR2StaffKey = (config.r2StaffKey || settings.cloudSyncConfig.r2StaffKey || '').trim();
+            if (!effectiveR2WorkerUrl || !effectiveR2StaffKey) {
+                showToast('Konfigurasi Cloudflare R2 belum lengkap. Harap isi Worker URL dan Staff Key.', 'error');
                 return;
             }
-            payloadString = JSON.stringify({
+            // KRITIS: HANYA kirim URL Worker dan Staff Key. Admin Key TIDAK PERNAH disertakan dalam kode pairing!
+            payloadData = {
                 p: 'cloudflare_r2',
-                a: config.r2AccountId,
-                k: effectiveR2AccessKey,
-                s: effectiveR2SecretKey,
-                b: config.r2BucketName,
-                e: config.r2Endpoint,
-                u: config.r2PublicUrl
-            });
-        } else if (config.provider === 'supabase') {
-            if (!config.supabaseUrl || !effectiveSupabaseAnon) {
-                showToast('Konfigurasi Supabase belum lengkap. Harap isi Project URL dan Anon Key.', 'error');
-                return;
-            }
-            payloadString = JSON.stringify({
-                p: 'supabase',
-                u: config.supabaseUrl,
-                k: effectiveSupabaseAnon,
-                pr: config.supabaseTablePrefix
-            });
+                u: effectiveR2WorkerUrl,
+                s: effectiveR2StaffKey,
+            };
         } else if (config.provider === 'cloudflare_d1') {
-            if (!config.d1WorkerUrl || !effectiveD1Token) {
-                showToast('Konfigurasi Cloudflare D1 belum lengkap. Harap isi Worker URL dan API Token.', 'error');
+            const effectiveD1WorkerUrl = (
+                d1Override?.workerUrl ||
+                config.d1WorkerUrl ||
+                settings.cloudSyncConfig.d1WorkerUrl ||
+                ''
+            ).trim();
+            const effectiveD1MemberKey = (
+                d1Override?.memberKey ||
+                config.d1MemberKey ||
+                settings.cloudSyncConfig.d1MemberKey ||
+                ''
+            ).trim();
+            const effectiveD1TenantId = (
+                d1Override?.tenantId ||
+                config.d1TenantId ||
+                settings.cloudSyncConfig.d1TenantId ||
+                'default'
+            ).trim() || 'default';
+
+            if (!effectiveD1WorkerUrl || !effectiveD1MemberKey) {
+                showToast(
+                    'Konfigurasi pairing Cloudflare D1 membutuhkan Worker URL dan Member Key (OWNER_KEY tidak pernah disertakan dalam kode pairing).',
+                    'error'
+                );
                 return;
             }
-            payloadString = JSON.stringify({
+
+            modalRole = d1Override?.role || config.d1MemberRole || settings.cloudSyncConfig.d1MemberRole || '';
+            modalLabel = d1Override?.label || config.d1MemberLabel || settings.cloudSyncConfig.d1MemberLabel || '';
+
+            // KRITIS: HANYA kirim Worker URL, Member Key, dan Tenant ID. d1OwnerKey TIDAK PERNAH disertakan!
+            payloadData = {
                 p: 'cloudflare_d1',
-                w: config.d1WorkerUrl,
-                t: effectiveD1Token,
-                d: config.d1DatabaseName
+                u: effectiveD1WorkerUrl,
+                k: effectiveD1MemberKey,
+                t: effectiveD1TenantId,
+                a: resolveAuditLogSyncIntervalMinutes(config),
+                ...(modalRole ? { r: modalRole } : {}),
+                ...(modalLabel ? { l: modalLabel } : {}),
+            };
+        } else if (config.provider === 'supabase') {
+            const [{ extractSupabaseBaseUrl, getSupabaseSyncSession, isSupabaseSecretKey }, { SupabaseRecordStoreAdapter }] = await Promise.all([
+                import('../../../services/supabaseClient'),
+                import('../../../services/syncProviders/supabaseAdapter'),
+            ]);
+            const effectiveSbUrl = extractSupabaseBaseUrl(
+                sbOverride?.supabaseUrl || config.supabaseUrl || settings.cloudSyncConfig.supabaseUrl || ''
+            );
+            const effectiveSbAnonKey = (
+                sbOverride?.anonKey || config.supabaseAnonKey || settings.cloudSyncConfig.supabaseAnonKey || ''
+            ).trim();
+            const effectiveSbTenantId = (
+                sbOverride?.tenantId ||
+                config.supabasePairedTenantId ||
+                settings.cloudSyncConfig.supabasePairedTenantId ||
+                'default'
+            ).trim() || 'default';
+
+            if (!effectiveSbUrl || !effectiveSbAnonKey || isSupabaseSecretKey(effectiveSbAnonKey)) {
+                showToast('Project URL dan Publishable/Anon Public Key Supabase wajib valid sebelum membuat kode pairing.', 'error');
+                return;
+            }
+            if (!getSupabaseSyncSession(effectiveSbUrl)) {
+                showToast('Silakan login ke akun Supabase di panel di bawah terlebih dahulu sebelum membuat undangan pairing.', 'error');
+                return;
+            }
+            const adapter = new SupabaseRecordStoreAdapter({
+                supabaseUrl: effectiveSbUrl,
+                anonKey: effectiveSbAnonKey,
+                tenantId: effectiveSbTenantId,
             });
+            try {
+                await adapter.cleanupInvites();
+            } catch {
+                // best-effort cleanup
+            }
+            const targetRole = sbOverride?.role || selectedInviteRole || 'staff';
+            const targetLabel = sbOverride?.label || '';
+            const invite = await adapter.createInvite(targetRole, targetLabel || undefined, 24);
+
+            // KRITIS: HANYA token undangan sekali pakai (<=24 jam) + endpoint publik. Session JWT TIDAK PERNAH disertakan!
+            payloadData = {
+                p: 'supabase',
+                u: effectiveSbUrl,
+                k: effectiveSbAnonKey,
+                t: invite.tenantId || effectiveSbTenantId,
+                i: invite.inviteToken,
+                r: invite.role,
+                a: resolveAuditLogSyncIntervalMinutes(config),
+                ...(invite.label ? { l: invite.label } : {}),
+            };
+            mode = 'invite';
+            modalRole = invite.role;
+            modalLabel = invite.label || targetLabel;
         } else if (config.provider === 'firebase' && fbUser) {
             const pairedTenantId = config.firebasePairedTenantId?.trim();
             if (pairedTenantId && pairedTenantId !== fbUser.uid) {
@@ -434,11 +613,13 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                 console.warn('Auto-cleanup undangan Firebase dilewati:', cleanupErr);
             }
             const inviteId = await createTenantInvite(selectedInviteRole);
-            payloadString = JSON.stringify({
+            payloadData = {
                 p: 'firebase',
-                i: inviteId
-            });
-            setGeneratedCodeMode('invite');
+                i: inviteId,
+                a: resolveAuditLogSyncIntervalMinutes(config),
+            };
+            mode = 'invite';
+            modalRole = selectedInviteRole;
         } else if (config.provider === 'firebase') {
             showToast('Silakan login dengan Google terlebih dahulu.', 'error');
             return;
@@ -446,9 +627,33 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
             showToast('Pilih penyedia cloud terlebih dahulu sebelum membagikan sesi.', 'error');
             return;
         }
-        
-        const encoded = btoa(payloadString); 
-        setGeneratedCode(`ESANTRI-CLOUD-${encoded}`);
+
+        setGeneratedPairingProvider(config.provider);
+        setGeneratedPairingRole(modalRole);
+        setGeneratedPairingLabel(modalLabel);
+        setPendingPairingPayload({ mode, data: payloadData });
+        setAdminPassphraseInput(generateRandomPassphrase());
+        setPassphraseModalOpen(true);
+    };
+
+    const handleConfirmCreateEncryptedCode = async () => {
+        if (!pendingPairingPayload) return;
+        const cleanPass = adminPassphraseInput.trim();
+        if (cleanPass.length < 6) {
+            showToast('Passphrase pairing minimal 6 karakter demi keamanan.', 'error');
+            return;
+        }
+        try {
+            const v2Code = await encodePairingCodeV2(pendingPairingPayload.data, cleanPass);
+            setGeneratedCode(v2Code);
+            setGeneratedPassphrase(cleanPass);
+            setGeneratedCodeMode(pendingPairingPayload.mode);
+            setPassphraseModalOpen(false);
+            setPendingPairingPayload(null);
+            showToast('Kode pairing terenkripsi (v2) berhasil dibuat.', 'success');
+        } catch (err) {
+            showToast(`Gagal membuat kode pairing: ${(err as Error).message}`, 'error');
+        }
     };
 
     const handleCleanupFirebaseInvites = async () => {
@@ -518,11 +723,23 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         setIsProcessingPairing(true);
         
         try {
-            const rawCode = inputPairingCode.replace('ESANTRI-CLOUD-', '').trim();
-            const decoded = atob(rawCode);
-            const data = JSON.parse(decoded);
+            const decodedPairing = await decodePairingCode<any>(inputPairingCode, pairingPassphrase || undefined);
+            const data = decodedPairing.payload;
+
+            if (!data || !data.p) {
+                throw new Error("Format kode tidak dikenali.");
+            }
+            if (!isDataSyncSupportedProvider(data.p)) {
+                throw new Error(getUnsupportedSyncProviderMessage(data.p));
+            }
+            if (decodedPairing.legacyWarning) {
+                showToast(decodedPairing.legacyWarning, 'info');
+            }
 
             let updatedConfig = { ...settings.cloudSyncConfig };
+            const pairedAuditInterval = [0, 10, 15, 30].includes(Number(data.a))
+                ? (Number(data.a) as AuditLogSyncIntervalMinutes)
+                : undefined;
 
             if (data.p === 'dropbox') {
                 updatedConfig = {
@@ -549,30 +766,102 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                     ...updatedConfig,
                     provider: 'cloudflare_r2',
                     syncModel: 'hub_spoke',
-                    r2AccountId: data.a,
-                    r2AccessKeyId: data.k,
-                    r2SecretAccessKey: data.s,
-                    r2BucketName: data.b,
-                    r2Endpoint: data.e,
-                    r2PublicUrl: data.u
-                };
-            } else if (data.p === 'supabase') {
-                updatedConfig = {
-                    ...updatedConfig,
-                    provider: 'supabase',
-                    syncModel: 'realtime',
-                    supabaseUrl: data.u,
-                    supabaseAnonKey: data.k,
-                    supabaseTablePrefix: data.pr
+                    r2WorkerUrl: data.u,
+                    r2StaffKey: data.s,
+                    r2AdminKey: '',
                 };
             } else if (data.p === 'cloudflare_d1') {
+                if (!data.u || !data.k) {
+                    throw new Error('Kode pairing Cloudflare D1 tidak lengkap (Worker URL atau Member Key kosong).');
+                }
+                const { D1RecordStoreAdapter } = await import('../../../services/syncProviders/d1Adapter');
+                const probeAdapter = new D1RecordStoreAdapter({
+                    workerUrl: String(data.u).trim(),
+                    memberKey: String(data.k).trim(),
+                    tenantId: String(data.t || 'default').trim() || 'default',
+                });
+                setPairingStep('validating');
+                const ver = await probeAdapter.checkVersion();
+                if (ver.isOutdated) {
+                    showToast(`Peringatan: Skrip Worker D1 versi lama (v${ver.scriptVersion}). Admin disarankan memperbarui ke v${ver.expectedVersion}.`, 'info');
+                }
+                const who = await probeAdapter.whoami();
                 updatedConfig = {
                     ...updatedConfig,
                     provider: 'cloudflare_d1',
                     syncModel: 'realtime',
-                    d1WorkerUrl: data.w,
-                    d1ApiToken: data.t,
-                    d1DatabaseName: data.d
+                    d1WorkerUrl: String(data.u).trim(),
+                    d1MemberKey: String(data.k).trim(),
+                    d1OwnerKey: '',
+                    d1TenantId: who.tenantId || String(data.t || 'default').trim() || 'default',
+                    d1MemberRole: who.role,
+                    d1MemberLabel: who.label || String(data.l || ''),
+                    ...(pairedAuditInterval !== undefined ? { auditLogSyncIntervalMinutes: pairedAuditInterval } : {}),
+                };
+            } else if (data.p === 'supabase') {
+                if (!data.u || !data.k || !data.i) {
+                    throw new Error('Kode pairing Supabase tidak lengkap (URL, Key publik, atau token undangan kosong).');
+                }
+                const [{ extractSupabaseBaseUrl, getSupabaseSyncSession, isSupabaseSecretKey }, { SupabaseRecordStoreAdapter }] = await Promise.all([
+                    import('../../../services/supabaseClient'),
+                    import('../../../services/syncProviders/supabaseAdapter'),
+                ]);
+                const cleanUrl = extractSupabaseBaseUrl(String(data.u));
+                const cleanKey = String(data.k).trim();
+                const targetTenantId = String(data.t || 'default').trim() || 'default';
+                if (!cleanUrl || isSupabaseSecretKey(cleanKey)) {
+                    throw new Error('Konfigurasi Supabase pada kode pairing tidak valid atau memakai kunci secret.');
+                }
+
+                const probeAdapter = new SupabaseRecordStoreAdapter({
+                    supabaseUrl: cleanUrl,
+                    anonKey: cleanKey,
+                    tenantId: targetTenantId,
+                });
+                const ver = await probeAdapter.checkSchemaVersion();
+                if (ver.isOutdated) {
+                    showToast(`Peringatan: Skema SQL Supabase belum terpasang atau versi lama (${ver.schemaVersion ?? 'kosong'}). Admin disarankan menjalankan Skema SQL v${ver.expectedVersion}.`, 'info');
+                }
+
+                if (!getSupabaseSyncSession(cleanUrl)) {
+                    const prefillConfig = {
+                        ...settings.cloudSyncConfig,
+                        provider: 'supabase' as SyncProvider,
+                        syncModel: 'realtime' as SyncModelType,
+                        supabaseUrl: cleanUrl,
+                        supabaseAnonKey: cleanKey,
+                        supabasePairedTenantId: targetTenantId,
+                        ...(pairedAuditInterval !== undefined ? { auditLogSyncIntervalMinutes: pairedAuditInterval } : {}),
+                    };
+                    await saveSettingsSafely({ ...settings, cloudSyncConfig: prefillConfig });
+                    setLocalSettings((prev) => ({ ...prev, cloudSyncConfig: prefillConfig }));
+                    showToast(
+                        'Konfigurasi Supabase disimpan. Silakan login akun Supabase Anda di panel di bawah, lalu klik "Hubungkan" sekali lagi untuk menukar undangan.',
+                        'info'
+                    );
+                    setIsProcessingPairing(false);
+                    setPairingStep('');
+                    return;
+                }
+
+                setPairingStep('validating');
+                const accepted = await probeAdapter.acceptInvite(String(data.i).trim());
+                const authedAdapter = new SupabaseRecordStoreAdapter({
+                    supabaseUrl: cleanUrl,
+                    anonKey: cleanKey,
+                    tenantId: accepted.tenantId || targetTenantId,
+                });
+                const who = await authedAdapter.whoami();
+                updatedConfig = {
+                    ...updatedConfig,
+                    provider: 'supabase',
+                    syncModel: 'realtime',
+                    supabaseUrl: cleanUrl,
+                    supabaseAnonKey: cleanKey,
+                    supabasePairedTenantId: who.tenantId || accepted.tenantId || targetTenantId,
+                    supabaseMemberRole: who.role,
+                    supabaseMemberLabel: who.label || accepted.label || String(data.l || ''),
+                    ...(pairedAuditInterval !== undefined ? { auditLogSyncIntervalMinutes: pairedAuditInterval } : {}),
                 };
             } else if (data.p === 'firebase') {
                 if (!fbUser) {
@@ -598,7 +887,8 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                     ...updatedConfig,
                     provider: 'firebase',
                     syncModel: 'realtime',
-                    firebasePairedTenantId: data.t
+                    firebasePairedTenantId: data.t,
+                    ...(pairedAuditInterval !== undefined ? { auditLogSyncIntervalMinutes: pairedAuditInterval } : {}),
                 };
             } else {
                 throw new Error("Format kode tidak dikenali.");
@@ -613,14 +903,33 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                 if (updatedConfig.provider === 'dropbox' || updatedConfig.provider === 'webdav') {
                     const { getCloudStorageStats } = await loadSyncService();
                     await getCloudStorageStats(updatedConfig);
+                } else if (updatedConfig.provider === 'cloudflare_r2') {
+                    const baseWorkerUrl = (updatedConfig.r2WorkerUrl || '').trim().replace(/\/+$/, '');
+                    const vRes = await fetch(`${baseWorkerUrl}/version`);
+                    if (!vRes.ok) {
+                        throw new Error("Worker R2 tidak dapat diakses.");
+                    }
+                    const headRes = await fetch(`${baseWorkerUrl}/obj/eSantri_Cloud/master_data.json`, {
+                        method: 'HEAD',
+                        headers: {
+                            'X-Staff-Key': updatedConfig.r2StaffKey || '',
+                        },
+                    });
+                    if (headRes.status === 401 || headRes.status === 403) {
+                        throw new Error("Staff Key Worker R2 ditolak oleh server.");
+                    }
+                    if (!headRes.ok && headRes.status !== 404) {
+                        throw new Error(`Worker R2 mengembalikan HTTP ${headRes.status}.`);
+                    }
                 }
             } catch (err) {
-                throw new Error("Kode valid, tapi gagal terhubung ke Cloud. Sesi mungkin kadaluarsa atau internet bermasalah.");
+                const detail = (err as Error)?.message;
+                throw new Error(detail || "Kode valid, tapi gagal terhubung ke Cloud. Sesi mungkin kadaluarsa atau internet bermasalah.");
             }
 
             // 3. Download Data Akun & Pengaturan (Config)
             setPairingStep('downloading_account');
-            if (updatedConfig.provider === 'dropbox' || updatedConfig.provider === 'webdav') {
+            if (updatedConfig.provider === 'dropbox' || updatedConfig.provider === 'webdav' || updatedConfig.provider === 'cloudflare_r2') {
                 const { updateAccountFromCloud } = await loadSyncService();
                 await updateAccountFromCloud(updatedConfig);
             }
@@ -632,7 +941,33 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                     const { downloadAllFromFirebase } = await loadFirebaseRealtimeRuntime();
                     await downloadAllFromFirebase(updatedConfig.firebasePairedTenantId);
                 }
-            } else if (updatedConfig.provider === 'dropbox' || updatedConfig.provider === 'webdav') {
+            } else if (updatedConfig.provider === 'cloudflare_d1') {
+                const [{ D1RecordStoreAdapter }, { pullRecordStoreChanges }] = await Promise.all([
+                    import('../../../services/syncProviders/d1Adapter'),
+                    import('../../../services/recordStoreSync'),
+                ]);
+                const d1Adapter = D1RecordStoreAdapter.fromCloudConfig(updatedConfig);
+                const pullRes = await pullRecordStoreChanges(d1Adapter, {
+                    tenantId: updatedConfig.d1TenantId || 'default',
+                    role: updatedConfig.d1MemberRole || 'staff',
+                });
+                if (pullRes.quarantinedCount > 0) {
+                    showToast(`${pullRes.quarantinedCount} dokumen plaintext D1 dikarantina karena E2EE modul Sync aktif.`, 'info');
+                }
+            } else if (updatedConfig.provider === 'supabase') {
+                const [{ SupabaseRecordStoreAdapter }, { pullRecordStoreChanges }] = await Promise.all([
+                    import('../../../services/syncProviders/supabaseAdapter'),
+                    import('../../../services/recordStoreSync'),
+                ]);
+                const sbAdapter = SupabaseRecordStoreAdapter.fromCloudConfig(updatedConfig);
+                const pullRes = await pullRecordStoreChanges(sbAdapter, {
+                    tenantId: updatedConfig.supabasePairedTenantId || 'default',
+                    role: updatedConfig.supabaseMemberRole || 'staff',
+                });
+                if (pullRes.quarantinedCount > 0) {
+                    showToast(`${pullRes.quarantinedCount} dokumen plaintext Supabase dikarantina karena E2EE modul Sync aktif.`, 'info');
+                }
+            } else if (updatedConfig.provider === 'dropbox' || updatedConfig.provider === 'webdav' || updatedConfig.provider === 'cloudflare_r2') {
                 const { downloadAndMergeMaster } = await loadSyncService();
                 await downloadAndMergeMaster(updatedConfig);
             }
@@ -686,7 +1021,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
 
     const handleLinkFirebaseEmail = async () => {
         try {
-            await db.users.update(currentUser!.id, { email: fbUser?.email || undefined });
+            await db.users.update(currentUser!.id, { email: fbUser?.email || undefined, lastModified: Date.now() });
             showToast('Email berhasil dihubungkan!', 'success');
             window.location.reload();
         } catch (err) {
@@ -703,20 +1038,29 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
             );
             return;
         }
-        showConfirmation(
-            'Upload Semua Data',
-            'Apakah Anda yakin ingin mengunggah semua data lokal ke Firebase? Ini akan menimpa data di cloud jika sudah ada.',
-            async () => {
-                try {
-                    const { pushAllToFirebase } = await loadFirebaseRealtimeRuntime();
-                    const targetTenantId = localSettings.cloudSyncConfig.firebasePairedTenantId || fbUser!.uid;
-                    await pushAllToFirebase(targetTenantId);
-                    showToast('Semua data berhasil diunggah ke Firebase!', 'success');
-                } catch (err) {
-                    showToast('Gagal mengunggah data: ' + (err as Error).message, 'error');
+        void (async () => {
+            const guard = await evaluateEmptyDevicePublishGuard('push_all_realtime', 'Firebase');
+            showConfirmation(
+                guard.isEmptyDevice ? guard.warningTitle : 'Upload Semua Data',
+                guard.isEmptyDevice
+                    ? guard.warningMessage
+                    : 'Apakah Anda yakin ingin mengunggah semua data lokal ke Firebase? Ini akan menimpa data di cloud jika sudah ada.',
+                async () => {
+                    try {
+                        const { pushAllToFirebase } = await loadFirebaseRealtimeRuntime();
+                        const targetTenantId = localSettings.cloudSyncConfig.firebasePairedTenantId || fbUser!.uid;
+                        await pushAllToFirebase(targetTenantId);
+                        showToast('Semua data berhasil diunggah ke Firebase!', 'success');
+                    } catch (err) {
+                        showToast('Gagal mengunggah data: ' + (err as Error).message, 'error');
+                    }
+                },
+                {
+                    confirmColor: guard.isEmptyDevice ? 'red' : 'teal',
+                    confirmText: guard.isEmptyDevice ? 'Tetap Unggah (Saya Yakin)' : 'Ya, Unggah Semua',
                 }
-            }
-        );
+            );
+        })();
     };
 
     const handleDownloadAllFirebaseData = () => {
@@ -748,6 +1092,30 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
             description="Pilih arsitektur kerja tim (Real-Time vs Hub & Spoke) dan penyedia cloud untuk sinkronisasi data santri antar admin."
             contentClassName="space-y-6 p-5 sm:p-6"
         >
+            {clockSkew.isWarning && clockSkew.message && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 flex items-start gap-3">
+                    <i className="bi bi-clock-fill text-amber-600 text-base mt-0.5 shrink-0"></i>
+                    <div>
+                        <div className="font-bold text-amber-900">Peringatan Selisih Jam Perangkat (&gt; 2 Menit)</div>
+                        <p className="mt-0.5 leading-relaxed">{clockSkew.message}</p>
+                    </div>
+                </div>
+            )}
+
+            {currentProvider !== 'none' && !isCurrentProviderSupported && (
+                <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 flex items-start gap-3">
+                    <i className="bi bi-exclamation-triangle-fill text-amber-600 text-lg mt-0.5 shrink-0"></i>
+                    <div className="space-y-1">
+                        <div className="font-bold text-amber-900">
+                            Penyedia &ldquo;{getSyncProviderLabel(currentProvider)}&rdquo; Belum Mendukung Sinkronisasi Data (Segera Hadir)
+                        </div>
+                        <p className="leading-relaxed">
+                            Konfigurasi {getSyncProviderLabel(currentProvider)} Anda yang sudah tersimpan tidak diubah atau dihapus. Untuk menjaga keamanan agar tidak terjadi sukses palsu, sinkronisasi manual, Auto Sync, dan kode pairing untuk penyedia ini dinonaktifkan sementara. Silakan beralih ke <strong>Firebase</strong>, <strong>Supabase</strong>, <strong>Cloudflare D1</strong>, <strong>Cloudflare R2</strong>, <strong>Dropbox</strong>, atau <strong>WebDAV</strong> untuk sinkronisasi aktif.
+                        </p>
+                    </div>
+                </div>
+            )}
+
             {/* LANGKAH 1: PILIH MODEL KERJA SAMA MULTI-ADMIN */}
             <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -757,7 +1125,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                             Pilih Model Kolaborasi Tim (Multi-Admin)
                         </h4>
                         <p className="text-xs text-slate-500 mt-0.5">
-                            Tentukan bagaimana admin & staff di pondok Anda berkolaborasi mengelola data santri.
+                            Tentukan bagaimana admin &amp; staff di pondok Anda berkolaborasi mengelola data santri.
                         </p>
                     </div>
                     {currentModel !== 'none' && (
@@ -790,10 +1158,10 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                         </div>
                         <h5 className="font-bold text-slate-900 text-sm mt-3">Mode Real-Time</h5>
                         <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                            Sinkronisasi data otomatis seketika via WebSocket & Cloud DB. Sangat pas jika seluruh admin bekerja bersamaan secara serentak online.
+                            Sinkronisasi data otomatis seketika via WebSocket &amp; Cloud DB. Sangat pas jika seluruh admin bekerja bersamaan secara serentak online.
                         </p>
                         <div className="mt-3 pt-2.5 border-t border-slate-100 text-[10px] text-teal-800 font-medium flex items-center gap-1">
-                            <i className="bi bi-check2"></i> Firebase, Supabase, Cloudflare D1
+                            <i className="bi bi-check2"></i> Aktif: Firebase, Supabase, Cloudflare D1
                         </div>
                     </div>
 
@@ -821,7 +1189,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                             Offline-First: Admin bekerja offline mandiri, lalu setor (Push) & unduh (Pull) data ke cloud terpusat. Kuota hemat & kebal mati lampu/sinyal.
                         </p>
                         <div className="mt-3 pt-2.5 border-t border-slate-100 text-[10px] text-indigo-800 font-medium flex items-center gap-1">
-                            <i className="bi bi-check2"></i> Cloudflare R2, Dropbox, WebDAV
+                            <i className="bi bi-check2"></i> Aktif: Cloudflare R2, Dropbox, WebDAV
                         </div>
                     </div>
 
@@ -866,21 +1234,52 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                             </p>
                         </div>
 
-                        {/* Auto Sync Toggle */}
-                        <div className="flex items-center rounded-xl border border-app-border bg-app-subtle px-3.5 py-2 self-start sm:self-auto">
-                            <label className="inline-flex items-center cursor-pointer">
-                                <input 
-                                    type="checkbox" 
-                                    checked={localSettings.cloudSyncConfig?.autoSync || false} 
-                                    onChange={(e) => handleSyncConfigChange('autoSync', e.target.checked)}
-                                    className="sr-only peer"
-                                />
-                                <div className="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-teal-600"></div>
-                                <span className="ms-2.5 text-xs font-semibold text-slate-700">
-                                    Auto Sync Tiap 5 Menit
+                        {/* Auto Sync Toggle (Hub & Spoke) atau Jadwal Kirim Audit Log (Real-Time) */}
+                        {currentModel === 'hub_spoke' ? (
+                            <div className={`flex items-center rounded-xl border border-app-border bg-app-subtle px-3.5 py-2 self-start sm:self-auto ${!isCurrentProviderSupported ? 'opacity-60' : ''}`}>
+                                <label className={`inline-flex items-center ${!isCurrentProviderSupported ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                                    <input 
+                                        type="checkbox" 
+                                        checked={isCurrentProviderSupported && (localSettings.cloudSyncConfig?.autoSync || false)} 
+                                        disabled={!isCurrentProviderSupported}
+                                        onChange={(e) => handleSyncConfigChange('autoSync', e.target.checked)}
+                                        className="sr-only peer"
+                                    />
+                                    <div className="relative w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-teal-600"></div>
+                                    <span className="ms-2.5 text-xs font-semibold text-slate-700">
+                                        Auto Sync Tiap 5 Menit
+                                    </span>
+                                </label>
+                            </div>
+                        ) : (
+                            <div className="flex flex-col sm:items-end gap-1 self-start sm:self-auto">
+                                <div className="flex items-center gap-2 rounded-xl border border-app-border bg-app-subtle px-3 py-1.5">
+                                    <i className="bi bi-journal-check text-teal-700 text-sm"></i>
+                                    <label htmlFor="auditLogSyncIntervalSelect" className="text-xs font-semibold text-slate-700 whitespace-nowrap">
+                                        Kirim Log Audit:
+                                    </label>
+                                    <select
+                                        id="auditLogSyncIntervalSelect"
+                                        value={resolveAuditLogSyncIntervalMinutes(localSettings.cloudSyncConfig)}
+                                        onChange={(e) =>
+                                            handleSyncConfigChange(
+                                                'auditLogSyncIntervalMinutes',
+                                                Number(e.target.value) as AuditLogSyncIntervalMinutes
+                                            )
+                                        }
+                                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 focus:border-teal-600 focus:outline-none"
+                                    >
+                                        <option value={15}>Tiap 15 Menit (Hemat Kuota)</option>
+                                        <option value={10}>Tiap 10 Menit</option>
+                                        <option value={30}>Tiap 30 Menit</option>
+                                        <option value={0}>Real-Time Langsung</option>
+                                    </select>
+                                </div>
+                                <span className="text-[11px] text-slate-500">
+                                    Data transaksi tetap sinkron seketika; log aktivitas dikirim per bundel.
                                 </span>
-                            </label>
-                        </div>
+                            </div>
+                        )}
                     </div>
 
                     {/* Providers Pill Tabs */}
@@ -910,7 +1309,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                                 >
                                     <i className="bi bi-database-check text-sm"></i>
                                     <span>Supabase (PostgreSQL Realtime)</span>
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-800/40 text-emerald-100">500MB Free</span>
+                                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${currentProvider === 'supabase' ? 'bg-emerald-800/30 text-emerald-100' : 'bg-emerald-100 text-emerald-800'}`}>500MB Free</span>
                                 </button>
                                 <button
                                     type="button"
@@ -923,7 +1322,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                                 >
                                     <i className="bi bi-hdd-stack text-sm"></i>
                                     <span>Cloudflare D1 + Workers</span>
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-800/40 text-cyan-100">5M Baris Free</span>
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-800/30 text-cyan-100">Edge SQLite</span>
                                 </button>
                             </>
                         ) : (
@@ -938,8 +1337,8 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                                     }`}
                                 >
                                     <i className="bi bi-box-seam text-sm"></i>
-                                    <span>Cloudflare R2 (S3 Storage)</span>
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-800/40 text-orange-100">10GB Free • $0 Egress</span>
+                                    <span>Cloudflare R2 (Worker API)</span>
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-800/30 text-orange-100">10GB Free</span>
                                 </button>
                                 <button
                                     type="button"
@@ -1101,13 +1500,179 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                     {/* SETUP CEPAT VIA PAIRING CODE (UNTUK STAFF) */}
                     <CloudPairingPanel
                         inputPairingCode={inputPairingCode}
+                        pairingPassphrase={pairingPassphrase}
                         isProcessingPairing={isProcessingPairing}
                         pairingStep={pairingStep}
                         onInputPairingCodeChange={setInputPairingCode}
+                        onPairingPassphraseChange={setPairingPassphrase}
                         onConnectViaPairing={handleConnectViaPairing}
                     />
                 </Suspense>
             </div>
+
+            {/* MODAL PASSPHRASE PROMPT (BAGIAN 6.1) */}
+            {passphraseModalOpen && (
+                <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 backdrop-blur-xs">
+                    <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 border border-slate-200 animate-fade-in-down">
+                        <div className="flex items-center gap-2 mb-2 text-teal-800">
+                            <i className="bi bi-shield-lock-fill text-xl"></i>
+                            <h3 className="text-base font-bold text-slate-800">
+                                Buat Passphrase Pelindung Pairing (v2)
+                            </h3>
+                        </div>
+                        <p className="text-xs text-slate-600 mb-4 leading-relaxed">
+                            Kode pairing akan dienkripsi dengan <strong>PBKDF2-SHA256 (600.000 iterasi) + AES-256-GCM</strong>.
+                            Staff wajib memasukkan passphrase ini saat menghubungkan perangkat.
+                        </p>
+
+                        <div className="space-y-3">
+                            <div>
+                                <div className="flex items-center justify-between mb-1">
+                                    <label className="text-[11px] font-bold text-slate-700">
+                                        Passphrase (Minimal 6 karakter):
+                                    </label>
+                                    <button
+                                        type="button"
+                                        onClick={() => setAdminPassphraseInput(generateRandomPassphrase())}
+                                        className="text-[11px] font-semibold text-teal-600 hover:text-teal-800 flex items-center gap-1"
+                                    >
+                                        <i className="bi bi-arrow-clockwise"></i> Acak Ulang
+                                    </button>
+                                </div>
+                                <input
+                                    type="text"
+                                    value={adminPassphraseInput}
+                                    onChange={(e) => setAdminPassphraseInput(e.target.value)}
+                                    placeholder="Contoh: k9Xm-7Wp2"
+                                    className="app-input w-full font-mono font-bold tracking-wider text-sm p-2.5"
+                                    autoFocus
+                                />
+                            </div>
+
+                            <div className="p-3 bg-teal-50/70 text-teal-900 text-xs rounded-xl border border-teal-200">
+                                <span className="font-bold">Tips Keamanan:</span> Kirim passphrase ini lewat kanal terpisah dari Kode Pairing (misalnya via SMS, telepon, atau langsung).
+                            </div>
+                        </div>
+
+                        <div className="mt-5 flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPassphraseModalOpen(false);
+                                    setPendingPairingPayload(null);
+                                }}
+                                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 rounded-xl text-xs font-bold text-slate-700 transition-colors"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { void handleConfirmCreateEncryptedCode(); }}
+                                className="px-5 py-2 bg-teal-600 hover:bg-teal-700 rounded-xl text-xs font-bold text-white shadow-sm transition-colors flex items-center gap-1.5"
+                            >
+                                <i className="bi bi-lock-fill"></i> Enkripsi &amp; Buat Kode
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL KONFIRMASI PINDAH PENYEDIA SINKRONISASI (FASE T / T3) */}
+            {pendingSwitchAssessment && (
+                <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 backdrop-blur-xs">
+                    <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200 animate-fade-in-down">
+                        <div className="px-6 py-4 bg-amber-50 border-b border-amber-200 flex items-start gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 text-base">
+                                <i className="bi bi-arrow-left-right"></i>
+                            </div>
+                            <div>
+                                <h3 className="text-base font-bold text-amber-950">
+                                    Konfirmasi Pindah Penyedia Sinkronisasi
+                                </h3>
+                                <p className="text-xs text-amber-900 mt-0.5">
+                                    <strong>{getSyncProviderLabel(pendingSwitchAssessment.fromProvider)}</strong>
+                                    {' '}→{' '}
+                                    <strong>{getSyncProviderLabel(pendingSwitchAssessment.toProvider)}</strong>
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="p-6 space-y-4 text-xs text-slate-700 max-h-[65vh] overflow-y-auto">
+                            {pendingSwitchAssessment.pendingChangesCount > 0 && (
+                                <div className="rounded-xl border border-rose-300 bg-rose-50 p-3.5 text-rose-950">
+                                    <div className="font-bold flex items-center gap-1.5">
+                                        <i className="bi bi-exclamation-octagon-fill text-rose-600"></i>
+                                        <span>
+                                            {pendingSwitchAssessment.pendingChangesCount} Perubahan Lokal Belum Terkirim!
+                                        </span>
+                                    </div>
+                                    <p className="mt-1 leading-relaxed">
+                                        Disarankan tekan <strong>Batal</strong> lalu setor/kirim antrean di{' '}
+                                        <strong>{getSyncProviderLabel(pendingSwitchAssessment.fromProvider)}</strong> terlebih dahulu sebelum berpindah agar perubahan tidak tertinggal.
+                                    </p>
+                                </div>
+                            )}
+
+                            {pendingSwitchAssessment.localDataset.isEmpty ? (
+                                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950">
+                                    <div className="font-bold flex items-center gap-1.5">
+                                        <i className="bi bi-database-exclamation text-amber-600"></i>
+                                        <span>Perangkat Lokal Masih Kosong (0 Catatan Inti)</span>
+                                    </div>
+                                    <p className="mt-1 leading-relaxed">
+                                        Setelah terhubung ke penyedia baru, selalu jalankan{' '}
+                                        <strong>Tarik Data / Ambil Master</strong> lebih dulu dan hindari menekan unggah paksa agar master di Cloud tidak tertimpa.
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                                    <div className="font-bold text-slate-800">
+                                        Database Lokal Aman ({pendingSwitchAssessment.localDataset.activeCoreCount.toLocaleString('id-ID')} catatan inti aktif)
+                                    </div>
+                                    <p className="mt-1 text-slate-600 leading-relaxed">
+                                        Data santri, tagihan, pembayaran, dan kas di perangkat ini tetap utuh. Kursor dan ETag/watermark penyedia lama dipisahkan otomatis.
+                                    </p>
+                                </div>
+                            )}
+
+                            {pendingSwitchAssessment.recommendedSteps.length > 0 && (
+                                <div>
+                                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                                        Alur Aman yang Disarankan:
+                                    </div>
+                                    <ol className="list-decimal pl-4 space-y-1 text-slate-600 leading-relaxed">
+                                        {pendingSwitchAssessment.recommendedSteps.map((step, idx) => (
+                                            <li key={idx}>{step}</li>
+                                        ))}
+                                    </ol>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setPendingSwitchAssessment(null)}
+                                className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-xs font-bold text-slate-700 transition-colors"
+                            >
+                                Batal (Pertahankan Penyedia Lama)
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    applyConfirmedProviderSwitch(
+                                        pendingSwitchAssessment.toProvider,
+                                        getSyncModelForProvider(pendingSwitchAssessment.toProvider)
+                                    )
+                                }
+                                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 rounded-xl text-xs font-bold text-white shadow-sm transition-colors"
+                            >
+                                Lanjutkan Pindah ke {getSyncProviderLabel(pendingSwitchAssessment.toProvider)}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* MODALS PAIRING */}
             <Suspense fallback={null}>
@@ -1115,9 +1680,12 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                     <CloudPairingModals
                         generatedCode={generatedCode}
                         generatedCodeMode={generatedCodeMode}
-                        generatedInviteRole={selectedInviteRole}
+                        generatedProvider={generatedPairingProvider || currentProvider}
+                        generatedInviteRole={generatedPairingRole || selectedInviteRole}
+                        generatedInviteLabel={generatedPairingLabel}
+                        generatedPassphrase={generatedPassphrase}
                         pairingStep={pairingStep}
-                        onClosePairingModal={() => setGeneratedCode('')}
+                        onClosePairingModal={() => { setGeneratedCode(''); setGeneratedPassphrase(''); }}
                         onCopyCode={() => { navigator.clipboard.writeText(generatedCode); showToast('Kode disalin!', 'success'); }}
                         onFinishPairing={handleFinishPairing}
                     />

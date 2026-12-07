@@ -1,4 +1,5 @@
 import { CalendarEvent } from '../types';
+import { triggerBlobDownload } from './blobDownload';
 
 /**
  * Helper to escape text fields for iCalendar format (RFC 5545).
@@ -90,14 +91,7 @@ export const downloadIcsFile = (events: CalendarEvent[], fileName?: string, pond
     if (!events || events.length === 0) return;
     const content = generateIcsContent(events, pondokName);
     const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
     const cleanFileName = (fileName || `agenda-pesantren-${new Date().toISOString().split('T')[0]}`)
         .replace(/[^a-zA-Z0-9_-]/g, '_');
-    link.download = `${cleanFileName}.ics`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `${cleanFileName}.ics`);
 };

@@ -52,7 +52,7 @@ export const TabStrukturPendidikan: React.FC<TabStrukturPendidikanProps> = ({ lo
     const [searchKelas, setSearchKelas] = useState('');
     const [searchRombel, setSearchRombel] = useState('');
 
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
     const [quickTtdTeacher, setQuickTtdTeacher] = useState<TenagaPengajar | null>(null);
     const [quickTtdDraft, setQuickTtdDraft] = useState<string | null>(null);
     const [quickStempelJenjang, setQuickStempelJenjang] = useState<Jenjang | null>(null);

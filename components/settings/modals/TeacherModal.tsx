@@ -26,7 +26,7 @@ export const TeacherModal: React.FC<TeacherModalProps> = ({ isOpen, onClose, onS
     const { showAlert, showToast, settings } = useAppContext();
     const { mode, item } = modalData;
     const [teacher, setTeacher] = useState<Partial<TenagaPengajar>>({});
-    const digitalAssets = useLiveQuery(() => db.digitalAssets.toArray(), []) || [];
+    const digitalAssets = useLiveQuery(() => db.digitalAssets.filter(a => !a.deleted).toArray(), []) || [];
     const existingTtdAsset = useMemo(
         () => (mode === 'edit' && item ? findStrictTeacherTtdAsset(digitalAssets, item) : undefined),
         [digitalAssets, mode, item]

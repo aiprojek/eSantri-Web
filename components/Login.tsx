@@ -1,11 +1,21 @@
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAppContext } from '../AppContext';
 import { db } from '../db';
 import { hashSecret, verifySecret } from '../services/authService';
 import { User } from '../types';
 import { useFirebase } from '../contexts/FirebaseContext';
-import { buildFirebaseRoleUser } from '../services/firebaseRoleUser';
+import { buildFirebaseRoleUser, formatRemoteRoleUsername } from '../services/firebaseRoleUser';
+import { hasD1RoleCredentials, hasSupabaseRoleCredentials } from '../contexts/AuthContext';
+import { D1RecordStoreAdapter, D1WorkerHttpError } from '../services/syncProviders/d1Adapter';
+import { SupabaseHttpError, SupabaseRecordStoreAdapter } from '../services/syncProviders/supabaseAdapter';
+import {
+    buildSupabaseGoogleOAuthUrl,
+    completeSupabaseOAuthCallbackIfPresent,
+    ESANTRI_SUPABASE_SESSION_CHANGED_EVENT,
+    getSupabaseSyncSession,
+    signInSupabaseSyncWithPassword,
+} from '../services/supabaseClient';
 import { loadSyncService } from '../utils/lazyCloudServices';
 import { isFirebaseClientConfigReady } from '../firebaseApp';
 
@@ -30,6 +40,86 @@ export const LoginScreen: React.FC = () => {
     const [setupAnswer, setSetupAnswer] = useState('');
     const [setupNewPassword, setSetupNewPassword] = useState('');
     const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
+    // Supabase D5 Sign-In State
+    const [sbEmail, setSbEmail] = useState('');
+    const [sbPassword, setSbPassword] = useState('');
+    const [sbSessionTick, setSbSessionTick] = useState(0);
+
+    const completeSupabaseLoginWithActiveSession = async () => {
+        const cloudCfg = settings.cloudSyncConfig;
+        if (!hasSupabaseRoleCredentials(cloudCfg)) {
+            showToast('Konfigurasi Supabase (Project URL & Publishable/Anon Key) belum terpasang di perangkat ini.', 'error');
+            return;
+        }
+        const adapter = SupabaseRecordStoreAdapter.fromCloudConfig(cloudCfg);
+        const who = await adapter.whoami();
+        const emailToMatch = who.email?.trim();
+        if ((who.role === 'owner' || who.role === 'admin') && emailToMatch) {
+            const matchedLocal = await db.users.where('email').equals(emailToMatch).filter((u) => !u.deleted).first();
+            if (matchedLocal) {
+                await db.users.update(matchedLocal.id, { lastLogin: new Date().toISOString() });
+                login(matchedLocal);
+                showToast(`Selamat datang, ${matchedLocal.fullName || matchedLocal.username}!`, 'success');
+                return;
+            }
+        }
+        const tenantId = who.tenantId || cloudCfg?.supabasePairedTenantId?.trim() || 'default';
+        const displayName =
+            who.label || who.email || (who.isOwner ? 'Pemilik Utama Supabase' : `Anggota Supabase (${who.role})`);
+        const roleUser = buildFirebaseRoleUser({
+            uid: `sb:${tenantId}:${who.userId}`,
+            email: who.email || undefined,
+            displayName,
+            role: who.role,
+            username: formatRemoteRoleUsername('supabase', who.label || who.email, who.userId),
+        });
+        login(roleUser, {
+            authSource: 'remote_role',
+            remoteProvider: 'supabase',
+            remoteMemberId: who.userId,
+            remoteTenantId: tenantId,
+            firebaseRole: who.role,
+        });
+        showToast(`Masuk via akun Supabase (role: ${who.role}).`, 'success');
+    };
+
+    useEffect(() => {
+        const onSessionChanged = () => setSbSessionTick((t) => t + 1);
+        window.addEventListener(ESANTRI_SUPABASE_SESSION_CHANGED_EVENT, onSessionChanged);
+        return () => window.removeEventListener(ESANTRI_SUPABASE_SESSION_CHANGED_EVENT, onSessionChanged);
+    }, []);
+
+    useEffect(() => {
+        const cloudCfg = settings.cloudSyncConfig;
+        if (!hasSupabaseRoleCredentials(cloudCfg)) return;
+        const hasOAuth =
+            typeof window !== 'undefined' &&
+            (window.location.search.includes('code=') || window.location.hash.includes('access_token='));
+        if (!hasOAuth) return;
+        let cancelled = false;
+        setIsLoading(true);
+        void (async () => {
+            try {
+                const session = await completeSupabaseOAuthCallbackIfPresent({
+                    supabaseUrl: cloudCfg!.supabaseUrl!,
+                    anonKey: cloudCfg!.supabaseAnonKey!,
+                });
+                if (!cancelled && session) {
+                    setSbSessionTick((t) => t + 1);
+                    await completeSupabaseLoginWithActiveSession();
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    showToast(`Login Google Supabase gagal: ${(err as Error).message}`, 'error');
+                }
+            } finally {
+                if (!cancelled) setIsLoading(false);
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [settings.cloudSyncConfig?.provider, settings.cloudSyncConfig?.supabaseUrl, settings.cloudSyncConfig?.supabaseAnonKey]);
 
     const handleGoogleLogin = async () => {
         setIsLoading(true);
@@ -83,6 +173,118 @@ export const LoginScreen: React.FC = () => {
         }
     };
 
+    const handleSupabaseSessionLogin = async () => {
+        setIsLoading(true);
+        try {
+            await completeSupabaseLoginWithActiveSession();
+        } catch (error) {
+            if (
+                error instanceof SupabaseHttpError &&
+                (error.status === 401 || error.status === 403 || error.code === 'UNAUTHORIZED')
+            ) {
+                showToast('Akun Supabase belum menjadi anggota tenant ini atau akses telah dicabut oleh Pemilik.', 'error');
+            } else {
+                showToast(`Gagal verifikasi peran Supabase: ${(error as Error).message}`, 'error');
+            }
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleSupabasePasswordLogin = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const cloudCfg = settings.cloudSyncConfig;
+        if (!hasSupabaseRoleCredentials(cloudCfg)) {
+            showToast('Konfigurasi Supabase belum lengkap di perangkat ini.', 'error');
+            return;
+        }
+        setIsLoading(true);
+        try {
+            await signInSupabaseSyncWithPassword({
+                supabaseUrl: cloudCfg!.supabaseUrl!,
+                anonKey: cloudCfg!.supabaseAnonKey!,
+                email: sbEmail,
+                password: sbPassword,
+            });
+            setSbPassword('');
+            setSbSessionTick((t) => t + 1);
+            await completeSupabaseLoginWithActiveSession();
+        } catch (error) {
+            if (
+                error instanceof SupabaseHttpError &&
+                (error.status === 401 || error.status === 403 || error.code === 'UNAUTHORIZED')
+            ) {
+                showToast('Akun Supabase tidak memiliki akses ke tenant ini atau telah dicabut oleh Pemilik.', 'error');
+            } else {
+                showToast((error as Error).message || 'Gagal login Supabase.', 'error');
+            }
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleSupabaseGoogleLogin = async () => {
+        const cloudCfg = settings.cloudSyncConfig;
+        if (!hasSupabaseRoleCredentials(cloudCfg)) {
+            showToast('Konfigurasi Supabase belum lengkap di perangkat ini.', 'error');
+            return;
+        }
+        setIsLoading(true);
+        try {
+            const authUrl = await buildSupabaseGoogleOAuthUrl({
+                supabaseUrl: cloudCfg!.supabaseUrl!,
+            });
+            window.location.assign(authUrl);
+        } catch (error) {
+            showToast(`Gagal memulai Login Google Supabase: ${(error as Error).message}`, 'error');
+            setIsLoading(false);
+        }
+    };
+
+    const handleD1RoleLogin = async () => {
+        const cloudCfg = settings.cloudSyncConfig;
+        if (!hasD1RoleCredentials(cloudCfg)) {
+            showToast('Konfigurasi Cloudflare D1 (URL Worker & Kunci Akses) belum terpasang di perangkat ini.', 'error');
+            return;
+        }
+        setIsLoading(true);
+        try {
+            const adapter = D1RecordStoreAdapter.fromCloudConfig(cloudCfg);
+            const who = await adapter.whoami();
+            const tenantId = who.tenantId || cloudCfg?.d1TenantId?.trim() || 'default';
+            const displayName =
+                who.label || (who.isOwner ? 'Pemilik Utama D1' : `Anggota D1 (${who.role})`);
+            const roleUser = buildFirebaseRoleUser({
+                uid: `d1:${tenantId}:${who.memberId}`,
+                displayName,
+                role: who.role,
+                username: formatRemoteRoleUsername('cloudflare_d1', who.label, who.memberId),
+            });
+            login(roleUser, {
+                authSource: 'remote_role',
+                remoteProvider: 'cloudflare_d1',
+                remoteMemberId: who.memberId,
+                remoteTenantId: tenantId,
+                firebaseRole: who.role,
+            });
+            showToast(`Masuk via Kunci Perangkat Cloudflare D1 (role: ${who.role}).`, 'success');
+        } catch (error) {
+            if (
+                error instanceof D1WorkerHttpError &&
+                (error.status === 401 || error.status === 403 || error.code === 'UNAUTHORIZED')
+            ) {
+                showToast('Kunci perangkat D1 tidak valid atau telah dicabut oleh Pemilik.', 'error');
+            } else {
+                showToast(
+                    `Gagal memverifikasi kunci D1 ke Worker: ${(error as Error).message || 'Jaringan tidak tersedia.'}`,
+                    'error'
+                );
+            }
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsLoading(true);
@@ -128,9 +330,14 @@ export const LoginScreen: React.FC = () => {
         }
     };
 
-    const handleUpdateFromCloud = () => {
+    const handleUpdateFromCloud = async () => {
         if (!settings.cloudSyncConfig || settings.cloudSyncConfig.provider === 'none') {
             showToast('Fitur Cloud belum aktif. Hubungi Admin untuk mengaktifkan.', 'error');
+            return;
+        }
+        const { isDataSyncSupportedProvider, getUnsupportedSyncProviderMessage } = await import('../services/syncProviderRegistry');
+        if (!isDataSyncSupportedProvider(settings.cloudSyncConfig.provider)) {
+            showToast(getUnsupportedSyncProviderMessage(settings.cloudSyncConfig.provider), 'error');
             return;
         }
         showConfirmation(
@@ -371,6 +578,115 @@ export const LoginScreen: React.FC = () => {
                         {settings.cloudSyncConfig?.provider === 'firebase' && !isFirebaseClientConfigReady && (
                             <div className="mt-4 p-3 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800">
                                 Google Login belum aktif karena konfigurasi Firebase belum lengkap. Lengkapi di Pengaturan Cloud terlebih dahulu.
+                            </div>
+                        )}
+
+                        {settings.cloudSyncConfig?.provider === 'cloudflare_d1' && hasD1RoleCredentials(settings.cloudSyncConfig) && (
+                            <div className="mt-4">
+                                <div className="relative flex items-center justify-center mb-4">
+                                    <div className="flex-grow border-t border-gray-300"></div>
+                                    <span className="flex-shrink mx-4 text-gray-400 text-xs uppercase">Atau</span>
+                                    <div className="flex-grow border-t border-gray-300"></div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleD1RoleLogin}
+                                    disabled={isLoading}
+                                    className="w-full bg-orange-50 border border-orange-300 text-orange-900 font-semibold py-2.5 px-3 rounded-lg hover:bg-orange-100 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+                                >
+                                    <i className="bi bi-key-fill text-orange-600"></i>
+                                    <span>Masuk dengan Kunci Perangkat D1</span>
+                                    {(settings.cloudSyncConfig?.d1OwnerKey || settings.cloudSyncConfig?.d1MemberRole) && (
+                                        <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-orange-200/80 text-orange-900">
+                                            {settings.cloudSyncConfig?.d1OwnerKey
+                                                ? 'owner'
+                                                : settings.cloudSyncConfig?.d1MemberRole}
+                                        </span>
+                                    )}
+                                </button>
+                                <p className="text-[11px] text-gray-500 text-center mt-1.5">
+                                    Untuk perangkat Admin/Staff/Viewer yang dipasangkan lewat Kode Pairing Cloudflare D1 (tanpa tabel pengguna lokal).
+                                </p>
+                            </div>
+                        )}
+                        {settings.cloudSyncConfig?.provider === 'cloudflare_d1' && !hasD1RoleCredentials(settings.cloudSyncConfig) && (
+                            <div className="mt-4 p-3 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800">
+                                Login Kunci Perangkat D1 belum aktif karena URL Worker atau Kunci Akses Cloudflare D1 belum terpasang di perangkat ini.
+                            </div>
+                        )}
+
+                        {settings.cloudSyncConfig?.provider === 'supabase' && hasSupabaseRoleCredentials(settings.cloudSyncConfig) && (() => {
+                            void sbSessionTick;
+                            const activeSbSession = getSupabaseSyncSession(settings.cloudSyncConfig?.supabaseUrl);
+                            return (
+                                <div className="mt-4">
+                                    <div className="relative flex items-center justify-center mb-4">
+                                        <div className="flex-grow border-t border-gray-300"></div>
+                                        <span className="flex-shrink mx-4 text-gray-400 text-xs uppercase">Atau Masuk Supabase</span>
+                                        <div className="flex-grow border-t border-gray-300"></div>
+                                    </div>
+                                    {activeSbSession ? (
+                                        <div className="space-y-2">
+                                            <button
+                                                type="button"
+                                                onClick={handleSupabaseSessionLogin}
+                                                disabled={isLoading}
+                                                className="w-full bg-emerald-50 border border-emerald-300 text-emerald-900 font-semibold py-2.5 px-3 rounded-lg hover:bg-emerald-100 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+                                            >
+                                                <i className="bi bi-database-check text-emerald-700"></i>
+                                                <span>Masuk sebagai {activeSbSession.email || 'Akun Supabase'}</span>
+                                            </button>
+                                            <p className="text-[11px] text-gray-500 text-center">
+                                                Sesi Auth Supabase aktif. Peran akan diverifikasi ulang ke server (sync_whoami).
+                                            </p>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2.5 p-3 rounded-lg border border-emerald-200 bg-emerald-50/50">
+                                            <form onSubmit={handleSupabasePasswordLogin} className="space-y-2">
+                                                <input
+                                                    type="email"
+                                                    value={sbEmail}
+                                                    onChange={(e) => setSbEmail(e.target.value)}
+                                                    placeholder="Email akun Supabase"
+                                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs bg-white focus:ring-emerald-500 focus:border-emerald-500"
+                                                    required
+                                                />
+                                                <input
+                                                    type="password"
+                                                    value={sbPassword}
+                                                    onChange={(e) => setSbPassword(e.target.value)}
+                                                    placeholder="Kata sandi Supabase"
+                                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs bg-white focus:ring-emerald-500 focus:border-emerald-500"
+                                                    required
+                                                />
+                                                <button
+                                                    type="submit"
+                                                    disabled={isLoading}
+                                                    className="w-full bg-emerald-600 text-white font-semibold py-2 rounded-lg text-xs hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                                                >
+                                                    Masuk dengan Email Supabase
+                                                </button>
+                                            </form>
+                                            <button
+                                                type="button"
+                                                onClick={handleSupabaseGoogleLogin}
+                                                disabled={isLoading}
+                                                className="w-full bg-white border border-gray-300 text-gray-700 font-medium py-2 rounded-lg text-xs hover:bg-gray-50 transition-colors flex items-center justify-center gap-2 shadow-sm"
+                                            >
+                                                <i className="bi bi-google text-red-500"></i>
+                                                <span>Masuk dengan Google (Supabase)</span>
+                                            </button>
+                                            <p className="text-[11px] text-gray-500 text-center">
+                                                Untuk Pemilik, Admin, Staff, atau Viewer yang dipasangkan lewat Kode Pairing Supabase.
+                                            </p>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })()}
+                        {settings.cloudSyncConfig?.provider === 'supabase' && !hasSupabaseRoleCredentials(settings.cloudSyncConfig) && (
+                            <div className="mt-4 p-3 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800">
+                                Login Supabase belum aktif karena URL Project atau Publishable/Anon Key Supabase belum terpasang di perangkat ini.
                             </div>
                         )}
 

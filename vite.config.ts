@@ -82,6 +82,9 @@ const manualChunks = (id: string) => {
   if (id.includes('/webdav/')) {
     return 'vendor-webdav';
   }
+  if (id.includes('/@supabase/')) {
+    return 'vendor-supabase';
+  }
   if (id.includes('/date-fns/')) {
     return 'vendor-date';
   }

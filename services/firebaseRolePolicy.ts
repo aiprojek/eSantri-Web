@@ -156,6 +156,37 @@ export const canRolePushTableAny = (role: FirebaseEffectiveRole, tableName: stri
     return perm.create || perm.update || perm.delete;
 };
 
+export const SYNC_EFFECTIVE_ROLES: readonly FirebaseEffectiveRole[] = [
+    'owner',
+    'admin',
+    'staff',
+    'viewer',
+] as const;
+
+export interface SyncRoleMatrixSnapshot {
+    tables: readonly FirebaseSyncTableName[];
+    roles: Record<FirebaseEffectiveRole, Record<string, CollectionRolePermission>>;
+}
+
+/**
+ * Mengekspor matriks izin lengkap (Role × Tabel × Operasi) sebagai sumber kebenaran tunggal
+ * untuk runtime klien dan skrip backend eksternal (mis. Cloudflare D1 Worker / Supabase SQL).
+ */
+export const exportSyncRoleMatrix = (): SyncRoleMatrixSnapshot => {
+    const roles = {} as Record<FirebaseEffectiveRole, Record<string, CollectionRolePermission>>;
+    for (const role of SYNC_EFFECTIVE_ROLES) {
+        const tablePerms: Record<string, CollectionRolePermission> = {};
+        for (const table of FIREBASE_SYNC_TABLES) {
+            tablePerms[table] = getRolePermissionsForTable(role, table);
+        }
+        roles[role] = tablePerms;
+    }
+    return {
+        tables: FIREBASE_SYNC_TABLES,
+        roles,
+    };
+};
+
 // --- Runtime Role Guard & Per-Table Non-Fatal Sync Notice Store ---
 
 export const ESANTRI_FB_ROLE_STATE_EVENT = 'esantri:fb-role-state-changed';

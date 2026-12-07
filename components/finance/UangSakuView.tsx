@@ -13,6 +13,12 @@ import { SectionCard } from '../common/SectionCard';
 import { EmptyState } from '../common/EmptyState';
 import { loadXLSX } from '../../utils/lazyClientLibs';
 import { buildStandardExportFileName } from '../../utils/exportFileName';
+import {
+    detectPostSyncSaldoDiscrepancies,
+    LEDGER_AUDIT_UPDATED_EVENT,
+    repairSaldoFromLedger,
+    type PostSyncSaldoAuditResult,
+} from '../../services/ledgerReconciliationService';
 
 export const UangSakuView: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
     const { settings, showToast, showAlert, currentUser } = useAppContext();
@@ -27,6 +33,53 @@ export const UangSakuView: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
     const [filters, setFilters] = useState({ search: '', jenjang: '', kelas: '', rombel: '', status: 'Aktif', gender: '' });
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage] = useState(10);
+    const [saldoAudit, setSaldoAudit] = useState<PostSyncSaldoAuditResult | null>(null);
+    const [isRepairModalOpen, setIsRepairModalOpen] = useState(false);
+    const [selectedRepairIds, setSelectedRepairIds] = useState<number[]>([]);
+    const [isRepairing, setIsRepairing] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        const refreshAudit = async () => {
+            try {
+                const res = await detectPostSyncSaldoDiscrepancies();
+                if (active) setSaldoAudit(res);
+            } catch {
+                // ignore
+            }
+        };
+        void refreshAudit();
+        const handler = () => { void refreshAudit(); };
+        window.addEventListener(LEDGER_AUDIT_UPDATED_EVENT, handler);
+        return () => {
+            active = false;
+            window.removeEventListener(LEDGER_AUDIT_UPDATED_EVENT, handler);
+        };
+    }, [saldoSantriList, transaksiSaldoList]);
+
+    const handleOpenRepairModal = () => {
+        if (!saldoAudit) return;
+        setSelectedRepairIds(saldoAudit.mismatches.map((m) => m.santriId));
+        setIsRepairModalOpen(true);
+    };
+
+    const handleConfirmRepair = async () => {
+        if (selectedRepairIds.length === 0) return;
+        setIsRepairing(true);
+        try {
+            const actor = currentUser?.fullName || currentUser?.username || 'Bendahara';
+            const res = await repairSaldoFromLedger(selectedRepairIds, actor);
+            showToast(
+                `${res.repairedIds.length} saldo berhasil diperbaiki dari riwayat transaksi.`,
+                'success'
+            );
+            setIsRepairModalOpen(false);
+        } catch (err) {
+            showAlert('Gagal Perbaikan Saldo', (err as Error).message);
+        } finally {
+            setIsRepairing(false);
+        }
+    };
     const btnBase = "rounded-md px-3 py-1.5 text-xs font-semibold transition-colors";
     const btnDeposit = `${btnBase} bg-green-600 text-white hover:bg-green-700`;
     const btnWithdraw = `${btnBase} bg-amber-500 text-white hover:bg-amber-600`;
@@ -200,6 +253,37 @@ export const UangSakuView: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
                     </div>
                 </div>
             </div>
+
+            {saldoAudit && (saldoAudit.mismatches.length > 0 || saldoAudit.unreconcilable.length > 0) && (
+                <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 text-lg">
+                            <i className="bi bi-exclamation-triangle-fill"></i>
+                        </div>
+                        <div className="text-xs text-rose-950 space-y-1">
+                            <div className="font-bold text-sm">Peringatan Audit Saldo Uang Saku</div>
+                            <p className="leading-relaxed">
+                                {saldoAudit.mismatches.length > 0 && (
+                                    <span>Ditemukan <strong>{saldoAudit.mismatches.length} santri</strong> dengan nilai saldo berbeda dari jumlah riwayat transaksi (kemungkinan efek perubahan konkuren). </span>
+                                )}
+                                {saldoAudit.unreconcilable.length > 0 && (
+                                    <span>Ditemukan <strong>{saldoAudit.unreconcilable.length} santri</strong> bertanda &ldquo;tidak dapat direkonsiliasi&rdquo; (rantai terputus/data impor).</span>
+                                )}
+                            </p>
+                        </div>
+                    </div>
+                    {canWrite && saldoAudit.mismatches.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={handleOpenRepairModal}
+                            className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold whitespace-nowrap shadow-xs transition-colors"
+                        >
+                            <i className="bi bi-wrench-adjustable mr-1.5"></i>
+                            Perbaiki dari riwayat ({saldoAudit.mismatches.length})
+                        </button>
+                    )}
+                </div>
+            )}
 
             <SectionCard
                 title="Manajemen Uang Saku & Limit Belanja Harian"
@@ -388,6 +472,64 @@ export const UangSakuView: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
                 )}
                 {historySantri && <RiwayatUangSakuModal isOpen={!!historySantri} onClose={() => setHistorySantri(null)} santri={historySantri} />}
             </SectionCard>
+
+            {isRepairModalOpen && saldoAudit && (
+                <div className="fixed inset-0 bg-black/60 z-[95] flex items-center justify-center p-4 backdrop-blur-xs" onClick={() => setIsRepairModalOpen(false)}>
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-slate-200" onClick={(e) => e.stopPropagation()}>
+                        <div className="px-6 py-4 border-b border-slate-200 bg-rose-50 flex items-center justify-between">
+                            <div>
+                                <h3 className="font-bold text-rose-950 text-base">Perbaiki Saldo dari Riwayat Transaksi</h3>
+                                <p className="text-xs text-rose-800">Pilih santri yang saldonya akan dihitung ulang dari baseline + seluruh riwayat aktif.</p>
+                            </div>
+                            <button onClick={() => setIsRepairModalOpen(false)} className="w-8 h-8 rounded-full hover:bg-rose-100 flex items-center justify-center text-rose-700"><i className="bi bi-x-lg"></i></button>
+                        </div>
+                        <div className="p-6 max-h-[65vh] overflow-y-auto space-y-4">
+                            {saldoAudit.mismatches.map((m) => (
+                                <label key={m.santriId} className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedRepairIds.includes(m.santriId)}
+                                        onChange={(e) => {
+                                            setSelectedRepairIds((prev) =>
+                                                e.target.checked ? [...prev, m.santriId] : prev.filter((id) => id !== m.santriId)
+                                            );
+                                        }}
+                                        className="mt-1 rounded text-teal-600"
+                                    />
+                                    <div className="text-xs flex-1">
+                                        <div className="font-bold text-slate-800">{m.santriNama || `Santri #${m.santriId}`} {m.santriNis ? `(${m.santriNis})` : ''}</div>
+                                        <div className="text-slate-600 mt-0.5">
+                                            Saldo tersimpan: <strong>{formatRupiah(m.recordedSaldo)}</strong> &rarr; Hasil riwayat: <strong className="text-emerald-700">{formatRupiah(m.expectedSaldo || 0)}</strong>
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 mt-0.5">{m.reason}</div>
+                                    </div>
+                                </label>
+                            ))}
+                            {saldoAudit.unreconcilable.length > 0 && (
+                                <div className="space-y-2 pt-2 border-t border-slate-200">
+                                    <div className="text-xs font-bold uppercase text-amber-700">Tidak Dapat Direkonsiliasi Otomatis ({saldoAudit.unreconcilable.length})</div>
+                                    {saldoAudit.unreconcilable.map((u) => (
+                                        <div key={u.santriId} className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-xs">
+                                            <div className="font-bold text-amber-950">{u.santriNama || `Santri #${u.santriId}`}</div>
+                                            <div className="text-amber-900 mt-0.5">{u.reason}</div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+                            <button onClick={() => setIsRepairModalOpen(false)} className="app-button-secondary px-4 py-2 text-xs">Batal</button>
+                            <button
+                                disabled={isRepairing || selectedRepairIds.length === 0}
+                                onClick={() => void handleConfirmRepair()}
+                                className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:bg-slate-300 text-white text-xs font-bold"
+                            >
+                                {isRepairing ? 'Menyimpan...' : `Terapkan Perbaikan (${selectedRepairIds.length})`}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

@@ -3,6 +3,7 @@ import { useAppContext } from '../../AppContext';
 import { PsbConfig, PondokSettings, PsbDesignStyle, PsbFormTemplate, PsbSubmissionMethod, PsbCloudProvider } from '../../types';
 import { CustomFieldEditor } from './common/CustomFieldEditor';
 import { getStandaloneDocumentStylesSync } from '../../utils/standaloneStyles';
+import { triggerBlobDownload } from '../../utils/blobDownload';
 import {
     PSB_STANDARD_FIELD_GROUPS,
     PSB_DEFAULT_FIELD_HINTS,
@@ -1645,15 +1646,10 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
         }
         const html = generateHtml();
         const blob = new Blob([html], { type: 'text/html' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
         const targetJenjang = settings.jenjang.find((j) => j.id === localConfig.targetJenjangId);
         const jenjangName = targetJenjang ? targetJenjang.nama.replace(/\s+/g, '_') : 'Umum';
         const cleanName = (templateName || `Form_PSB_${jenjangName}`).replace(/[/\\?%*:|"<>]/g, '_');
-        link.download = `${cleanName}.html`;
-        link.click();
-        URL.revokeObjectURL(url);
+        triggerBlobDownload(blob, `${cleanName}.html`);
     };
 
     useEffect(() => {

@@ -7,6 +7,7 @@ import { generateTagihanBulanan, generateTagihanAwal } from '../services/finance
 import { useSettingsContext } from './SettingsContext';
 import { generateSyncSafeId } from '../utils/idGenerator';
 import { logActivity } from '../services/logService';
+import { calculateKasSaldoUpTo, recalculateKasSaldoChronological } from '../services/kasLedgerService';
 
 const EMPTY_TAGIHAN: Tagihan[] = [];
 const EMPTY_PEMBAYARAN: Pembayaran[] = [];
@@ -106,14 +107,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) ?? EMPTY_COA;
 
   const calculateActiveKasSaldo = async (upToDateIso?: string, excludeId?: number): Promise<number> => {
-    const allActive = await db.transaksiKas.filter((t: TransaksiKas) => !t.deleted && t.id !== excludeId).toArray();
-    const cutoffMs = upToDateIso ? new Date(upToDateIso).getTime() : null;
-    return allActive
-      .filter((t: TransaksiKas) => {
-        if (cutoffMs === null || Number.isNaN(cutoffMs)) return true;
-        return new Date(t.tanggal).getTime() <= cutoffMs;
-      })
-      .reduce((acc, t) => acc + (t.jenis === 'Pemasukan' ? t.jumlah : -t.jumlah), 0);
+    return calculateKasSaldoUpTo(db.transaksiKas, upToDateIso, excludeId);
   };
 
   const getDeterministicCoaId = (kode: string): number => {
@@ -156,9 +150,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const savedPembayaran = addTimestamp({ ...data, id, deleted: false }) as Pembayaran;
 
     await (db as any).transaction('rw', db.pembayaran, db.tagihan, db.saldoSantri, db.transaksiSaldo, async () => {
+        const nowTs = Date.now();
+        const fetchedTagihan = await db.tagihan.bulkGet(data.tagihanIds);
+        const tagihanById = new Map<number, Tagihan>();
+        fetchedTagihan.forEach((item) => {
+            if (item) tagihanById.set(item.id, item);
+        });
+
         // Validate all target bills inside transaction before mutating balances
         for (const tid of data.tagihanIds) {
-            const tagihan = await db.tagihan.get(tid);
+            const tagihan = tagihanById.get(tid);
             if (!tagihan || tagihan.deleted) {
                 throw new Error('Salah satu tagihan tidak ditemukan atau telah dihapus.');
             }
@@ -183,7 +184,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 santriId: data.santriId,
                 saldo: newSaldo,
                 deleted: false,
-                lastModified: Date.now()
+                lastModified: nowTs
             });
             await db.transaksiSaldo.put({
                 id: generateUniqueId(),
@@ -194,64 +195,67 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 keterangan: `Potong Saldo untuk Pembayaran Tagihan${data.catatan ? ` (${data.catatan})` : ''}`,
                 saldoSetelah: newSaldo,
                 deleted: false,
-                lastModified: Date.now()
+                lastModified: nowTs
             } as TransaksiSaldo);
         }
 
         await db.pembayaran.put(savedPembayaran);
 
+        const tagihanToPut: Tagihan[] = [];
         for (const tid of data.tagihanIds) {
-            const tagihan = await db.tagihan.get(tid);
-            if (tagihan) {
-                const paidAmount = partialAmounts?.[tid] !== undefined ? Number(partialAmounts[tid]) : tagihan.nominal;
-                if (paidAmount > 0 && paidAmount < tagihan.nominal) {
-                    const sisaNominal = tagihan.nominal - paidAmount;
-                    const originalTotal = tagihan.nominalAwal || tagihan.nominal;
-                    const totalPaidSoFar = (tagihan.sudahDicicil || 0) + paidAmount;
-                    const baseDesc = tagihan.deskripsi.replace(/ \(Cicilan.*\)$/, '');
+            const tagihan = tagihanById.get(tid);
+            if (!tagihan) continue;
+            const paidAmount = partialAmounts?.[tid] !== undefined ? Number(partialAmounts[tid]) : tagihan.nominal;
+            if (paidAmount > 0 && paidAmount < tagihan.nominal) {
+                const sisaNominal = tagihan.nominal - paidAmount;
+                const originalTotal = tagihan.nominalAwal || tagihan.nominal;
+                const totalPaidSoFar = (tagihan.sudahDicicil || 0) + paidAmount;
+                const baseDesc = tagihan.deskripsi.replace(/ \(Cicilan.*\)$/, '');
 
-                    // Mark paid portion as Lunas
-                    await db.tagihan.put({
-                        ...tagihan,
-                        deskripsi: `${baseDesc} (Cicilan Rp ${paidAmount.toLocaleString('id-ID')})`,
-                        nominal: paidAmount,
-                        nominalAwal: originalTotal,
-                        sudahDicicil: totalPaidSoFar,
-                        isCicilan: true,
-                        status: 'Lunas',
-                        tanggalLunas: data.tanggal,
-                        pembayaranId: id,
-                        deleted: false,
-                        lastModified: Date.now()
-                    });
+                // Mark paid portion as Lunas
+                tagihanToPut.push({
+                    ...tagihan,
+                    deskripsi: `${baseDesc} (Cicilan Rp ${paidAmount.toLocaleString('id-ID')})`,
+                    nominal: paidAmount,
+                    nominalAwal: originalTotal,
+                    sudahDicicil: totalPaidSoFar,
+                    isCicilan: true,
+                    status: 'Lunas',
+                    tanggalLunas: data.tanggal,
+                    pembayaranId: id,
+                    deleted: false,
+                    lastModified: nowTs
+                });
 
-                    // Create remaining unpaid portion
-                    await db.tagihan.put({
-                        id: generateUniqueId(),
-                        santriId: tagihan.santriId,
-                        biayaId: tagihan.biayaId,
-                        deskripsi: baseDesc,
-                        bulan: tagihan.bulan,
-                        tahun: tagihan.tahun,
-                        nominal: sisaNominal,
-                        nominalAwal: originalTotal,
-                        sudahDicicil: totalPaidSoFar,
-                        isCicilan: true,
-                        status: 'Belum Lunas',
-                        deleted: false,
-                        lastModified: Date.now()
-                    });
-                } else {
-                    await db.tagihan.put({
-                        ...tagihan,
-                        status: 'Lunas',
-                        tanggalLunas: data.tanggal,
-                        pembayaranId: id,
-                        deleted: false,
-                        lastModified: Date.now()
-                    });
-                }
+                // Create remaining unpaid portion
+                tagihanToPut.push({
+                    id: generateUniqueId(),
+                    santriId: tagihan.santriId,
+                    biayaId: tagihan.biayaId,
+                    deskripsi: baseDesc,
+                    bulan: tagihan.bulan,
+                    tahun: tagihan.tahun,
+                    nominal: sisaNominal,
+                    nominalAwal: originalTotal,
+                    sudahDicicil: totalPaidSoFar,
+                    isCicilan: true,
+                    status: 'Belum Lunas',
+                    deleted: false,
+                    lastModified: nowTs
+                });
+            } else {
+                tagihanToPut.push({
+                    ...tagihan,
+                    status: 'Lunas',
+                    tanggalLunas: data.tanggal,
+                    pembayaranId: id,
+                    deleted: false,
+                    lastModified: nowTs
+                });
             }
+        }
+        if (tagihanToPut.length > 0) {
+            await db.tagihan.bulkPut(tagihanToPut);
         }
     });
 
@@ -390,6 +394,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           deleted: false,
           lastModified: nowTs
         } as TransaksiKas);
+        await recalculateKasSaldoChronological(db.transaksiKas, nowTs);
       }
     });
 
@@ -455,16 +460,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const onMarkPembayaranSettled = useCallback(async (pembayaranIds: number[], catatan?: string) => {
     const nowTs = Date.now();
     await (db as any).transaction('rw', db.pembayaran, async () => {
-      for (const pid of pembayaranIds) {
-        const existingPay = await db.pembayaran.get(pid);
+      const existingPayments = await db.pembayaran.bulkGet(pembayaranIds);
+      const updates: Pembayaran[] = [];
+      for (const existingPay of existingPayments) {
         if (existingPay && !existingPay.deleted) {
-          await db.pembayaran.put({
+          updates.push({
             ...existingPay,
             disetorKeKas: true,
             catatan: catatan ? `${existingPay.catatan ? `${existingPay.catatan} | ` : ''}${catatan}` : existingPay.catatan,
             lastModified: nowTs
           });
         }
+      }
+      if (updates.length > 0) {
+        await db.pembayaran.bulkPut(updates);
       }
     });
     if (pembayaranIds.length > 0) {
@@ -530,6 +539,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 deleted: false,
                 lastModified: nowTs
             } as TransaksiKas);
+            await recalculateKasSaldoChronological(db.transaksiKas, nowTs);
         }
     });
 
@@ -554,6 +564,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const createdId = generateUniqueId();
       let createdRecord: TransaksiKas | null = null;
       await (db as any).transaction('rw', db.transaksiKas, async () => {
+          const nowTs = Date.now();
           const targetIso = data.tanggal || new Date().toISOString();
           const lastSaldo = await calculateActiveKasSaldo(targetIso);
           let newSaldo = lastSaldo;
@@ -567,9 +578,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               tanggal: targetIso,
               saldoSetelah: newSaldo,
               deleted: false,
-              lastModified: Date.now()
+              lastModified: nowTs
           } as TransaksiKas;
           await db.transaksiKas.put(createdRecord);
+          await recalculateKasSaldoChronological(db.transaksiKas, nowTs);
+          const refreshed = await db.transaksiKas.get(createdId);
+          if (refreshed) createdRecord = refreshed;
       });
       if (createdRecord) {
           await logActivity('INSERT', 'transaksiKas', createdId, null, createdRecord);
@@ -580,6 +594,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       let oldRecord: TransaksiKas | undefined;
       let newRecord: TransaksiKas | null = null;
       await (db as any).transaction('rw', db.transaksiKas, async () => {
+          const nowTs = Date.now();
           const existing = await db.transaksiKas.get(id);
           if (!existing) throw new Error('Transaksi tidak ditemukan.');
           oldRecord = existing;
@@ -595,9 +610,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ...merged,
               saldoSetelah: updatedSaldo,
               deleted: false,
-              lastModified: Date.now()
+              lastModified: nowTs
           } as TransaksiKas;
           await db.transaksiKas.put(newRecord);
+          await recalculateKasSaldoChronological(db.transaksiKas, nowTs);
+          const refreshed = await db.transaksiKas.get(id);
+          if (refreshed) newRecord = refreshed;
       });
       if (newRecord) {
           await logActivity('UPDATE', 'transaksiKas', id, oldRecord || null, newRecord);
@@ -608,6 +626,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       let oldRecord: TransaksiKas | undefined;
       let deletedRecord: TransaksiKas | null = null;
       await (db as any).transaction('rw', db.transaksiKas, async () => {
+          const nowTs = Date.now();
           const existing = await db.transaksiKas.get(id);
           if (!existing) return;
           oldRecord = existing;
@@ -615,9 +634,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ...existing,
               id,
               deleted: true,
-              lastModified: Date.now()
+              lastModified: nowTs
           } as TransaksiKas;
           await db.transaksiKas.put(deletedRecord);
+          await recalculateKasSaldoChronological(db.transaksiKas, nowTs);
       });
       if (deletedRecord) {
           await logActivity('DELETE', 'transaksiKas', id, oldRecord || null, deletedRecord);
@@ -626,40 +646,43 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const onMutasiKas = useCallback(async (fromRekening: string, toRekening: string, jumlah: number, deskripsi: string, pj: string, tanggal?: string) => {
       await (db as any).transaction('rw', db.transaksiKas, async () => {
+          const nowTs = Date.now();
           const baseDate = tanggal ? new Date(tanggal) : new Date();
           const nowIso = baseDate.toISOString();
           const inIso = new Date(baseDate.getTime() + 10).toISOString();
           const currentTotalSaldo = await calculateActiveKasSaldo(nowIso);
 
           const outId = generateUniqueId();
-          await db.transaksiKas.put({
-              id: outId,
-              tanggal: nowIso,
-              jenis: 'Pengeluaran',
-              kategori: 'Mutasi Kas Keluar',
-              deskripsi: `[Mutasi ke ${toRekening}] ${deskripsi}`,
-              jumlah,
-              saldoSetelah: currentTotalSaldo - jumlah,
-              penanggungJawab: pj,
-              rekening: fromRekening,
-              deleted: false,
-              lastModified: Date.now()
-          } as TransaksiKas);
-
           const inId = generateUniqueId();
-          await db.transaksiKas.put({
-              id: inId,
-              tanggal: inIso,
-              jenis: 'Pemasukan',
-              kategori: 'Mutasi Kas Masuk',
-              deskripsi: `[Mutasi dari ${fromRekening}] ${deskripsi}`,
-              jumlah,
-              saldoSetelah: currentTotalSaldo,
-              penanggungJawab: pj,
-              rekening: toRekening,
-              deleted: false,
-              lastModified: Date.now() + 1
-          } as TransaksiKas);
+          await db.transaksiKas.bulkPut([
+              {
+                  id: outId,
+                  tanggal: nowIso,
+                  jenis: 'Pengeluaran',
+                  kategori: 'Mutasi Kas Keluar',
+                  deskripsi: `[Mutasi ke ${toRekening}] ${deskripsi}`,
+                  jumlah,
+                  saldoSetelah: currentTotalSaldo - jumlah,
+                  penanggungJawab: pj,
+                  rekening: fromRekening,
+                  deleted: false,
+                  lastModified: nowTs
+              } as TransaksiKas,
+              {
+                  id: inId,
+                  tanggal: inIso,
+                  jenis: 'Pemasukan',
+                  kategori: 'Mutasi Kas Masuk',
+                  deskripsi: `[Mutasi dari ${fromRekening}] ${deskripsi}`,
+                  jumlah,
+                  saldoSetelah: currentTotalSaldo,
+                  penanggungJawab: pj,
+                  rekening: toRekening,
+                  deleted: false,
+                  lastModified: nowTs + 1
+              } as TransaksiKas
+          ]);
+          await recalculateKasSaldoChronological(db.transaksiKas, nowTs + 1);
       });
       await logActivity('INSERT', 'transaksiKas', `mutasi-${Date.now()}`, null, { fromRekening, toRekening, jumlah, deskripsi }, pj);
   }, []);
@@ -668,16 +691,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const kasId = generateUniqueId();
       await (db as any).transaction('rw', db.pembayaran, db.transaksiKas, async () => {
           const nowTs = Date.now();
-          // 1. Mark payments as deposited using full put() for multi-admin sync safety
-          for (const pid of pembayaranIds) {
-              const existingPay = await db.pembayaran.get(pid);
-              if (existingPay) {
-                  await db.pembayaran.put({
-                      ...existingPay,
-                      disetorKeKas: true,
-                      lastModified: nowTs
-                  });
-              }
+          // 1. Mark payments as deposited using bulkGet/bulkPut for multi-admin sync safety & O(1) IDB round-trip
+          const existingPayments = await db.pembayaran.bulkGet(pembayaranIds);
+          const updatedPayments: Pembayaran[] = existingPayments
+              .filter((p): p is Pembayaran => Boolean(p && !p.deleted))
+              .map(existingPay => ({
+                  ...existingPay,
+                  disetorKeKas: true,
+                  lastModified: nowTs
+              }));
+          if (updatedPayments.length > 0) {
+              await db.pembayaran.bulkPut(updatedPayments);
           }
 
           // 2. Add Kas Entry
@@ -698,6 +722,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               deleted: false,
               lastModified: nowTs
           } as TransaksiKas);
+          await recalculateKasSaldoChronological(db.transaksiKas, nowTs);
       });
       await logActivity('INSERT', 'transaksiKas', kasId, null, { pembayaranIds, total, rekeningTujuan, catatan }, pj);
   }, []);

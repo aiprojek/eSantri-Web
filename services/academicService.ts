@@ -2322,8 +2322,10 @@ export const generateRaporFormHtml = (
                 const a = document.createElement('a');
                 a.href = url;
                 a.download = ${JSON.stringify(`backup-nilai-${contextName.replace(/[^a-zA-Z0-9]/g, '-')}.json`)};
+                document.body.appendChild(a);
                 a.click();
-                URL.revokeObjectURL(url);
+                document.body.removeChild(a);
+                setTimeout(function() { URL.revokeObjectURL(url); }, 1500);
                 showFormToast(
                     useE2ee
                         ? 'File cadangan JSON terenkripsi E2EE berhasil diunduh.'

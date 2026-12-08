@@ -1084,8 +1084,27 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                 <button
                                                     key={preset.id}
                                                     type="button"
-                                                    onClick={() => setVisibleColumns(preset.columns)}
-                                                    className={`text-[11px] px-2 py-1 border rounded font-medium transition-colors cursor-pointer ${preset.badgeClass}`}
+                                                    onClick={() => {
+                                                        setVisibleColumns(preset.columns);
+                                                        if (preset.id === 'daftar-kehadiran') {
+                                                            setReportTitle('DAFTAR KEHADIRAN CALON SANTRI BARU & WALI');
+                                                            setOrientationMode('portrait');
+                                                            setGroupingMode('jenjang');
+                                                            setShowSignatures(true);
+                                                        } else if (preset.id === 'rekap-psb') {
+                                                            setReportTitle('DAFTAR REKAPITULASI PENDAFTAR SANTRI BARU');
+                                                            setOrientationMode('portrait');
+                                                            setGroupingMode('jenjang');
+                                                            setShowSignatures(true);
+                                                        } else if (preset.id === 'rekap-bendahara') {
+                                                            setReportTitle('DAFTAR REKAPITULASI KEUANGAN PSB - BENDAHARA');
+                                                            setOrientationMode('landscape');
+                                                            setGroupingMode('jenjang');
+                                                            setShowSignatures(true);
+                                                        }
+                                                        showToast(`Preset "${preset.label}" diterapkan.`, 'success');
+                                                    }}
+                                                    className={`text-[11px] px-2.5 py-1.5 border rounded-lg font-medium transition-colors cursor-pointer ${preset.badgeClass}`}
                                                 >
                                                     {preset.label}
                                                 </button>

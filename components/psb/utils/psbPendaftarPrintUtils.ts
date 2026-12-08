@@ -121,6 +121,7 @@ export const PSB_PRINT_COLUMNS: PsbPrintColumnDef[] = [
     { id: 'sisaKewajiban', label: 'Sisa / Perlu Didaftarkan', category: 'keuangan', isNumeric: true, isCurrency: true },
     { id: 'catatanKeuangan', label: 'Info Rekening / Catatan Keuangan', category: 'keuangan' },
     { id: 'parafKeuangan', label: 'Paraf / Ceklis Kasir', category: 'keuangan' },
+    { id: 'parafKehadiran', label: 'Paraf / TTD Kehadiran (Santri / Wali)', category: 'pokok' },
 
     // --- Data Orang Tua (Ayah & Ibu) ---
     { id: 'ayah', label: 'Nama Ayah Kandung', category: 'ortu' },
@@ -201,6 +202,24 @@ export const DEFAULT_PSB_PRINT_COLUMNS: string[] = [
 ];
 
 export const PSB_COLUMN_PRESETS: PsbPrintColumnPreset[] = [
+    {
+        id: 'daftar-kehadiran',
+        label: 'Daftar Kehadiran Calon Santri & Wali',
+        badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100 font-bold',
+        columns: ['no', 'nomorRegistrasi', 'namaLengkap', 'lp', 'jenjang', 'sekolahAsal', 'wali', 'telepon', 'parafKeuangan'],
+    },
+    {
+        id: 'rekap-psb',
+        label: 'Daftar Rekap PSB',
+        badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100 font-bold',
+        columns: ['no', 'nomorRegistrasi', 'namaLengkap', 'lp', 'ttl', 'jenjang', 'jalurPendaftaran', 'gelombang', 'sekolahAsal', 'status'],
+    },
+    {
+        id: 'rekap-bendahara',
+        label: 'Daftar Rekap untuk Bendahara',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 font-bold',
+        columns: ['no', 'nomorRegistrasi', 'namaLengkap', 'jenjang', 'jenisSantri', 'rincianBiayaMasuk', 'totalBiayaMasuk', 'nominalTerbayar', 'sisaKewajiban', 'statusKeuangan', 'parafKeuangan'],
+    },
     {
         id: 'keuangan-ringkas',
         label: 'Rekap Keuangan (Standar)',
@@ -920,6 +939,7 @@ export const getPendaftarColumnValue = (
         berkebutuhanKhusus: p.berkebutuhanKhusus || '-',
         riwayatPenyakit: p.riwayatPenyakit || '-',
         hobi: hobiStr,
+        parafKehadiran: '1. Santri: _____  2. Wali: _____',
     };
 
     return valueMap[colId] ?? '-';
@@ -1042,7 +1062,7 @@ export const buildPsbExcelRows = (
                 row[header] = fin.nominalTerbayar;
             } else if (colId === 'sisaKewajiban') {
                 row[header] = fin.sisaKewajiban;
-            } else if (colId === 'parafKeuangan') {
+            } else if (colId === 'parafKeuangan' || colId === 'parafKehadiran') {
                 row[header] = '';
             } else if (colId.startsWith('custom:') && colDef?.isCurrency) {
                 const rawVal = getCustomFieldRawValue(p, colId.slice('custom:'.length));

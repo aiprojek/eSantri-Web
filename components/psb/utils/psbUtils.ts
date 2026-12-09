@@ -1,4 +1,25 @@
 import { Pendaftar, PondokSettings, PsbConfig, PsbCustomField, PsbFormTemplate, PsbNilaiUjian } from '../../../types';
+import {
+    buildConsolidatedPendaftarUpdates,
+    deriveDeterministicPsbId,
+    findMatchingPendaftarInPool,
+    isSamePendaftarIdentity,
+    mergePendaftarRecordsPreservingProgress,
+    normalizePsbTahunAjaranKey,
+    reconcileDuplicatePendaftarInDb,
+    resolvePendaftarTahunAjaranRaw,
+    withPsbCloudSubmissionId,
+} from '../../../utils/psbIdentity';
+
+export {
+    buildConsolidatedPendaftarUpdates,
+    deriveDeterministicPsbId,
+    findMatchingPendaftarInPool,
+    isSamePendaftarIdentity,
+    mergePendaftarRecordsPreservingProgress,
+    reconcileDuplicatePendaftarInDb,
+    withPsbCloudSubmissionId,
+};
 
 /**
  * Collects all configured PSB custom fields from active psbConfig and saved templates
@@ -877,21 +898,7 @@ export const healPendaftarRecord = (raw: any, settings?: PondokSettings): Pendaf
  * checking top-level `tahunAjaran` and fallback JSON `customData`.
  */
 export const resolvePendaftarTahunAjaran = (p?: Partial<Pendaftar> | null, fallbackTa = ''): string => {
-    if (!p) return fallbackTa.trim();
-    const direct = String((p as any).tahunAjaran || (p as any).tahunAjaranAktif || '').trim();
-    if (direct) return direct;
-    if (p.customData) {
-        try {
-            const parsed = typeof p.customData === 'string' ? JSON.parse(p.customData) : p.customData;
-            if (parsed && typeof parsed === 'object') {
-                const candidate = String(parsed.tahunAjaran || parsed.tahunAjaranAktif || parsed.psbTahunAjaran || '').trim();
-                if (candidate) return candidate;
-            }
-        } catch {
-            // ignore JSON error
-        }
-    }
-    return fallbackTa.trim();
+    return resolvePendaftarTahunAjaranRaw(p, fallbackTa);
 };
 
 /**
@@ -903,13 +910,13 @@ export const matchesPsbTahunAjaran = (
     targetTa: string,
     activeTa?: string
 ): boolean => {
-    const cleanTarget = String(targetTa || '').trim();
+    const cleanTarget = normalizePsbTahunAjaranKey(targetTa);
     if (!cleanTarget || cleanTarget === '__all__') return true;
-    const recordTa = resolvePendaftarTahunAjaran(p);
+    const recordTa = normalizePsbTahunAjaranKey(resolvePendaftarTahunAjaran(p));
     if (!recordTa) {
-        return !activeTa || cleanTarget === activeTa.trim();
+        return !activeTa || cleanTarget === normalizePsbTahunAjaranKey(activeTa);
     }
-    return recordTa.toLowerCase() === cleanTarget.toLowerCase();
+    return recordTa === cleanTarget;
 };
 
 /**
@@ -943,48 +950,6 @@ export const resolveJenjangIdFromInput = (
         return fallbackId;
     }
     return jenjangList[0]?.id || 0;
-};
-
-/**
- * Checks whether two Pendaftar records represent the same applicant within the same academic year,
- * preventing cross-year overwrites and false collisions between homonymous applicants.
- */
-export const isSamePendaftarIdentity = (
-    a: Partial<Pendaftar>,
-    b: Partial<Pendaftar>,
-    activeTa = ''
-): boolean => {
-    const taA = resolvePendaftarTahunAjaran(a, activeTa).toLowerCase();
-    const taB = resolvePendaftarTahunAjaran(b, activeTa).toLowerCase();
-    if (taA && taB && taA !== taB) return false;
-
-    const regA = String(a.nomorRegistrasi || '').trim().toLowerCase();
-    const regB = String(b.nomorRegistrasi || '').trim().toLowerCase();
-    if (regA && regB) return regA === regB;
-
-    const nikA = String(a.nik || '').replace(/\D/g, '');
-    const nikB = String(b.nik || '').replace(/\D/g, '');
-    if (nikA.length >= 12 && nikB.length >= 12 && nikA === nikB) return true;
-
-    const nameA = String(a.namaLengkap || '').trim().toLowerCase().replace(/\s+/g, ' ');
-    const nameB = String(b.namaLengkap || '').trim().toLowerCase().replace(/\s+/g, ' ');
-    if (!nameA || !nameB || nameA !== nameB) return false;
-
-    if (nikA.length >= 8 && nikB.length >= 8) return nikA === nikB;
-
-    const nisnA = String(a.nisn || '').replace(/\D/g, '');
-    const nisnB = String(b.nisn || '').replace(/\D/g, '');
-    if (nisnA.length >= 6 && nisnB.length >= 6) return nisnA === nisnB;
-
-    const dobA = String(a.tanggalLahir || '').trim().slice(0, 10);
-    const dobB = String(b.tanggalLahir || '').trim().slice(0, 10);
-    if (dobA && dobB) return dobA === dobB;
-
-    const phoneA = cleanPhoneNumber(getPendaftarPhone(a as Pendaftar));
-    const phoneB = cleanPhoneNumber(getPendaftarPhone(b as Pendaftar));
-    if (phoneA && phoneB) return phoneA === phoneB;
-
-    return (!a.jenjangId || !b.jenjangId || a.jenjangId === b.jenjangId);
 };
 
 export const getPsbRegistrationNumber = (pendaftar: Pendaftar, jenjangName?: string): string => {

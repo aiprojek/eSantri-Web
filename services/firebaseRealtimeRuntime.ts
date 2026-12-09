@@ -8,6 +8,13 @@ import { computePublicKeyFingerprint, E2EE_CHANGED_EVENT, ensureDeviceVaultHydra
 import { unwrapSyncRecordEnvelope, wrapSyncRecordWithE2ee } from './syncRecordEnvelope';
 import { autoReconcilePostSyncLedger, runPostSyncLedgerAudit } from './ledgerReconciliationService';
 import { sanitizePendaftar } from '../utils/sanitizePendaftar';
+import {
+    deriveDeterministicPsbId,
+    findMatchingPendaftarInPool,
+    mergePendaftarRecordsPreservingProgress,
+    reconcileDuplicatePendaftarInDb,
+    withPsbCloudSubmissionId,
+} from '../utils/psbIdentity';
 import { mergeSyncedUserCredentials, sanitizeUserForExternalSync } from './authService';
 import {
     extractAuditLogEntries,
@@ -1048,8 +1055,24 @@ export const startFirebaseSync = (tenantId: string) => {
                 async (snap: any) => {
                     if (sessionToken !== currentSyncSession) return;
                     beginCloudSync();
+                    let pendingPendaftarCloudCleanup: Array<{ docId: string; survivorId: number }> = [];
+                    let ranPendaftarReconcile = false;
                     try {
                         const isNum = isNumericKeyTable(tableName);
+                        const isPendaftarTable = tableName === 'pendaftar';
+                        const localPendaftarRows = isPendaftarTable ? await db.pendaftar.toArray() : [];
+                        const pendaftarWorkingPool = isPendaftarTable ? [...localPendaftarRows] : [];
+                        const reservedPsbIds = isPendaftarTable
+                            ? new Set<number>(localPendaftarRows.map((p) => p.id).filter((id) => typeof id === 'number'))
+                            : new Set<number>();
+                        const stagedPendaftarMap = new Map<number, { item: any; dirty: boolean }>();
+                        if (isPendaftarTable) {
+                            for (const p of localPendaftarRows) {
+                                if (typeof p.id === 'number') {
+                                    stagedPendaftarMap.set(p.id, { item: p, dirty: false });
+                                }
+                            }
+                        }
 
                         const processDoc = async (rawDocData: any, docId: string) => {
                             if (isPendingDeleteFbOp(actualId, tableName, docId)) {
@@ -1082,22 +1105,77 @@ export const startFirebaseSync = (tenantId: string) => {
                             if (tableName === 'users' && docData.isDefaultAdmin) return null;
 
                             const rawId = docData.id ?? docData.santriId ?? docId;
-                            const targetId = isNum && rawId !== undefined && !isNaN(Number(rawId)) ? Number(rawId) : rawId;
-
-                            const localItem = await (db as any)[tableName].get(
-                                isSettings ? (await (db as any)[tableName].toArray())[0]?.id : targetId
-                            );
+                            const targetId = isNum && rawId !== undefined && !isNaN(Number(rawId)) ? Math.floor(Number(rawId)) : rawId;
                             const cloudTime = getTime(docData.lastModified);
-                            const localTime = localItem ? getTime(localItem.lastModified) : 0;
 
-                            const normalizedDocBase = { ...docData };
-                            if (isNum && targetId !== undefined) {
+                            const normalizedDocBase: any = { ...docData };
+                            if (isPendaftarTable && isNaN(Number(docId))) {
+                                normalizedDocBase.customData = withPsbCloudSubmissionId(normalizedDocBase.customData, docId);
+                            }
+                            if (isNum && typeof targetId === 'number' && !isNaN(targetId)) {
                                 if (tableName === 'saldoSantri') {
                                     normalizedDocBase.santriId = targetId;
                                 } else {
                                     normalizedDocBase.id = targetId;
                                 }
                             }
+
+                            if (isPendaftarTable) {
+                                const numericTargetId = typeof targetId === 'number' && !isNaN(targetId) && targetId > 0 ? targetId : undefined;
+                                let localMatch = numericTargetId !== undefined ? stagedPendaftarMap.get(numericTargetId)?.item : undefined;
+                                if (!localMatch && !normalizedDocBase.deleted) {
+                                    localMatch = findMatchingPendaftarInPool(pendaftarWorkingPool, normalizedDocBase);
+                                }
+
+                                if (!localMatch) {
+                                    const assignedId = numericTargetId ?? deriveDeterministicPsbId(normalizedDocBase, '', reservedPsbIds);
+                                    const sanitized = sanitizePendaftar({ ...normalizedDocBase, id: assignedId });
+                                    stagedPendaftarMap.set(sanitized.id, { item: sanitized, dirty: true });
+                                    if (!sanitized.deleted) {
+                                        pendaftarWorkingPool.push(sanitized);
+                                    }
+                                    if (String(docId) !== String(sanitized.id)) {
+                                        pendingPendaftarCloudCleanup.push({ docId: String(docId), survivorId: sanitized.id });
+                                    }
+                                    return sanitized;
+                                }
+
+                                const localTime = getTime(localMatch.lastModified);
+                                if (normalizedDocBase.deleted && cloudTime >= localTime && numericTargetId === localMatch.id) {
+                                    const tombstone = sanitizePendaftar({ ...localMatch, ...normalizedDocBase, id: localMatch.id, deleted: true });
+                                    stagedPendaftarMap.set(tombstone.id, { item: tombstone, dirty: true });
+                                    const wIdx = pendaftarWorkingPool.findIndex((p) => p.id === tombstone.id);
+                                    if (wIdx >= 0) pendaftarWorkingPool[wIdx] = tombstone;
+                                    return tombstone;
+                                }
+
+                                if (!normalizedDocBase.deleted) {
+                                    const merged = mergePendaftarRecordsPreservingProgress(localMatch, normalizedDocBase, {
+                                        sourceType: 'peer_sync',
+                                        existingTime: localTime,
+                                        incomingTime: cloudTime,
+                                        preserveTargetId: localMatch.id,
+                                    });
+                                    if (String(docId) !== String(localMatch.id)) {
+                                        pendingPendaftarCloudCleanup.push({ docId: String(docId), survivorId: localMatch.id });
+                                    }
+                                    const { lastModified: _m1, ...mergedBody } = merged;
+                                    const { lastModified: _m2, ...localBody } = localMatch;
+                                    if (cloudTime > localTime || JSON.stringify(mergedBody) !== JSON.stringify(localBody)) {
+                                        stagedPendaftarMap.set(merged.id, { item: merged, dirty: true });
+                                        const wIdx = pendaftarWorkingPool.findIndex((p) => p.id === merged.id);
+                                        if (wIdx >= 0) pendaftarWorkingPool[wIdx] = merged;
+                                        else pendaftarWorkingPool.push(merged);
+                                        return merged;
+                                    }
+                                }
+                                return null;
+                            }
+
+                            const localItem = await (db as any)[tableName].get(
+                                isSettings ? (await (db as any)[tableName].toArray())[0]?.id : targetId
+                            );
+                            const localTime = localItem ? getTime(localItem.lastModified) : 0;
                             const normalizedDoc = tableName === 'users'
                                 ? mergeSyncedUserCredentials(normalizedDocBase, localItem)
                                 : normalizedDocBase;
@@ -1132,14 +1210,14 @@ export const startFirebaseSync = (tenantId: string) => {
                                         normalizedDoc.statusPinjam = mergedLoans.some((l: any) => l.status === 'Dipinjam') ? 'Dipinjam' : 'Tersedia';
                                     }
                                 }
-                                return tableName === 'pendaftar' ? sanitizePendaftar(normalizedDoc) : normalizedDoc;
+                                return normalizedDoc;
                             }
 
                             if (cloudTime === localTime) {
                                 const { lastModified: _cloudTime, ...cloudData } = normalizedDoc;
                                 const { lastModified: _localTime, ...localData } = localItem;
                                 if (JSON.stringify(cloudData) !== JSON.stringify(localData)) {
-                                    return tableName === 'pendaftar' ? sanitizePendaftar(normalizedDoc) : normalizedDoc;
+                                    return normalizedDoc;
                                 }
                             }
 
@@ -1170,7 +1248,7 @@ export const startFirebaseSync = (tenantId: string) => {
                                 const data = change.doc.data();
                                 if (change.type === 'added' || change.type === 'modified') {
                                     const result = await processDoc(data, change.doc.id);
-                                    if (result) {
+                                    if (result && !isPendaftarTable) {
                                         if (tableName === 'auditLogs' && isAuditLogBundle(result)) {
                                             const entries = extractAuditLogEntries(result);
                                             if (entries.length > 0) {
@@ -1200,14 +1278,62 @@ export const startFirebaseSync = (tenantId: string) => {
                                 }
                             }
 
+                            if (isPendaftarTable) {
+                                for (const entry of stagedPendaftarMap.values()) {
+                                    if (entry.dirty) {
+                                        batch.push(entry.item);
+                                    }
+                                }
+                            }
+
                             if (batch.length > 0) await (db as any)[tableName].bulkPut(batch);
                             if (idsToDelete.length > 0) await (db as any)[tableName].bulkDelete(idsToDelete);
+                            if (isPendaftarTable) {
+                                const reconciledCount = await reconcileDuplicatePendaftarInDb(db).catch(() => 0);
+                                ranPendaftarReconcile = reconciledCount > 0;
+                            }
                             if ((batch.length > 0 || idsToDelete.length > 0) && LEDGER_AUDIT_TABLES.has(tableName)) {
                                 scheduleRealtimeLedgerAudit();
                             }
                         }
                     } finally {
                         endCloudSync();
+                    }
+
+                    if (
+                        tableName === 'pendaftar' &&
+                        (pendingPendaftarCloudCleanup.length > 0 || ranPendaftarReconcile) &&
+                        !pushBlocked &&
+                        !roleDetails.readFailed &&
+                        !roleDetails.isRevoked &&
+                        canRoleWriteTable(roleDetails.role, 'pendaftar', 'update')
+                    ) {
+                        void (async () => {
+                            try {
+                                const e2eeCfg = await getLocalSyncE2eeConfig();
+                                if (e2eeCfg && !isDeviceUnlockedForConfig(e2eeCfg)) return;
+                                const canDelPendaftar = canRoleWriteTable(roleDetails.role, 'pendaftar', 'delete');
+                                const pushedSurvivors = new Set<number>();
+                                for (const { survivorId } of pendingPendaftarCloudCleanup) {
+                                    if (pushedSurvivors.has(survivorId)) continue;
+                                    const survivorRow = await db.pendaftar.get(survivorId);
+                                    if (!survivorRow || survivorRow.deleted) continue;
+                                    const payload = { ...survivorRow, lastModified: survivorRow.lastModified || Date.now() };
+                                    const prepared = await prepareFirestoreDocForPush('pendaftar', payload, String(survivorId));
+                                    await setDoc(doc(fdb, path, String(survivorId)), prepared, { merge: false });
+                                    pushedSurvivors.add(survivorId);
+                                }
+                                if (canDelPendaftar) {
+                                    for (const { docId, survivorId } of pendingPendaftarCloudCleanup) {
+                                        if (!docId || docId === String(survivorId)) continue;
+                                        if (!pushedSurvivors.has(survivorId)) continue;
+                                        await deleteDoc(doc(fdb, path, docId)).catch(() => undefined);
+                                    }
+                                }
+                            } catch {
+                                // Abaikan error non-fatal pembersihan dokumen kembar cloud
+                            }
+                        })();
                     }
                 },
                 (error: unknown) => {
@@ -1483,6 +1609,13 @@ export const downloadAllFromFirebase = async (tenantId: string) => {
             } else {
                 const isNum = isNumericKeyTable(tableName);
                 const normalizedItems: any[] = [];
+                const isPendaftarTable = tableName === 'pendaftar';
+                const existingPendaftar = isPendaftarTable ? await db.pendaftar.toArray() : [];
+                const pendaftarById = new Map(existingPendaftar.map((p) => [p.id, p]));
+                const workingPendaftarPool = [...existingPendaftar];
+                const reservedPsbIds = new Set(existingPendaftar.map((p) => p.id));
+                const normalizedPendaftarMap = new Map<number, any>();
+
                 for (const rawItem of items) {
                     const { _docId, ...rest } = rawItem;
                     const unwrapped = await unwrapFirestoreDocFromCloud(rest, {
@@ -1521,10 +1654,55 @@ export const downloadAllFromFirebase = async (tenantId: string) => {
                     } else {
                         normItem = item;
                     }
-                    normalizedItems.push(tableName === 'pendaftar' ? sanitizePendaftar(normItem) : normItem);
+
+                    if (isPendaftarTable) {
+                        if (_docId && isNaN(Number(_docId))) {
+                            normItem = {
+                                ...normItem,
+                                customData: withPsbCloudSubmissionId(normItem.customData, _docId),
+                            };
+                        }
+                        const numericId = normItem.id !== undefined && !isNaN(Number(normItem.id)) ? Math.floor(Number(normItem.id)) : undefined;
+                        const localById = numericId !== undefined ? pendaftarById.get(numericId) : undefined;
+                        const match = localById || (!normItem.deleted ? findMatchingPendaftarInPool(workingPendaftarPool, normItem) : undefined);
+
+                        if (match) {
+                            if (localById && normItem.deleted && getTime(normItem.lastModified) >= getTime(localById.lastModified)) {
+                                const tombstone = sanitizePendaftar({ ...localById, ...normItem, id: localById.id, deleted: true });
+                                normalizedPendaftarMap.set(tombstone.id, tombstone);
+                                pendaftarById.set(tombstone.id, tombstone);
+                            } else if (!normItem.deleted) {
+                                const merged = mergePendaftarRecordsPreservingProgress(match, normItem, {
+                                    sourceType: 'peer_sync',
+                                    existingTime: getTime(match.lastModified),
+                                    incomingTime: getTime(normItem.lastModified),
+                                    preserveTargetId: match.id,
+                                });
+                                normalizedPendaftarMap.set(merged.id, merged);
+                                pendaftarById.set(merged.id, merged);
+                                const wIdx = workingPendaftarPool.findIndex((w) => w.id === merged.id);
+                                if (wIdx >= 0) workingPendaftarPool[wIdx] = merged;
+                                else workingPendaftarPool.push(merged);
+                            }
+                        } else {
+                            const assignedId = numericId && numericId > 0
+                                ? numericId
+                                : deriveDeterministicPsbId(normItem, '', reservedPsbIds);
+                            const sanitized = sanitizePendaftar({ ...normItem, id: assignedId });
+                            normalizedPendaftarMap.set(sanitized.id, sanitized);
+                            pendaftarById.set(sanitized.id, sanitized);
+                            workingPendaftarPool.push(sanitized);
+                        }
+                    } else {
+                        normalizedItems.push(normItem);
+                    }
                 }
-                if (normalizedItems.length > 0) {
-                    await (db as any)[tableName].bulkPut(normalizedItems);
+                const itemsToPut = isPendaftarTable ? Array.from(normalizedPendaftarMap.values()) : normalizedItems;
+                if (itemsToPut.length > 0) {
+                    await (db as any)[tableName].bulkPut(itemsToPut);
+                }
+                if (isPendaftarTable) {
+                    await reconcileDuplicatePendaftarInDb(db);
                 }
             }
         }
@@ -1855,6 +2033,7 @@ export const syncPsbWithFirebaseHub = async (tenantId: string) => {
             const parsedId = Number(rawId);
             cloudItems.push({
                 ...data,
+                _docId: d.id,
                 id: !isNaN(parsedId) ? parsedId : rawId,
             });
         }
@@ -1867,26 +2046,71 @@ export const syncPsbWithFirebaseHub = async (tenantId: string) => {
             );
         }
 
-        const localItems = await db.pendaftar.toArray();
-
+        let localItems = await db.pendaftar.toArray();
         const localMap = new Map(localItems.map((item) => [item.id, item]));
-        const cloudMap = new Map(cloudItems.map((item) => [item.id, item]));
+        const workingPool = [...localItems];
+        const reservedIds = new Set(localItems.map((item) => item.id));
+        const cloudByDocId = new Map(cloudItems.map((item) => [String(item._docId || item.id), item]));
+        const orphanCloudDocsToClean: Array<{ docId: string; survivorId: number }> = [];
 
-        // 1. Pull & Merge from Cloud to Local (LWW)
+        // 1. Pull & Merge from Cloud to Local (LWW + Identity Reconciliation)
         for (const cloudItem of cloudItems) {
-            if (!cloudItem.id) continue;
-            const localItem = localMap.get(cloudItem.id);
-            const cloudTime = getTime(cloudItem.lastModified);
-            const localTime = localItem ? getTime(localItem.lastModified) : 0;
+            if (!cloudItem.id && !cloudItem._docId) continue;
+            const cloudDocId = String(cloudItem._docId || cloudItem.id || '').trim();
+            const { _docId: _ignoredDocId, ...cleanCloudBase } = cloudItem;
+            const numericId = !isNaN(Number(cleanCloudBase.id)) ? Math.floor(Number(cleanCloudBase.id)) : undefined;
+            const cloudCandidate = isNaN(Number(cloudDocId))
+                ? { ...cleanCloudBase, customData: withPsbCloudSubmissionId(cleanCloudBase.customData, cloudDocId) }
+                : cleanCloudBase;
 
-            if (!localItem) {
-                await db.pendaftar.put(sanitizePendaftar(cloudItem));
+            const localById = numericId !== undefined ? localMap.get(numericId) : undefined;
+            const localMatch = localById || (!cloudCandidate.deleted ? findMatchingPendaftarInPool(workingPool, cloudCandidate) : undefined);
+            const cloudTime = getTime(cloudCandidate.lastModified);
+
+            if (!localMatch) {
+                const newId = numericId && numericId > 0
+                    ? numericId
+                    : deriveDeterministicPsbId(cloudCandidate, '', reservedIds);
+                const sanitized = sanitizePendaftar({ ...cloudCandidate, id: newId });
+                await db.pendaftar.put(sanitized);
+                localMap.set(sanitized.id, sanitized);
+                workingPool.push(sanitized);
+                if (cloudDocId && cloudDocId !== String(sanitized.id)) {
+                    orphanCloudDocsToClean.push({ docId: cloudDocId, survivorId: sanitized.id });
+                }
                 pulledCount++;
-            } else if (cloudTime > localTime) {
-                await db.pendaftar.put(sanitizePendaftar({ ...localItem, ...cloudItem }));
-                pulledCount++;
+            } else {
+                const localTime = getTime(localMatch.lastModified);
+                if (cloudDocId && cloudDocId !== String(localMatch.id) && !cloudCandidate.deleted) {
+                    orphanCloudDocsToClean.push({ docId: cloudDocId, survivorId: localMatch.id });
+                }
+                if (localById && cloudCandidate.deleted && cloudTime > localTime) {
+                    const tombstone = sanitizePendaftar({ ...localMatch, ...cloudCandidate, id: localMatch.id, deleted: true });
+                    await db.pendaftar.put(tombstone);
+                    localMap.set(tombstone.id, tombstone);
+                    pulledCount++;
+                } else if (!cloudCandidate.deleted) {
+                    const merged = mergePendaftarRecordsPreservingProgress(localMatch, cloudCandidate, {
+                        sourceType: 'peer_sync',
+                        existingTime: localTime,
+                        incomingTime: cloudTime,
+                        preserveTargetId: localMatch.id,
+                    });
+                    const { lastModified: _m1, ...mergedBody } = merged;
+                    const { lastModified: _m2, ...localBody } = localMatch;
+                    if (JSON.stringify(mergedBody) !== JSON.stringify(localBody) || (cloudTime > localTime && merged.id === localMatch.id)) {
+                        await db.pendaftar.put(merged);
+                        localMap.set(merged.id, merged);
+                        const idx = workingPool.findIndex((w) => w.id === merged.id);
+                        if (idx >= 0) workingPool[idx] = merged;
+                        pulledCount++;
+                    }
+                }
             }
         }
+
+        await reconcileDuplicatePendaftarInDb(db);
+        localItems = await db.pendaftar.toArray();
 
         // 2. Push any Local Items that are newer or missing in Cloud (jika role diizinkan tulis)
         const canPushPendaftar =
@@ -1894,16 +2118,18 @@ export const syncPsbWithFirebaseHub = async (tenantId: string) => {
             canRoleWriteTable(roleDetails.role, 'pendaftar', 'create') &&
             canRoleWriteTable(roleDetails.role, 'pendaftar', 'update');
 
+        const orphanSurvivorIds = new Set(orphanCloudDocsToClean.map((o) => o.survivorId));
         const pendingPushes = canPushPendaftar
             ? localItems.filter((localItem) => {
                   if (!localItem.id) return false;
-                  const cloudItem = cloudMap.get(localItem.id);
+                  const cloudItem = cloudByDocId.get(String(localItem.id));
                   const localTime = getTime(localItem.lastModified);
                   const cloudTime = cloudItem ? getTime(cloudItem.lastModified) : 0;
-                  return !cloudItem || localTime > cloudTime;
+                  return !cloudItem || localTime > cloudTime || orphanSurvivorIds.has(localItem.id);
               })
             : [];
 
+        const pushedIds = new Set<number>();
         if (pendingPushes.length > 0) {
             const e2eeCfg = await getLocalSyncE2eeConfig();
             if (e2eeCfg && !isDeviceUnlockedForConfig(e2eeCfg)) {
@@ -1919,7 +2145,20 @@ export const syncPsbWithFirebaseHub = async (tenantId: string) => {
                 const docId = localItem.id!.toString();
                 const prepared = await prepareFirestoreDocForPush('pendaftar', payload, docId);
                 await setDoc(doc(fdb, path, docId), prepared, { merge: false });
+                pushedIds.add(localItem.id);
                 pushedCount++;
+            }
+        }
+
+        if (
+            canPushPendaftar &&
+            orphanCloudDocsToClean.length > 0 &&
+            canRoleWriteTable(roleDetails.role, 'pendaftar', 'delete')
+        ) {
+            for (const { docId, survivorId } of orphanCloudDocsToClean) {
+                if (!docId || docId === String(survivorId)) continue;
+                if (!pushedIds.has(survivorId) && !cloudByDocId.has(String(survivorId))) continue;
+                await deleteDoc(doc(fdb, path, docId)).catch(() => undefined);
             }
         }
 

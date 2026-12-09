@@ -1263,13 +1263,17 @@ export interface PsbBerkasFisik {
     suratSehat?: boolean;
     pasFoto?: boolean;
     catatanBerkas?: string;
+    checkedAt?: string;
+    checkedBy?: string;
 }
 
 export interface PsbNilaiUjian {
     bacaQuran?: number; // 0-100
+    tulisArab?: number; // 0-100 (legacy field)
     tahfizh?: number; // 0-100
     akademik?: number; // 0-100
     wawancara?: number; // 0-100
+    pengetahuanUmum?: number; // 0-100 (legacy field)
     totalSkor?: number;
     rekomendasi?: 'Sangat Direkomendasikan' | 'Direkomendasikan' | 'Dipertimbangkan' | 'Tidak Direkomendasikan';
     penguji?: string;

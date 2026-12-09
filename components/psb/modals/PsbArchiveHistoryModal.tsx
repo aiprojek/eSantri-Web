@@ -286,9 +286,31 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
                                             </div>
 
                                             {item.summaryByJenjang && item.summaryByJenjang.length > 0 && (
-                                                <div className="text-xs text-slate-600 dark:text-slate-400 mb-2">
-                                                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Distribusi Jenjang: </span>
-                                                    {item.summaryByJenjang.map(j => `${j.name} (${j.count})`).join(', ')}
+                                                <div className="mt-3 mb-2 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden text-[11px]">
+                                                    <div className="bg-slate-100 dark:bg-slate-900 px-3 py-1 font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                                                        <span>Laporan Rincian Per Jenjang</span>
+                                                        <span className="text-[10px] text-teal-700 dark:text-teal-400 font-mono">{item.summaryByJenjang.length} Jenjang</span>
+                                                    </div>
+                                                    <table className="w-full text-left border-collapse">
+                                                        <thead>
+                                                            <tr className="bg-slate-50 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-700 font-semibold text-slate-600 dark:text-slate-400 text-[10.5px]">
+                                                                <th className="px-2.5 py-1">Jenjang</th>
+                                                                <th className="px-2 py-1 text-center">Putra (L)</th>
+                                                                <th className="px-2 py-1 text-center">Putri (P)</th>
+                                                                <th className="px-2.5 py-1 text-center font-bold">Total</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {item.summaryByJenjang.map((j, jIdx) => (
+                                                                <tr key={jIdx} className="border-t border-slate-100 dark:border-slate-800">
+                                                                    <td className="px-2.5 py-1 font-bold text-slate-800 dark:text-slate-200">{j.name}</td>
+                                                                    <td className="px-2 py-1 text-center font-mono text-slate-600 dark:text-slate-400">{j.l ?? '-'}</td>
+                                                                    <td className="px-2 py-1 text-center font-mono text-slate-600 dark:text-slate-400">{j.p ?? '-'}</td>
+                                                                    <td className="px-2.5 py-1 text-center font-mono font-bold text-teal-800 dark:text-teal-400">{j.count}</td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
                                                 </div>
                                             )}
 

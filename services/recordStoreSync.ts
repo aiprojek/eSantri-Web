@@ -3,6 +3,13 @@ import type { E2eeConfig, PondokSettings } from '../types';
 import { recordServerTimeSample } from '../utils/clockSkewMonitor';
 import { sanitizePendaftar } from '../utils/sanitizePendaftar';
 import {
+    deriveDeterministicPsbId,
+    findMatchingPendaftarInPool,
+    mergePendaftarRecordsPreservingProgress,
+    reconcileDuplicatePendaftarInDb,
+    withPsbCloudSubmissionId,
+} from '../utils/psbIdentity';
+import {
     mergeSettingsPreservingLocalSecrets,
     sanitizeSettingsForExternalSync,
 } from '../utils/secretSanitizer';
@@ -643,14 +650,18 @@ const applyRemoteEnvelopeToLocal = async (
     const rawId = docData.id ?? docData.santriId ?? rec.id;
     const targetId = isNum && rawId !== undefined && !isNaN(Number(rawId)) ? Number(rawId) : String(rawId);
 
-    const localItem = await table.get(targetId);
-    const localTime = localItem ? getSyncTimeMs(localItem.lastModified) : 0;
+    let localItem = await table.get(targetId);
+    const isPendaftar = tableName === 'pendaftar';
 
     let normalizedBase: Record<string, any> = rec.deleted
         ? { ...(localItem || {}), ...docData, deleted: true, lastModified: cloudTime || nowFn() }
         : { ...docData, deleted: Boolean(docData.deleted), lastModified: cloudTime || nowFn() };
 
-    if (isNum && targetId !== undefined) {
+    if (isPendaftar && isNaN(Number(rec.id))) {
+        normalizedBase.customData = withPsbCloudSubmissionId(normalizedBase.customData, rec.id);
+    }
+
+    if (isNum && typeof targetId === 'number' && !isNaN(targetId)) {
         if (tableName === 'saldoSantri') {
             normalizedBase.santriId = targetId;
         } else {
@@ -660,18 +671,45 @@ const applyRemoteEnvelopeToLocal = async (
         normalizedBase.id = targetId;
     }
 
+    if (isPendaftar && !localItem && !rec.deleted) {
+        const allLocalPendaftar = await table.toArray();
+        const identityMatch = findMatchingPendaftarInPool(allLocalPendaftar, normalizedBase);
+        if (identityMatch) {
+            localItem = identityMatch;
+            normalizedBase.id = identityMatch.id;
+        } else if (typeof targetId !== 'number' || isNaN(targetId) || targetId <= 0) {
+            normalizedBase.id = deriveDeterministicPsbId(
+                normalizedBase,
+                '',
+                new Set(allLocalPendaftar.map((r: any) => r.id))
+            );
+        }
+    }
+
+    const localTime = localItem ? getSyncTimeMs(localItem.lastModified) : 0;
+
     if (tableName === 'users') {
         const migrated = migrateUserPermissions(normalizedBase as any).user;
         normalizedBase = mergeSyncedUserCredentials(migrated, localItem);
     } else if (tableName === 'inventaris' && localItem && !rec.deleted) {
         normalizedBase = mergeInventarisSubArrays(localItem, normalizedBase);
-    } else if (tableName === 'pendaftar') {
-        normalizedBase = sanitizePendaftar(normalizedBase);
+    } else if (isPendaftar) {
+        normalizedBase = localItem && !rec.deleted
+            ? mergePendaftarRecordsPreservingProgress(localItem, normalizedBase, {
+                  sourceType: 'peer_sync',
+                  existingTime: localTime,
+                  incomingTime: cloudTime,
+                  preserveTargetId: localItem.id,
+              })
+            : sanitizePendaftar(normalizedBase);
     }
 
     let shouldApply = false;
     if (!localItem) {
         shouldApply = true;
+    } else if (isPendaftar && !rec.deleted && localItem.id !== targetId) {
+        shouldApply =
+            canonicalComparableRecordJson(normalizedBase) !== canonicalComparableRecordJson(localItem);
     } else if (cloudTime > localTime) {
         shouldApply = true;
     } else if (cloudTime === localTime) {
@@ -687,6 +725,12 @@ const applyRemoteEnvelopeToLocal = async (
     }
 
     await table.put(normalizedBase);
+    if (isPendaftar) {
+        if (String(rec.id) !== String(normalizedBase.id) && isNaN(Number(rec.id))) {
+            await table.delete(rec.id as any).catch(() => undefined);
+        }
+        await reconcileDuplicatePendaftarInDb(database).catch(() => 0);
+    }
     return { outcome: 'applied' };
 };
 
@@ -821,6 +865,11 @@ const applyRemotePageToLocal = async (
             }
         }
 
+        const isPendaftar = tableName === 'pendaftar';
+        const allLocalPendaftar = isPendaftar ? await table.toArray() : [];
+        const activePendaftarPool = isPendaftar ? allLocalPendaftar.filter((p: any) => !p.deleted) : [];
+        const reservedPsbIds = isPendaftar ? new Set<number>(allLocalPendaftar.map((p: any) => p.id)) : undefined;
+
         const existingRows: any[] =
             typeof table.bulkGet === 'function'
                 ? await table.bulkGet(uniqueIds)
@@ -835,36 +884,79 @@ const applyRemotePageToLocal = async (
         });
 
         for (const { rec, docData, targetId, cloudTime } of entries) {
-            const staged = stagedMap.get(targetId);
-            const localItem = staged?.item;
-            const localTime = localItem ? getSyncTimeMs(localItem.lastModified) : 0;
+            let resolvedKey: string | number = targetId;
+            let staged = stagedMap.get(resolvedKey);
+            let localItem = staged?.item;
 
             let normalizedBase: Record<string, any> = rec.deleted
                 ? { ...(localItem || {}), ...docData, deleted: true, lastModified: cloudTime || nowFn() }
                 : { ...docData, deleted: Boolean(docData.deleted), lastModified: cloudTime || nowFn() };
 
-            if (isNum && targetId !== undefined) {
+            if (isPendaftar && isNaN(Number(rec.id))) {
+                normalizedBase.customData = withPsbCloudSubmissionId(normalizedBase.customData, rec.id);
+            }
+
+            if (isNum && typeof resolvedKey === 'number' && !isNaN(resolvedKey)) {
                 if (tableName === 'saldoSantri') {
-                    normalizedBase.santriId = targetId;
+                    normalizedBase.santriId = resolvedKey;
                 } else {
-                    normalizedBase.id = targetId;
+                    normalizedBase.id = resolvedKey;
                 }
             } else if (tableName !== 'saldoSantri' && normalizedBase.id === undefined) {
-                normalizedBase.id = targetId;
+                normalizedBase.id = resolvedKey;
             }
+
+            let matchedByIdentity = false;
+            if (isPendaftar && !localItem && !rec.deleted) {
+                const stagedAndActivePool = [
+                    ...activePendaftarPool.filter((p: any) => !stagedMap.has(p.id)),
+                    ...Array.from(stagedMap.values())
+                        .map((s) => s.item)
+                        .filter((p: any) => p && !p.deleted),
+                ];
+                const identityMatch = findMatchingPendaftarInPool(stagedAndActivePool, normalizedBase);
+                if (identityMatch) {
+                    matchedByIdentity = true;
+                    resolvedKey = identityMatch.id;
+                    staged = stagedMap.get(resolvedKey);
+                    localItem = staged?.item || identityMatch;
+                    if (!staged) {
+                        stagedMap.set(resolvedKey, { item: identityMatch, dirty: false });
+                    }
+                    normalizedBase.id = identityMatch.id;
+                } else if (typeof resolvedKey !== 'number' || isNaN(resolvedKey) || resolvedKey <= 0) {
+                    const deterministicId = deriveDeterministicPsbId(normalizedBase, '', reservedPsbIds);
+                    resolvedKey = deterministicId;
+                    normalizedBase.id = deterministicId;
+                    staged = stagedMap.get(resolvedKey);
+                    localItem = staged?.item;
+                }
+            }
+
+            const localTime = localItem ? getSyncTimeMs(localItem.lastModified) : 0;
 
             if (tableName === 'users') {
                 const migrated = migrateUserPermissions(normalizedBase as any).user;
                 normalizedBase = mergeSyncedUserCredentials(migrated, localItem);
             } else if (tableName === 'inventaris' && localItem && !rec.deleted) {
                 normalizedBase = mergeInventarisSubArrays(localItem, normalizedBase);
-            } else if (tableName === 'pendaftar') {
-                normalizedBase = sanitizePendaftar(normalizedBase);
+            } else if (isPendaftar) {
+                normalizedBase = localItem && !rec.deleted
+                    ? mergePendaftarRecordsPreservingProgress(localItem, normalizedBase, {
+                          sourceType: 'peer_sync',
+                          existingTime: localTime,
+                          incomingTime: cloudTime,
+                          preserveTargetId: localItem.id,
+                      })
+                    : sanitizePendaftar(normalizedBase);
             }
 
             let shouldApply = false;
             if (!localItem) {
                 shouldApply = true;
+            } else if (isPendaftar && !rec.deleted && matchedByIdentity) {
+                shouldApply =
+                    canonicalComparableRecordJson(normalizedBase) !== canonicalComparableRecordJson(localItem);
             } else if (cloudTime > localTime) {
                 shouldApply = true;
             } else if (cloudTime === localTime) {
@@ -876,7 +968,12 @@ const applyRemotePageToLocal = async (
             }
 
             if (shouldApply) {
-                stagedMap.set(targetId, { item: normalizedBase, dirty: true });
+                stagedMap.set(resolvedKey, { item: normalizedBase, dirty: true });
+                if (isPendaftar && !normalizedBase.deleted) {
+                    const idx = activePendaftarPool.findIndex((p: any) => p.id === normalizedBase.id);
+                    if (idx >= 0) activePendaftarPool[idx] = normalizedBase;
+                    else activePendaftarPool.push(normalizedBase);
+                }
                 appliedCount += 1;
                 if (LEDGER_AUDIT_TABLES.has(tableName)) {
                     touchedLedger = true;
@@ -892,6 +989,9 @@ const applyRemotePageToLocal = async (
         }
         if (itemsToPut.length > 0) {
             await table.bulkPut(itemsToPut);
+            if (isPendaftar) {
+                await reconcileDuplicatePendaftarInDb(database).catch(() => 0);
+            }
         }
     }
 

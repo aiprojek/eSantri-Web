@@ -50,6 +50,9 @@ import {
     savePendaftarAttachmentsToDevice,
 } from '../../services/santriBerkasService';
 import {
+    buildConsolidatedPendaftarUpdates,
+    deriveDeterministicPsbId,
+    findMatchingPendaftarInPool,
     getPsbRegistrationNumber,
     calculatePsbAverageScore,
     openWhatsappChat,
@@ -57,13 +60,16 @@ import {
     healPendaftarRecordWithDetails,
     getPendaftarPhone,
     getPendaftarWaliName,
+    mergePendaftarRecordsPreservingProgress,
     normalizePhoneLocal,
+    reconcileDuplicatePendaftarInDb,
     resolvePendaftarTahunAjaran,
     matchesPsbTahunAjaran,
     resolveJenjangIdFromInput,
     isSamePendaftarIdentity,
     getPsbAcademicYearOptions,
     extractDriveFolderId,
+    withPsbCloudSubmissionId,
     PSB_ALL_STANDARD_FIELD_KEYS
 } from './utils/psbUtils';
 
@@ -142,22 +148,38 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const method = settings.psbConfig.submissionMethod === 'portal' ? 'hybrid' : settings.psbConfig.submissionMethod;
     const scriptUrl = settings.psbConfig.googleScriptUrl;
 
-    // Auto-heal existing pendaftar records if standard fields (fisik, telepon, ortu) or custom_field IDs were stored in customData
+    // Auto-heal existing pendaftar records and consolidate any duplicate identity twins (e.g. stale 'Baru' copies)
     useEffect(() => {
         if (!canWrite || !pendaftarList || pendaftarList.length === 0) return;
-        const recordsToUpdate: Pendaftar[] = [];
-        for (const p of pendaftarList) {
-            const { healed, changed } = healPendaftarRecordWithDetails(p, settings);
-            if (changed) {
-                recordsToUpdate.push(sanitizePendaftar(healed));
+        const updatesById = new Map<number, Pendaftar>();
+        let hasNonNumericKey = false;
+        const normalizedPool: Pendaftar[] = pendaftarList.map((p) => {
+            if (typeof p.id !== 'number' || !Number.isFinite(p.id) || p.id <= 0 || Math.floor(p.id) !== p.id) {
+                hasNonNumericKey = true;
             }
+            const { healed, changed } = healPendaftarRecordWithDetails(p, settings);
+            const clean = sanitizePendaftar(healed);
+            if (changed) {
+                updatesById.set(clean.id, clean);
+            }
+            return clean;
+        });
+        const consolidated = buildConsolidatedPendaftarUpdates(normalizedPool, activePsbTa);
+        for (const row of consolidated) {
+            updatesById.set(row.id, row);
         }
-        if (recordsToUpdate.length > 0) {
-            db.pendaftar.bulkPut(recordsToUpdate).then(() => {
+        const recordsToUpdate = Array.from(updatesById.values());
+        if (recordsToUpdate.length > 0 || hasNonNumericKey) {
+            db.transaction('rw', db.pendaftar, async () => {
+                if (recordsToUpdate.length > 0) {
+                    await db.pendaftar.bulkPut(recordsToUpdate);
+                }
+                await reconcileDuplicatePendaftarInDb(db, activePsbTa);
+            }).then(() => {
                 onUpdateList();
             }).catch((err) => console.warn('Auto-heal pendaftar warning:', err));
         }
-    }, [canWrite, pendaftarList, settings, onUpdateList]);
+    }, [canWrite, pendaftarList, settings, activePsbTa, onUpdateList]);
 
     const healedPendaftarList = useMemo(() => {
         return pendaftarList.map(p => healPendaftarRecord(p, settings));
@@ -274,31 +296,61 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 }
 
                 if (newItems.length > 0) {
-                    const workingPool = [...healedPendaftarList];
+                    const allLocal = await db.pendaftar.toArray();
+                    const workingPool: Pendaftar[] = [...allLocal];
+                    const reservedIds = new Set(allLocal.map(p => p.id));
                     const itemsWithId: Pendaftar[] = [];
+                    let mergedExistingCount = 0;
                     for (const rawItem of newItems) {
-                        const healedItem = healPendaftarRecord({
+                        const rawExternalId = (rawItem as any)?.__cloudSubmissionId ?? (rawItem as any)?.submissionId ?? (rawItem as any)?.id;
+                        const itemWithSubId = {
                             ...rawItem,
-                            tahunAjaran: resolvePendaftarTahunAjaran(rawItem, activePsbTa),
-                            jenjangId: resolveJenjangIdFromInput((rawItem as any).jenjangId || (rawItem as any).jenjang, settings, settings.psbConfig?.targetJenjangId || 0)
+                            customData: withPsbCloudSubmissionId((rawItem as any)?.customData, rawExternalId),
+                        };
+                        const healedItem = healPendaftarRecord({
+                            ...itemWithSubId,
+                            tahunAjaran: resolvePendaftarTahunAjaran(itemWithSubId, activePsbTa),
+                            jenjangId: resolveJenjangIdFromInput((itemWithSubId as any).jenjangId || (itemWithSubId as any).jenjang, settings, settings.psbConfig?.targetJenjangId || 0)
                         }, settings);
-                        const duplicate = workingPool.some(existing => isSamePendaftarIdentity(existing, healedItem, activePsbTa));
-                        if (!duplicate) {
-                            const prepared: Pendaftar = sanitizePendaftar({
-                                ...healedItem,
-                                id: generateSyncSafeId(),
-                                deleted: false,
-                                lastModified: healedItem.lastModified || Date.now()
+                        const existingMatch = findMatchingPendaftarInPool(workingPool, healedItem, activePsbTa);
+                        if (existingMatch) {
+                            const merged = mergePendaftarRecordsPreservingProgress(existingMatch, healedItem, {
+                                sourceType: 'cloud_form',
                             });
-                            workingPool.push(prepared);
-                            itemsWithId.push(prepared);
+                            if (JSON.stringify({ ...merged, lastModified: 0 }) !== JSON.stringify({ ...existingMatch, lastModified: 0 })) {
+                                const savedExisting = sanitizePendaftar({
+                                    ...merged,
+                                    id: existingMatch.id,
+                                    lastModified: Date.now(),
+                                });
+                                const idx = workingPool.findIndex(w => w.id === existingMatch.id);
+                                if (idx >= 0) workingPool[idx] = savedExisting;
+                                itemsWithId.push(savedExisting);
+                                mergedExistingCount++;
+                            }
+                            continue;
                         }
+                        const prepared: Pendaftar = sanitizePendaftar({
+                            ...healedItem,
+                            id: deriveDeterministicPsbId(healedItem, activePsbTa, reservedIds),
+                            deleted: false,
+                            lastModified: healedItem.lastModified || Date.now()
+                        });
+                        workingPool.push(prepared);
+                        itemsWithId.push(prepared);
                     }
 
                     if (itemsWithId.length > 0) {
                         await db.pendaftar.bulkPut(itemsWithId);
+                        await reconcileDuplicatePendaftarInDb(db, activePsbTa);
                         onUpdateList();
-                        showToast(`${itemsWithId.length} data pendaftar baru ditarik dari Dropbox.`, 'success');
+                        const newCount = itemsWithId.length - mergedExistingCount;
+                        showToast(
+                            newCount > 0
+                                ? `${newCount} data pendaftar baru ditarik dari Dropbox${mergedExistingCount > 0 ? ` (${mergedExistingCount} dilengkapi)` : ''}.`
+                                : `${mergedExistingCount} data pendaftar dari Dropbox dilengkapi (status tetap terjaga).`,
+                            'success'
+                        );
                     } else if (psbDecryptRes.rejectedPlaintextCount === 0) {
                         showToast('Data di cloud sudah sinkron dengan lokal.', 'info');
                     }
@@ -506,7 +558,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
             let addedCount = 0;
             let updatedCount = 0;
-            const workingExistingPool: Pendaftar[] = [...healedPendaftarList];
+            const allLocalPendaftar = await db.pendaftar.toArray();
+            const workingExistingPool: Pendaftar[] = allLocalPendaftar.map(p => healPendaftarRecord(p, settings));
+            const reservedIds = new Set<number>(allLocalPendaftar.map(p => p.id));
 
             // Define fields that map directly to Pendaftar, others go to customData
             const standardFields = [
@@ -585,6 +639,10 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         customDataObj = { ...item.customData };
                     }
                 }
+                const rawCloudSubId = rawEntry.id ?? rawEntry.submissionId ?? item.__cloudSubmissionId;
+                if (rawCloudSubId !== undefined && rawCloudSubId !== null && String(rawCloudSubId).trim() !== '' && !customDataObj.__cloudSubmissionId) {
+                    customDataObj.__cloudSubmissionId = String(rawCloudSubId).trim();
+                }
                 Object.keys(item).forEach(key => {
                     if (key === '_hp' || key === 'website_hp') return;
                     const normKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -613,7 +671,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 const resolvedPenghasilanWali = getVal('penghasilanWali', 'Penghasilan Wali', 'penghasilan_wali', 'penghasilanWaliBulan', 'Penghasilan Wali / Bulan', 'penghasilanWalimurid', 'gajiWali') || genericPenghasilan || resolvedPenghasilanAyah || '';
 
                 const rawPendaftar: Pendaftar = {
-                    id: generateSyncSafeId(),
+                    id: 0,
                     deleted: false,
                     namaLengkap: resolvedNama,
                     namaHijrah: String(getVal('namaHijrah', 'namaPanggilan', 'nama_hijrah') || '').trim(),
@@ -675,7 +733,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     catatan: getVal('catatan', 'Catatan') || '',
                     jalurPendaftaran: getVal('jalurPendaftaran', 'Jalur Pendaftaran') || 'Reguler',
 
-                    // Store extra fields (including Google Drive Links) here
+                    // Store extra fields (including Google Drive Links and __cloudSubmissionId) here
                     customData: JSON.stringify(customDataObj),
                     
                     namaAyah: getVal('namaAyah', 'Nama Lengkap Ayah', 'Nama Ayah', 'nama_ayah', 'namaBapak') || '',
@@ -700,62 +758,38 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     lastModified: Date.now(),
                 };
 
-                const newPendaftar = healPendaftarRecordWithDetails({ ...item, ...rawPendaftar }, settings).healed;
-                const existingIdx = workingExistingPool.findIndex(existing =>
-                    isSamePendaftarIdentity(existing, newPendaftar, activePsbTa)
-                );
-                const existingPendaftar = existingIdx >= 0 ? workingExistingPool[existingIdx] : undefined;
+                const healedCandidate = healPendaftarRecordWithDetails({ ...item, ...rawPendaftar }, settings).healed;
+                const existingPendaftar = findMatchingPendaftarInPool(workingExistingPool, healedCandidate, activePsbTa);
 
                 if (existingPendaftar) {
-                    const enrichableKeys: (keyof Pendaftar)[] = [
-                        'pekerjaanAyah', 'pendidikanAyah', 'penghasilanAyah', 'statusAyah', 'nikAyah', 'teleponAyah', 'tempatLahirAyah', 'tanggalLahirAyah',
-                        'pekerjaanIbu', 'pendidikanIbu', 'penghasilanIbu', 'statusIbu', 'nikIbu', 'teleponIbu', 'tempatLahirIbu', 'tanggalLahirIbu',
-                        'namaWali', 'nikWali', 'statusWali', 'nomorHpWali', 'pekerjaanWali', 'pendidikanWali', 'penghasilanWali',
-                        'tinggiBadan', 'beratBadan', 'golonganDarah', 'riwayatPenyakit', 'berkebutuhanKhusus', 'tahunAjaran'
-                    ];
-                    let hasEnrichment = false;
-                    const mergedExisting: any = { ...existingPendaftar };
-                    for (const k of enrichableKeys) {
-                        const cur = mergedExisting[k];
-                        const incoming = (newPendaftar as any)[k];
-                        if ((cur === undefined || cur === null || cur === '') && incoming !== undefined && incoming !== null && incoming !== '') {
-                            mergedExisting[k] = incoming;
-                            hasEnrichment = true;
-                        }
-                    }
-                    // Gabungkan customData baru yang belum ada (mis. link berkas Drive tambahan)
-                    try {
-                        const curCustom = existingPendaftar.customData ? JSON.parse(existingPendaftar.customData) : {};
-                        const incCustom = newPendaftar.customData ? JSON.parse(newPendaftar.customData) : {};
-                        let customMerged = false;
-                        for (const ck of Object.keys(incCustom)) {
-                            if ((curCustom[ck] === undefined || curCustom[ck] === '') && incCustom[ck] !== undefined && incCustom[ck] !== '') {
-                                curCustom[ck] = incCustom[ck];
-                                customMerged = true;
-                            }
-                        }
-                        if (customMerged) {
-                            mergedExisting.customData = JSON.stringify(curCustom);
-                            hasEnrichment = true;
-                        }
-                    } catch {
-                        // ignore customData merge parse error
-                    }
-                    const { healed: healedExisting, changed: healedChanged } = healPendaftarRecordWithDetails(mergedExisting, settings);
-                    if (hasEnrichment || healedChanged) {
+                    const merged = mergePendaftarRecordsPreservingProgress(existingPendaftar, healedCandidate, {
+                        sourceType: 'cloud_form',
+                    });
+                    const { healed: healedExisting, changed: healedChanged } = healPendaftarRecordWithDetails(merged, settings);
+                    const prevComp = JSON.stringify({ ...existingPendaftar, lastModified: 0 });
+                    const nextComp = JSON.stringify({ ...healedExisting, id: existingPendaftar.id, lastModified: 0 });
+                    if (healedChanged || prevComp !== nextComp) {
                         const savedExisting = sanitizePendaftar({ ...healedExisting, id: existingPendaftar.id, lastModified: Date.now() });
                         await db.pendaftar.put(savedExisting);
-                        workingExistingPool[existingIdx] = savedExisting;
+                        const existingIdx = workingExistingPool.findIndex(w => w.id === existingPendaftar.id);
+                        if (existingIdx >= 0) workingExistingPool[existingIdx] = savedExisting;
                         updatedCount++;
                     }
                     continue;
                 }
 
-                const cleanNewPendaftar = sanitizePendaftar(newPendaftar);
+                const cleanNewPendaftar = sanitizePendaftar({
+                    ...healedCandidate,
+                    id: deriveDeterministicPsbId(healedCandidate, activePsbTa, reservedIds),
+                    status: 'Baru',
+                    deleted: false,
+                });
                 await db.pendaftar.put(cleanNewPendaftar);
                 workingExistingPool.push(cleanNewPendaftar);
                 addedCount++;
             }
+
+            await reconcileDuplicatePendaftarInDb(db, activePsbTa);
 
             const providerLabel = usedProviders.size > 0 ? Array.from(usedProviders).join(', ') : 'Cloud PSB';
             if (addedCount > 0 || updatedCount > 0) {
@@ -799,7 +833,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     return;
                 }
                 
-                processPendaftarData(data);
+                await processPendaftarData(data);
                 showToast(env ? 'Data Backup E2EE berhasil didekripsi & diproses!' : 'Data Backup berhasil diproses!', 'success');
                 setWaInput('');
                 setIsWaModalOpen(false);
@@ -819,7 +853,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     showToast('Data WA PSB plaintext ditolak karena E2EE PSB aktif. Gunakan tombol "Terima & enkripsi ulang" bila sumber tepercaya.', 'error');
                     return;
                 }
-                processPendaftarData(data);
+                await processPendaftarData(data);
                 showToast('Data JSON berhasil diimpor.', 'success');
                 setWaInput('');
                 setIsWaModalOpen(false);
@@ -842,19 +876,35 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             if (settings.e2eeConfig?.enabled && !isDeviceUnlockedForConfig(settings.e2eeConfig)) {
                 throw new Error('E2EE_LOCKED: Buka kunci Master Password E2EE pada banner atas terlebih dahulu sebelum menerima & mengenkripsi ulang data.');
             }
-            const workingPool: Pendaftar[] = [...healedPendaftarList];
+            const allLocal = await db.pendaftar.toArray();
+            const workingPool: Pendaftar[] = [...allLocal];
+            const reservedIds = new Set(allLocal.map((p) => p.id));
             const toSave: Pendaftar[] = [];
             for (const item of quarantinedPlaintextRows.rows) {
+                const rawExternalId = (item as any)?.__cloudSubmissionId ?? (item as any)?.submissionId ?? (item as any)?.id;
                 const healed = healPendaftarRecord({
                     ...item,
+                    customData: withPsbCloudSubmissionId((item as any)?.customData, rawExternalId),
                     tahunAjaran: resolvePendaftarTahunAjaran(item, activePsbTa),
                     jenjangId: resolveJenjangIdFromInput((item as any).jenjangId || (item as any).jenjang, settings, settings.psbConfig?.targetJenjangId || 0),
                 }, settings);
-                const exists = workingPool.some((ex) => isSamePendaftarIdentity(ex, healed, activePsbTa));
-                if (!exists) {
+                const existingMatch = findMatchingPendaftarInPool(workingPool, healed, activePsbTa);
+                if (existingMatch) {
+                    const merged = mergePendaftarRecordsPreservingProgress(existingMatch, healed, {
+                        sourceType: 'cloud_form',
+                    });
+                    const savedExisting = sanitizePendaftar({
+                        ...merged,
+                        id: existingMatch.id,
+                        lastModified: Date.now(),
+                    });
+                    const idx = workingPool.findIndex((w) => w.id === existingMatch.id);
+                    if (idx >= 0) workingPool[idx] = savedExisting;
+                    toSave.push(savedExisting);
+                } else {
                     const prepared = sanitizePendaftar({
                         ...healed,
-                        id: generateSyncSafeId(),
+                        id: deriveDeterministicPsbId(healed, activePsbTa, reservedIds),
                         deleted: false,
                         lastModified: Date.now(),
                     });
@@ -864,6 +914,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             }
             if (toSave.length > 0) {
                 await db.pendaftar.bulkPut(toSave);
+                await reconcileDuplicatePendaftarInDb(db, activePsbTa);
                 onUpdateList();
             }
             if (settings.cloudSyncConfig?.provider === 'firebase' && settings.e2eeConfig?.modules?.sync) {
@@ -887,7 +938,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         }
     };
 
-    const processPendaftarData = (data: any) => {
+    const processPendaftarData = async (data: any) => {
         const standardFields = [
             ...PSB_ALL_STANDARD_FIELD_KEYS,
             'id', 'tanggalDaftar', 'tanggalMasuk', 'Timestamp', 'sheetName', 'driveFolderId', 'folderId', 'docs', 'status', 'customData', 'lastModified', 'gelombang', 'jenjangId', 'kelasId', 'rombelId', 'nis', 'nomorRegistrasi', 'berkasFisik', 'nilaiUjian'
@@ -918,9 +969,10 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             };
         }
 
+        const now = Date.now();
         const rawPendaftar: Pendaftar = {
             ...data,
-            id: generateSyncSafeId(),
+            id: 0,
             alamat: alamatObj,
             jenjangId: resolveJenjangIdFromInput(data.jenjangId || data.jenjang, settings, settings.psbConfig?.targetJenjangId || settings.jenjang[0]?.id || 0),
             tanggalDaftar: data.tanggalDaftar || new Date().toISOString(),
@@ -929,25 +981,62 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             kewarganegaraan: data.kewarganegaraan || 'WNI',
             gelombang: Number(data.gelombang) || settings.psbConfig.activeGelombang,
             tahunAjaran: data.tahunAjaran || data.tahunAjaranAktif || activePsbTa,
-            customData: Object.keys(customDataObj).length > 0 ? JSON.stringify(customDataObj) : (data.customData || '{}'),
+            customData: withPsbCloudSubmissionId(
+                Object.keys(customDataObj).length > 0 ? JSON.stringify(customDataObj) : (data.customData || '{}'),
+                data.__cloudSubmissionId ?? data.submissionId ?? data.id
+            ),
             deleted: false,
-            lastModified: Date.now(),
+            lastModified: now,
         };
-        const newPendaftar = sanitizePendaftar(healPendaftarRecord(rawPendaftar, settings));
-        db.pendaftar.put(newPendaftar).then(() => {
-            void logActivity('INSERT', 'pendaftar', newPendaftar.id, null, { namaLengkap: newPendaftar.namaLengkap, source: 'WhatsApp' }, currentUser?.username || 'Admin');
+
+        const healedCandidate = healPendaftarRecord(rawPendaftar, settings);
+        const allLocal = await db.pendaftar.toArray();
+        const existingMatch = findMatchingPendaftarInPool(allLocal, healedCandidate, activePsbTa);
+
+        if (existingMatch) {
+            const merged = mergePendaftarRecordsPreservingProgress(existingMatch, healedCandidate, {
+                sourceType: 'cloud_form',
+            });
+            const saved = sanitizePendaftar({ ...merged, id: existingMatch.id, lastModified: now });
+            await db.pendaftar.put(saved);
+            void logActivity('UPDATE', 'pendaftar', saved.id, { status: existingMatch.status }, { namaLengkap: saved.namaLengkap, source: 'WhatsApp (Gabung)' }, currentUser?.username || 'Admin');
             onUpdateList();
+            return;
+        }
+
+        const reservedIds = new Set(allLocal.map(p => p.id));
+        const newPendaftar = sanitizePendaftar({
+            ...healedCandidate,
+            id: deriveDeterministicPsbId(healedCandidate, activePsbTa, reservedIds),
         });
+        await db.pendaftar.put(newPendaftar);
+        void logActivity('INSERT', 'pendaftar', newPendaftar.id, null, { namaLengkap: newPendaftar.namaLengkap, source: 'WhatsApp' }, currentUser?.username || 'Admin');
+        onUpdateList();
     }
 
     const handleDelete = (id: number) => {
         if (!canWrite) return;
         showConfirmation('Hapus Pendaftar?', 'Data pendaftar akan dipindahkan ke arsip hapus.', async () => {
-            const existing = await db.pendaftar.get(id);
-            if (existing) {
-                await db.pendaftar.put(sanitizePendaftar({ ...existing, deleted: true, lastModified: Date.now() }));
-                await logActivity('DELETE', 'pendaftar', id, { namaLengkap: existing.namaLengkap, status: existing.status }, null, currentUser?.username || 'Admin');
-            }
+            await db.transaction('rw', db.pendaftar, async () => {
+                const rawKey = id as unknown;
+                const numericCandidate = Number(rawKey);
+                const existing =
+                    (await db.pendaftar.get(rawKey as any)) ||
+                    (Number.isFinite(numericCandidate) && numericCandidate > 0
+                        ? await db.pendaftar.get(Math.floor(numericCandidate))
+                        : undefined);
+                if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                    await db.pendaftar.delete(rawKey as any);
+                }
+                if (existing) {
+                    const resolvedId =
+                        Number.isFinite(Number(existing.id)) && Number(existing.id) > 0
+                            ? Math.floor(Number(existing.id))
+                            : deriveDeterministicPsbId(existing, activePsbTa);
+                    await db.pendaftar.put(sanitizePendaftar({ ...existing, id: resolvedId, deleted: true, lastModified: Date.now() }));
+                    await logActivity('DELETE', 'pendaftar', resolvedId, { namaLengkap: existing.namaLengkap, status: existing.status }, null, currentUser?.username || 'Admin');
+                }
+            });
             onUpdateList();
             showToast('Pendaftar dihapus', 'success');
         }, { confirmColor: 'red' });
@@ -1584,14 +1673,35 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         }
 
         try {
-            const existing = await db.pendaftar.get(pendaftar.id);
-            const updated: Pendaftar = sanitizePendaftar({
-                ...(existing || pendaftar),
-                status: newStatus,
-                deleted: false,
-                lastModified: Date.now()
+            const now = Date.now();
+            await db.transaction('rw', db.pendaftar, async () => {
+                const rawKey = pendaftar.id as unknown;
+                const numericCandidate = Number(rawKey);
+                const existing =
+                    (await db.pendaftar.get(rawKey as any)) ||
+                    (Number.isFinite(numericCandidate) && numericCandidate > 0
+                        ? await db.pendaftar.get(Math.floor(numericCandidate))
+                        : undefined);
+                const base = existing || pendaftar;
+                const resolvedId =
+                    Number.isFinite(Number(base.id)) && Number(base.id) > 0
+                        ? Math.floor(Number(base.id))
+                        : deriveDeterministicPsbId(base, activePsbTa);
+                if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                    await db.pendaftar.delete(rawKey as any);
+                }
+                const updated: Pendaftar = sanitizePendaftar({
+                    ...base,
+                    id: resolvedId,
+                    tahunAjaran: base.tahunAjaran || activePsbTa,
+                    status: newStatus,
+                    tanggalStatus: base.status !== newStatus ? new Date(now).toISOString() : base.tanggalStatus,
+                    deleted: false,
+                    lastModified: now
+                });
+                await db.pendaftar.put(updated);
+                await reconcileDuplicatePendaftarInDb(db, activePsbTa);
             });
-            await db.pendaftar.put(updated);
             onUpdateList();
             showToast(`Status ${pendaftar.namaLengkap} diubah menjadi "${newStatus}".`, 'success');
         } catch (e: any) {
@@ -1610,13 +1720,40 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
         try {
             const now = Date.now();
-            const updatedItems: Pendaftar[] = selectedPendaftarObjects.map(p => sanitizePendaftar({
-                ...p,
-                status: targetStatus,
-                deleted: false,
-                lastModified: now
-            }));
-            await db.pendaftar.bulkPut(updatedItems);
+            const statusIso = new Date(now).toISOString();
+            await db.transaction('rw', db.pendaftar, async () => {
+                const updatedItems: Pendaftar[] = [];
+                for (const p of selectedPendaftarObjects) {
+                    const rawKey = p.id as unknown;
+                    const numericCandidate = Number(rawKey);
+                    const existing =
+                        (await db.pendaftar.get(rawKey as any)) ||
+                        (Number.isFinite(numericCandidate) && numericCandidate > 0
+                            ? await db.pendaftar.get(Math.floor(numericCandidate))
+                            : undefined);
+                    const base = existing || p;
+                    const resolvedId =
+                        Number.isFinite(Number(base.id)) && Number(base.id) > 0
+                            ? Math.floor(Number(base.id))
+                            : deriveDeterministicPsbId(base, activePsbTa);
+                    if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                        await db.pendaftar.delete(rawKey as any);
+                    }
+                    updatedItems.push(sanitizePendaftar({
+                        ...base,
+                        id: resolvedId,
+                        tahunAjaran: base.tahunAjaran || activePsbTa,
+                        status: targetStatus,
+                        tanggalStatus: base.status !== targetStatus ? statusIso : base.tanggalStatus,
+                        deleted: false,
+                        lastModified: now
+                    }));
+                }
+                if (updatedItems.length > 0) {
+                    await db.pendaftar.bulkPut(updatedItems);
+                }
+                await reconcileDuplicatePendaftarInDb(db, activePsbTa);
+            });
             onUpdateList();
             showToast(`Status ${selectedPendaftarObjects.length} pendaftar berhasil diubah menjadi "${targetStatus}".`, 'success');
             setBulkStatusTarget('');
@@ -1643,14 +1780,50 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
     const handleUpdatePendaftar = async (data: Pendaftar) => {
         if (!canWrite) return;
-        const existing = await db.pendaftar.get(data.id);
-        const updated = sanitizePendaftar({
-            ...data,
-            tahunAjaran: data.tahunAjaran || existing?.tahunAjaran || activePsbTa,
-            lastModified: Date.now()
+        const now = Date.now();
+        let resolvedId = Number(data.id);
+        let prevSnap: { namaLengkap: string; status: PendaftarStatus } | null = null;
+        let savedRecord: Pendaftar | null = null;
+
+        await db.transaction('rw', db.pendaftar, async () => {
+            const rawKey = data.id as unknown;
+            const numericCandidate = Number(rawKey);
+            const existing =
+                (await db.pendaftar.get(rawKey as any)) ||
+                (Number.isFinite(numericCandidate) && numericCandidate > 0
+                    ? await db.pendaftar.get(Math.floor(numericCandidate))
+                    : undefined);
+            resolvedId =
+                Number.isFinite(Number(existing?.id ?? data.id)) && Number(existing?.id ?? data.id) > 0
+                    ? Math.floor(Number(existing?.id ?? data.id))
+                    : deriveDeterministicPsbId(data, activePsbTa);
+            if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                await db.pendaftar.delete(rawKey as any);
+            }
+            if (existing) {
+                prevSnap = { namaLengkap: existing.namaLengkap, status: existing.status };
+            }
+            const updated = sanitizePendaftar({
+                ...data,
+                id: resolvedId,
+                tahunAjaran: data.tahunAjaran || existing?.tahunAjaran || activePsbTa,
+                tanggalStatus: existing && existing.status !== data.status ? new Date(now).toISOString() : (data.tanggalStatus || existing?.tanggalStatus),
+                deleted: false,
+                lastModified: now
+            });
+            savedRecord = updated;
+            await db.pendaftar.put(updated);
+            await reconcileDuplicatePendaftarInDb(db, activePsbTa);
         });
-        await db.pendaftar.put(updated);
-        await logActivity('UPDATE', 'pendaftar', data.id, existing ? { namaLengkap: existing.namaLengkap, status: existing.status } : null, { namaLengkap: updated.namaLengkap, status: updated.status }, currentUser?.username || 'Admin');
+
+        await logActivity(
+            'UPDATE',
+            'pendaftar',
+            resolvedId,
+            prevSnap,
+            { namaLengkap: (savedRecord as any)?.namaLengkap || data.namaLengkap, status: (savedRecord as any)?.status || data.status },
+            currentUser?.username || 'Admin'
+        );
         onUpdateList();
         showToast('Data pendaftar diperbarui', 'success');
     }
@@ -1731,22 +1904,49 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
     const handleBulkSave = async (data: Partial<Pendaftar>[]) => {
         const now = Date.now();
-        const newItems = data.map(d => sanitizePendaftar({
-            ...d,
-            id: d.id || generateSyncSafeId(),
-            status: d.status || 'Baru',
-            tahunAjaran: d.tahunAjaran || activePsbTa,
-            gelombang: d.gelombang || settings.psbConfig.activeGelombang,
-            tanggalDaftar: d.tanggalDaftar || new Date().toISOString(),
-            tanggalMasuk: d.tanggalDaftar || new Date().toISOString(),
-            jalurPendaftaran: d.jalurPendaftaran || 'Reguler',
-            deleted: false,
-            lastModified: now
-        }));
-        
-        await db.pendaftar.bulkPut(newItems);
+        const allLocal = await db.pendaftar.toArray();
+        const workingPool: Pendaftar[] = [...allLocal];
+        const reservedIds = new Set(allLocal.map(p => p.id));
+        const toPut: Pendaftar[] = [];
+
+        for (const d of data) {
+            const candidate = sanitizePendaftar({
+                ...d,
+                id: d.id || 1,
+                status: d.status || 'Baru',
+                tahunAjaran: d.tahunAjaran || activePsbTa,
+                gelombang: d.gelombang || settings.psbConfig.activeGelombang,
+                tanggalDaftar: d.tanggalDaftar || new Date().toISOString(),
+                tanggalMasuk: d.tanggalDaftar || new Date().toISOString(),
+                jalurPendaftaran: d.jalurPendaftaran || 'Reguler',
+                deleted: false,
+                lastModified: now,
+            });
+            const existingMatch = findMatchingPendaftarInPool(workingPool, candidate, activePsbTa);
+            if (existingMatch) {
+                const merged = mergePendaftarRecordsPreservingProgress(existingMatch, candidate, {
+                    sourceType: 'cloud_form',
+                });
+                const saved = sanitizePendaftar({ ...merged, id: existingMatch.id, lastModified: now });
+                const idx = workingPool.findIndex(w => w.id === existingMatch.id);
+                if (idx >= 0) workingPool[idx] = saved;
+                toPut.push(saved);
+            } else {
+                const saved = sanitizePendaftar({
+                    ...candidate,
+                    id: d.id || deriveDeterministicPsbId(candidate, activePsbTa, reservedIds),
+                });
+                workingPool.push(saved);
+                toPut.push(saved);
+            }
+        }
+
+        if (toPut.length > 0) {
+            await db.pendaftar.bulkPut(toPut);
+        }
+        await reconcileDuplicatePendaftarInDb(db, activePsbTa);
         onUpdateList();
-        showToast(`${newItems.length} pendaftar ditambahkan.`, 'success');
+        showToast(`${toPut.length} pendaftar ditambahkan.`, 'success');
     }
 
     const handleOpenDocument = async (urlOrBase64: string, pendaftarId?: number) => {

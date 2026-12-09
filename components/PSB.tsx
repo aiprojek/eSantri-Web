@@ -8,8 +8,13 @@ import { initialSettings } from '../data/mock';
 import { LoadingFallback } from './common/LoadingFallback';
 import { PageHeader } from './common/PageHeader';
 import { HeaderTabs } from './common/HeaderTabs';
-import { getPsbAcademicYearOptions, healPendaftarRecord } from './psb/utils/psbUtils';
-import { generateSyncSafeId } from '../utils/idGenerator';
+import {
+    deriveDeterministicPsbId,
+    findMatchingPendaftarInPool,
+    getPsbAcademicYearOptions,
+    healPendaftarRecord,
+    mergePendaftarRecordsPreservingProgress,
+} from './psb/utils/psbUtils';
 import { logActivity } from '../services/logService';
 import { sanitizePendaftar } from '../utils/sanitizePendaftar';
 
@@ -53,17 +58,15 @@ const PSB: React.FC = () => {
         await onSaveSettings(updatedSettings);
     };
 
-    const handleImportFromWA = (text: string) => {
+    const handleImportFromWA = async (text: string) => {
         if (!canWrite) return;
         try {
             const match = text.match(/PSB_START([\s\S]*?)PSB_END/);
             if (match && match[1]) {
                 const data = JSON.parse(match[1].trim());
                 const now = Date.now();
-                const newId = generateSyncSafeId();
-                const newPendaftar = sanitizePendaftar(healPendaftarRecord({
+                const healedCandidate = healPendaftarRecord({
                     ...data,
-                    id: newId,
                     jenjangId: parseInt(data.jenjangId) || psbConfig.targetJenjangId || 0,
                     tanggalDaftar: data.tanggalDaftar || new Date().toISOString(),
                     status: 'Baru',
@@ -72,12 +75,33 @@ const PSB: React.FC = () => {
                     tahunAjaran: data.tahunAjaran || data.tahunAjaranAktif || currentPsbYear,
                     deleted: false,
                     lastModified: now,
-                }, settings));
-                db.pendaftar.put(newPendaftar).then(() => {
-                    void logActivity('INSERT', 'pendaftar', newId, null, { namaLengkap: newPendaftar.namaLengkap, source: 'WhatsApp' }, currentUser?.username || 'Admin');
+                }, settings);
+
+                const allLocal = await db.pendaftar.toArray();
+                const existing = findMatchingPendaftarInPool(allLocal, healedCandidate, currentPsbYear);
+
+                if (existing) {
+                    const merged = mergePendaftarRecordsPreservingProgress(existing, healedCandidate, {
+                        sourceType: 'cloud_form',
+                    });
+                    const saved = sanitizePendaftar({ ...merged, id: existing.id, lastModified: now });
+                    await db.pendaftar.put(saved);
+                    void logActivity('UPDATE', 'pendaftar', existing.id, { status: existing.status }, { namaLengkap: saved.namaLengkap, source: 'WhatsApp (Gabung)' }, currentUser?.username || 'Admin');
                     fetchPendaftar();
-                    showToast('Data dari WhatsApp berhasil diimpor.', 'success');
+                    showToast(`Data ${saved.namaLengkap} sudah ada (status "${saved.status}" dipertahankan & data dilengkapi).`, 'success');
+                    return;
+                }
+
+                const reservedIds = new Set(allLocal.map((p) => p.id));
+                const newId = deriveDeterministicPsbId(healedCandidate, currentPsbYear, reservedIds);
+                const newPendaftar = sanitizePendaftar({
+                    ...healedCandidate,
+                    id: newId,
                 });
+                await db.pendaftar.put(newPendaftar);
+                void logActivity('INSERT', 'pendaftar', newId, null, { namaLengkap: newPendaftar.namaLengkap, source: 'WhatsApp' }, currentUser?.username || 'Admin');
+                fetchPendaftar();
+                showToast('Data dari WhatsApp berhasil diimpor.', 'success');
             } else {
                 showToast('Format pesan tidak valid.', 'error');
             }

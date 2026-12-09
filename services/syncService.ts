@@ -12,6 +12,11 @@ import {
     tryParseE2eeEnvelope,
 } from './e2eeService';
 import { sanitizePendaftar } from '../utils/sanitizePendaftar';
+import {
+    findMatchingPendaftarInPool,
+    mergePendaftarRecordsPreservingProgress,
+    reconcileDuplicatePendaftarInDb,
+} from '../utils/psbIdentity';
 import { mergeSyncedUserCredentials, sanitizeUserForExternalSync } from './authService';
 import {
     mergeSettingsPreservingLocalSecrets,
@@ -674,6 +679,8 @@ export const downloadAndMergeMaster = async (
 
             const itemsToPut: any[] = [];
 
+            const workingPendaftarPool = tableName === 'pendaftar' ? [...localItems] : [];
+
             for (const mItem of safeMasterItems) {
                 const key = getRecordKey(tableName, mItem);
                 if (key === undefined) continue;
@@ -684,7 +691,18 @@ export const downloadAndMergeMaster = async (
                     if (mTime >= lTime) {
                         let chosen = tableName === 'inventaris' ? mergeInventarisSubLogs(mItem, lItem) : mItem;
                         if (tableName === 'users') chosen = mergeSyncedUserCredentials(chosen, lItem);
-                        itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(chosen) : chosen);
+                        itemsToPut.push(
+                            tableName === 'pendaftar' && !chosen.deleted
+                                ? mergePendaftarRecordsPreservingProgress(lItem, chosen, {
+                                      sourceType: 'peer_sync',
+                                      existingTime: lTime,
+                                      incomingTime: mTime,
+                                      preserveTargetId: lItem.id,
+                                  })
+                                : tableName === 'pendaftar'
+                                  ? sanitizePendaftar(chosen)
+                                  : chosen
+                        );
                     } else if (tableName === 'inventaris') {
                         const mergedInv = mergeInventarisSubLogs(lItem, mItem);
                         if (effectivePushBaseline > 0 && lTime > effectivePushBaseline && lTime <= newWatermarkMs) {
@@ -692,6 +710,25 @@ export const downloadAndMergeMaster = async (
                             preservedLocalChanges++;
                         }
                         itemsToPut.push(mergedInv);
+                    }
+                } else if (tableName === 'pendaftar' && !mItem.deleted) {
+                    const identityMatch = findMatchingPendaftarInPool(workingPendaftarPool, mItem);
+                    if (identityMatch) {
+                        const merged = mergePendaftarRecordsPreservingProgress(identityMatch, mItem, {
+                            sourceType: 'peer_sync',
+                            existingTime: identityMatch.lastModified || 0,
+                            incomingTime: mItem.lastModified || 0,
+                            preserveTargetId: identityMatch.id,
+                        });
+                        if (JSON.stringify({ ...merged, lastModified: 0 }) !== JSON.stringify({ ...identityMatch, lastModified: 0 })) {
+                            itemsToPut.push(merged);
+                            const idx = workingPendaftarPool.findIndex((p: any) => p.id === merged.id);
+                            if (idx >= 0) workingPendaftarPool[idx] = merged;
+                        }
+                    } else {
+                        const cleanItem = sanitizePendaftar(mItem);
+                        itemsToPut.push(cleanItem);
+                        workingPendaftarPool.push(cleanItem);
                     }
                 } else {
                     itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(mItem) : mItem);
@@ -753,6 +790,8 @@ export const downloadAndMergeMaster = async (
             }
         }
     });
+
+    await reconcileDuplicatePendaftarInDb(database).catch(() => 0);
 
     if (!options?.skipAutoReconcile) {
         await autoReconcilePostSyncLedger(database).catch(() => undefined);
@@ -940,6 +979,8 @@ export const processInboxFile = async (
             const localMap = new Map(localItems.map((i: any) => [getRecordKey(tableName, i), i]));
             const itemsToPut: any[] = [];
 
+            const workingInboxPendaftarPool = tableName === 'pendaftar' ? [...localItems] : [];
+
             for (const incItem of incomingItems) {
                 const recKey = getRecordKey(tableName, incItem);
                 if (recKey === undefined) continue;
@@ -957,7 +998,18 @@ export const processInboxFile = async (
                     if (isDiff) {
                         if (incTime > locTime) {
                             const chosen = tableName === 'inventaris' ? mergeInventarisSubLogs(effectiveIncItem, locItem) : effectiveIncItem;
-                            itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(chosen) : chosen);
+                            itemsToPut.push(
+                                tableName === 'pendaftar' && !chosen.deleted
+                                    ? mergePendaftarRecordsPreservingProgress(locItem, chosen, {
+                                          sourceType: 'peer_sync',
+                                          existingTime: locTime,
+                                          incomingTime: incTime,
+                                          preserveTargetId: locItem.id,
+                                      })
+                                    : tableName === 'pendaftar'
+                                      ? sanitizePendaftar(chosen)
+                                      : chosen
+                            );
                         } else {
                             const alreadyResolved = resolvedConflicts?.find((r) => r.tableName === tableName && r.recordId === recKey);
                             if (!alreadyResolved) {
@@ -971,9 +1023,39 @@ export const processInboxFile = async (
                                 });
                             } else {
                                 const chosen = tableName === 'inventaris' ? mergeInventarisSubLogs(effectiveIncItem, locItem) : effectiveIncItem;
-                                itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(chosen) : chosen);
+                                itemsToPut.push(
+                                    tableName === 'pendaftar' && !chosen.deleted
+                                        ? mergePendaftarRecordsPreservingProgress(locItem, chosen, {
+                                              sourceType: 'peer_sync',
+                                              existingTime: locTime,
+                                              incomingTime: incTime,
+                                              preserveTargetId: locItem.id,
+                                          })
+                                        : tableName === 'pendaftar'
+                                          ? sanitizePendaftar(chosen)
+                                          : chosen
+                                );
                             }
                         }
+                    }
+                } else if (tableName === 'pendaftar' && !incItem.deleted) {
+                    const identityMatch = findMatchingPendaftarInPool(workingInboxPendaftarPool, incItem);
+                    if (identityMatch) {
+                        const merged = mergePendaftarRecordsPreservingProgress(identityMatch, incItem, {
+                            sourceType: 'peer_sync',
+                            existingTime: identityMatch.lastModified || 0,
+                            incomingTime: incItem.lastModified || 0,
+                            preserveTargetId: identityMatch.id,
+                        });
+                        if (JSON.stringify({ ...merged, lastModified: 0 }) !== JSON.stringify({ ...identityMatch, lastModified: 0 })) {
+                            itemsToPut.push(merged);
+                            const idx = workingInboxPendaftarPool.findIndex((p: any) => p.id === merged.id);
+                            if (idx >= 0) workingInboxPendaftarPool[idx] = merged;
+                        }
+                    } else {
+                        const cleanInc = sanitizePendaftar(incItem);
+                        itemsToPut.push(cleanInc);
+                        workingInboxPendaftarPool.push(cleanInc);
                     }
                 } else {
                     itemsToPut.push(tableName === 'pendaftar' ? sanitizePendaftar(incItem) : incItem);
@@ -1027,6 +1109,7 @@ export const processInboxFile = async (
             } finally {
                 setTimeout(() => setAuditSyncMute(false), 120);
             }
+            await reconcileDuplicatePendaftarInDb(database).catch(() => 0);
         }
     });
 

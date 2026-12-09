@@ -18,7 +18,14 @@ const VALID_STATUSES = new Set<PendaftarStatus>([
 
 const VALID_GENDERS = new Set<'Laki-laki' | 'Perempuan'>(['Laki-laki', 'Perempuan']);
 const VALID_CITIZENSHIPS = new Set<'WNI' | 'WNA' | 'Keturunan'>(['WNI', 'WNA', 'Keturunan']);
-const VALID_REKOMENDASI = new Set(['Lulus', 'Dipertimbangkan', 'Tidak Lulus']);
+const VALID_REKOMENDASI = new Set([
+    'Sangat Direkomendasikan',
+    'Direkomendasikan',
+    'Dipertimbangkan',
+    'Tidak Direkomendasikan',
+    'Lulus',
+    'Tidak Lulus',
+]);
 
 const ALLOWED_UPLOAD_MIME_TYPES = new Set([
     'image/jpeg',
@@ -163,8 +170,11 @@ function sanitizeNilaiUjian(raw: unknown): PsbNilaiUjian | undefined {
     return {
         ...(sanitizeOptionalNumber(n.bacaQuran) !== undefined ? { bacaQuran: sanitizeOptionalNumber(n.bacaQuran) } : {}),
         ...(sanitizeOptionalNumber(n.tulisArab) !== undefined ? { tulisArab: sanitizeOptionalNumber(n.tulisArab) } : {}),
+        ...(sanitizeOptionalNumber(n.tahfizh) !== undefined ? { tahfizh: sanitizeOptionalNumber(n.tahfizh) } : {}),
+        ...(sanitizeOptionalNumber(n.akademik) !== undefined ? { akademik: sanitizeOptionalNumber(n.akademik) } : {}),
         ...(sanitizeOptionalNumber(n.wawancara) !== undefined ? { wawancara: sanitizeOptionalNumber(n.wawancara) } : {}),
         ...(sanitizeOptionalNumber(n.pengetahuanUmum) !== undefined ? { pengetahuanUmum: sanitizeOptionalNumber(n.pengetahuanUmum) } : {}),
+        ...(sanitizeOptionalNumber(n.totalSkor) !== undefined ? { totalSkor: sanitizeOptionalNumber(n.totalSkor) } : {}),
         ...(rek ? { rekomendasi: rek } : {}),
         ...(n.catatanUjian !== undefined ? { catatanUjian: sanitizeStringValue(n.catatanUjian, 1000) } : {}),
         ...(n.penguji !== undefined ? { penguji: sanitizeStringValue(n.penguji, 200) } : {}),

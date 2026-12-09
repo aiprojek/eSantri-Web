@@ -101,6 +101,7 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
     });
 
     const [showSignatureSettings, setShowSignatureSettings] = useState(false);
+    const [showSignatures, setShowSignatures] = useState<boolean>(true);
     const [zoomLevel, setZoomLevel] = useState<'fit' | '100' | '90' | '80'>('100');
     const [isSavedMessage, setIsSavedMessage] = useState(false);
     const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -846,6 +847,20 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                                 <p className="text-[10px] text-gray-500 mt-1">
                                     Tanggal penetapan otomatis mengikuti hari ini: <strong>{todayFormatted}</strong>
                                 </p>
+                            </div>
+
+                            {/* Tampilkan / Sembunyikan TTD Toggle */}
+                            <div className="bg-white p-3 rounded-xl border border-blue-200 shadow-2xs sm:col-span-2 lg:col-span-3 flex items-center justify-between">
+                                <label className="flex items-center gap-2 cursor-pointer font-bold text-blue-950 text-xs">
+                                    <input
+                                        type="checkbox"
+                                        checked={showSignatures}
+                                        onChange={(e) => setShowSignatures(e.target.checked)}
+                                        className="w-4 h-4 rounded text-blue-600"
+                                    />
+                                    <span>Tampilkan Tanda Tangan pada Cetak Dokumen (Tampil / Sembunyikan)</span>
+                                </label>
+                                <span className="text-[10px] text-slate-500">Jika dicentang, TTD akan tampil berdampingan secara sejajar di bawah dokumen.</span>
                             </div>
                         </div>
                     </div>

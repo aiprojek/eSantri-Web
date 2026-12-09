@@ -57,6 +57,7 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
     });
 
     const [showSignatureSettings, setShowSignatureSettings] = useState(false);
+    const [showSignatures, setShowSignatures] = useState<boolean>(true);
     const [zoomLevel, setZoomLevel] = useState<'fit' | '100' | '90' | '80'>('100');
     const [isSavedMessage, setIsSavedMessage] = useState(false);
     const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -474,6 +475,20 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                             </div>
                         </div>
 
+                        {/* Tampilkan / Sembunyikan TTD Toggle */}
+                        <div className="mt-3 pt-3 border-t border-amber-200 flex items-center justify-between">
+                            <label className="flex items-center gap-2 cursor-pointer font-bold text-amber-950 text-xs">
+                                <input
+                                    type="checkbox"
+                                    checked={showSignatures}
+                                    onChange={(e) => setShowSignatures(e.target.checked)}
+                                    className="w-4 h-4 rounded text-amber-600"
+                                />
+                                <span>Tampilkan Tanda Tangan pada Cetak Laporan (Tampil / Sembunyikan)</span>
+                            </label>
+                            <span className="text-[10px] text-slate-500">Jika dicentang, TTD akan tampil berdampingan secara sejajar di bawah laporan.</span>
+                        </div>
+
                         {isSavedMessage && (
                             <div className="mt-2 text-xs font-semibold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
                                 <i className="bi bi-check-circle-fill text-emerald-600"></i>
@@ -815,32 +830,34 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                             </div>
 
                             {/* PENGESAHAN LAPORAN (DENGAN NAMA ADMIN & PIMPINAN DARI PENGATURAN) */}
-                            <div className="psb-signature-area mt-6 print:mt-2.5 pt-3 print:pt-1.5 border-t border-gray-300 break-inside-avoid">
-                                <div className="text-right text-gray-800 mb-2.5 text-[11px] sm:text-xs">
-                                    Dicetak di: <strong>{tempatCetak || 'Posko PSB Pesantren'}</strong><br />
-                                    Tanggal: {todayFormatted}
-                                </div>
-                                <div className="grid grid-cols-2 gap-8 text-center text-xs">
-                                    <div>
-                                        <p className="font-semibold text-gray-700 mb-12 print:mb-8">
-                                            {adminJabatan || 'Koordinator Administrator PSB'},
-                                        </p>
-                                        <p className="font-bold text-gray-900 underline uppercase tracking-wide">
-                                            {adminName ? adminName : '( ............................................ )'}
-                                        </p>
-                                        <p className="text-[10px] text-gray-500 mt-0.5">Admin Pendataan PSB</p>
+                            {showSignatures && (
+                                <div className="psb-signature-area mt-6 print:mt-2.5 pt-3 print:pt-1.5 border-t border-gray-300 break-inside-avoid">
+                                    <div className="text-right text-gray-800 mb-2.5 text-[11px] sm:text-xs">
+                                        Dicetak di: <strong>{tempatCetak || 'Posko PSB Pesantren'}</strong><br />
+                                        Tanggal: {todayFormatted}
                                     </div>
-                                    <div>
-                                        <p className="font-semibold text-gray-700 mb-12 print:mb-8">
-                                            Mengetahui,<br />{pimpinanJabatan || 'Pimpinan Pondok Pesantren'}
-                                        </p>
-                                        <p className="font-bold text-gray-900 underline uppercase tracking-wide">
-                                            {pimpinanName ? pimpinanName : '( ............................................ )'}
-                                        </p>
-                                        <p className="text-[10px] text-gray-500 mt-0.5">Pengasuh / Mudir 'Aam</p>
+                                    <div className="grid grid-cols-2 gap-8 text-center text-xs">
+                                        <div>
+                                            <p className="font-semibold text-gray-700 mb-12 print:mb-8">
+                                                {adminJabatan || 'Koordinator Administrator PSB'},
+                                            </p>
+                                            <p className="font-bold text-gray-900 underline uppercase tracking-wide">
+                                                {adminName ? adminName : '( ............................................ )'}
+                                            </p>
+                                            <p className="text-[10px] text-gray-500 mt-0.5">Admin Pendataan PSB</p>
+                                        </div>
+                                        <div>
+                                            <p className="font-semibold text-gray-700 mb-12 print:mb-8">
+                                                Mengetahui,<br />{pimpinanJabatan || 'Pimpinan Pondok Pesantren'}
+                                            </p>
+                                            <p className="font-bold text-gray-900 underline uppercase tracking-wide">
+                                                {pimpinanName ? pimpinanName : '( ............................................ )'}
+                                            </p>
+                                            <p className="text-[10px] text-gray-500 mt-0.5">Pengasuh / Mudir 'Aam</p>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
+                            )}
 
                             {/* FOOTER NOTA */}
                             <div className="psb-footer-note mt-5 print:mt-2 pt-2 border-t border-dashed border-gray-300 text-[10px] text-gray-400 flex justify-between">

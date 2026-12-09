@@ -26,6 +26,7 @@ import { sanitizePendaftar } from '../utils/sanitizePendaftar';
 import {
     createD1WorkerFetch,
     createSqliteD1Database,
+    hasNodeSqlite,
     instantiateD1Worker,
 } from './helpers/d1WorkerHarness';
 import {
@@ -313,7 +314,7 @@ describe('Pencegahan Duplikasi Status "Baru" Saat Status Pendaftar PSB Diubah', 
         }
     );
 
-    it('RecordStoreSync (Cloudflare D1/R2/Supabase) tidak membuat duplikat "Baru" ketika remote mengirim entri "Baru" ber-ID berbeda atau non-numerik', async () => {
+    it.skipIf(!hasNodeSqlite)('RecordStoreSync (Cloudflare D1/R2/Supabase) tidak membuat duplikat "Baru" ketika remote mengirim entri "Baru" ber-ID berbeda atau non-numerik', async () => {
         const sqlite = createSqliteD1Database(true);
         const worker = instantiateD1Worker(SYNC_D1_WORKER_SCRIPT);
         const fetchFn = createD1WorkerFetch(worker, { DB: sqlite, OWNER_KEY });

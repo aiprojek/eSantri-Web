@@ -745,36 +745,7 @@ export const autoReconcilePostSyncLedger = async (
         }
     }
 
-    // 2. Rekonsiliasi Stok Koperasi yang mismatch
-    if (report.stok.discrepancies.length > 0) {
-        const autoFixableStok = report.stok.discrepancies.filter(
-            (d) => d.status === 'mismatch' && typeof d.expectedStok === 'number' && d.expectedStok >= 0
-        );
-
-        if (autoFixableStok.length > 0) {
-            await (database as any).transaction('rw', [database.produkKoperasi, database.auditLogs], async () => {
-                const now = Date.now();
-                for (const item of autoFixableStok) {
-                    const existing = await database.produkKoperasi.get(item.produkId);
-                    if (!existing || existing.deleted) continue;
-
-                    let nextVarian = existing.varian;
-                    if (existing.hasVarian && Array.isArray(existing.varian) && existing.varian.length > 0) {
-                        const varSum = existing.varian.reduce((sum, v) => sum + (Number(v.stok) || 0), 0);
-                        if (varSum !== item.expectedStok && existing.varian.length === 1) {
-                            nextVarian = [{ ...existing.varian[0], stok: item.expectedStok! }];
-                        }
-                    }
-
-                    await database.produkKoperasi.update(item.produkId, {
-                        stok: item.expectedStok!,
-                        varian: nextVarian,
-                        lastModified: now,
-                    });
-                }
-            });
-        }
-    }
+    // Stok koperasi kini HANYA dideteksi dan dilaporkan (lapor-saja), tidak diperbaiki otomatis tanpa konfirmasi admin.
 
     return await runPostSyncLedgerAudit(database);
 };

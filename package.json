@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "eSantri Web Application",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vite build",

@@ -6,7 +6,16 @@ import {
 } from '../../services/syncD1WorkerScripts';
 
 const nodeRequire = createRequire(import.meta.url);
-const { DatabaseSync } = nodeRequire('node:sqlite') as { DatabaseSync: typeof NodeSqliteDatabaseSync };
+let DatabaseSync: any = null;
+let hasNodeSqlite = false;
+try {
+    const mod = nodeRequire('node:sqlite');
+    DatabaseSync = mod.DatabaseSync;
+    hasNodeSqlite = Boolean(DatabaseSync);
+} catch {
+    hasNodeSqlite = false;
+}
+export { hasNodeSqlite };
 
 export interface D1PreparedStatementEmulator {
     bind: (...args: any[]) => D1PreparedStatementEmulator;
@@ -53,6 +62,9 @@ const normalizeSqlArg = (arg: any) => {
 };
 
 export const createSqliteD1Database = (initSchema: boolean = true): D1DatabaseEmulator => {
+    if (!DatabaseSync) {
+        throw new Error('node:sqlite (Node >= 22.5) tidak tersedia. Tes D1 dilewati.');
+    }
     const sqlite = new DatabaseSync(':memory:');
     if (initSchema) {
         sqlite.exec(SYNC_D1_SQL_SCHEMA);

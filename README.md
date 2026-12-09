@@ -122,9 +122,9 @@ eSantri-Web/
 
 ## 📦 Panduan Instalasi & Menjalankan Proyek
 
-### Prasyarat
-- [Node.js](https://nodejs.org/) versi 18 atau lebih baru.
-- npm atau yarn / pnpm.
+### Prasyarat Lingkungan
+- **Node.js**: Direkomendasikan **Node.js 24 LTS** (minimal **Node.js >= 22.5.0** untuk modul bawaan `node:sqlite` pada pengujian Cloudflare D1 serta dukungan pustaka `@zxing/library`).
+- **Package Manager**: `npm` (atau `yarn` / `pnpm` / `bun`).
 
 ### Langkah Menjalankan:
 ```bash
@@ -142,13 +142,18 @@ npm run dev
 # http://localhost:3000
 ```
 
-### Build untuk Produksi:
+### Pengujian & Build Produksi:
 ```bash
-# Validasi sintaks dan compile
+# Validasi tipe data (typecheck)
 npm run lint
+
+# Menjalankan seluruh test suite Vitest
+npm test
+
+# Build aset produksi web
 npm run build
 
-# Menjalankan preview build hasil dist
+# Menjalankan pratinjau hasil build
 npm run preview
 ```
 

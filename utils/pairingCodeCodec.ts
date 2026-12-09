@@ -158,6 +158,10 @@ export const decodePairingCode = async <T = Record<string, any>>(
         }
 
         const rawPart = trimmed.slice(PAIRING_CODE_V2_PREFIX.length).trim();
+        if (rawPart.length > 50000) {
+            throw new Error('Ukuran kode pairing v2 terlalu besar.');
+        }
+
         let envelope: PairingV2OuterEnvelope;
         try {
             envelope = JSON.parse(textDecoder.decode(fromBase64Url(rawPart)));
@@ -172,15 +176,20 @@ export const decodePairingCode = async <T = Record<string, any>>(
             !envelope.iv ||
             !envelope.ct ||
             typeof envelope.iter !== 'number' ||
-            envelope.iter < 10000
+            envelope.iter < 200000 ||
+            envelope.iter > 2000000
         ) {
-            throw new Error('Struktur amplop kode pairing v2 tidak dikenali.');
+            throw new Error('Iterasi PBKDF2 kode pairing v2 harus berada dalam rentang [200.000, 2.000.000] atau amplop tidak valid.');
         }
 
         const cryptoApi = getCryptoSubtle();
         const salt = base64ToBytes(envelope.salt);
         const iv = base64ToBytes(envelope.iv);
         const ct = base64ToBytes(envelope.ct);
+
+        if (salt.length < 8 || salt.length > 64 || iv.length < 8 || iv.length > 32 || ct.length === 0 || ct.length > 200000) {
+            throw new Error('Panjang parameter kriptografi kode pairing v2 tidak valid.');
+        }
         const aesKey = await derivePairingKey(cleanPass, salt, envelope.iter);
         const aad = textEncoder.encode('esantri-pairing-v2');
 

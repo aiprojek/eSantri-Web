@@ -352,7 +352,7 @@ describe('Fase 0: Fondasi Sinkronisasi (Registry, Adapter, Keamanan & Versi)', (
             const codeV2 = await encodePairingCodeV2(payload, 'PassphraseRahasia99', {
                 nowMs,
                 ttlMs: 3600_000,
-                iterations: 10000, // pakai 10000 pada unit test agar cepat; default prod = 600000
+                iterations: 200000, // pakai 200000 pada unit test; batas min valid = 200000
             });
 
             expect(codeV2.startsWith(PAIRING_CODE_V2_PREFIX)).toBe(true);
@@ -375,6 +375,48 @@ describe('Fase 0: Fondasi Sinkronisasi (Registry, Adapter, Keamanan & Versi)', (
             expect(legacyDecoded.version).toBe(1);
             expect(legacyDecoded.payload.dropboxToken).toBe('secret-tok');
             expect(legacyDecoded.legacyWarning).toMatch(/format lama|ESANTRI-CLOUD-/i);
+        });
+
+        it('Butir D: menolak iterasi di luar rentang [200.000, 2.000.000] dan parameter kriptografi invalid', async () => {
+            const makeMockV2Code = (iter: number, saltLen = 16, ivLen = 12) => {
+                const env = {
+                    v: 2,
+                    alg: 'PBKDF2-SHA256-AES256GCM',
+                    iter,
+                    salt: btoa('X'.repeat(saltLen)),
+                    iv: btoa('Y'.repeat(ivLen)),
+                    ct: btoa('Z'.repeat(32)),
+                    createdAt: new Date().toISOString(),
+                    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+                };
+                const jsonStr = JSON.stringify(env);
+                const b64 = btoa(jsonStr).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+                return `${PAIRING_CODE_V2_PREFIX}${b64}`;
+            };
+
+            // Iterasi terlalu kecil (100.000 < 200.000)
+            const lowIterCode = makeMockV2Code(100_000);
+            await expect(decodePairingCode(lowIterCode, 'Passphrase123')).rejects.toThrow(
+                /Iterasi PBKDF2 kode pairing v2 harus berada dalam rentang/i
+            );
+
+            // Iterasi terlalu besar (5.000.000 > 2.000.000) DoS protection
+            const highIterCode = makeMockV2Code(5_000_000);
+            await expect(decodePairingCode(highIterCode, 'Passphrase123')).rejects.toThrow(
+                /Iterasi PBKDF2 kode pairing v2 harus berada dalam rentang/i
+            );
+
+            // Salt terlalu pendek (< 8)
+            const badSaltCode = makeMockV2Code(250_000, 4, 12);
+            await expect(decodePairingCode(badSaltCode, 'Passphrase123')).rejects.toThrow(
+                /Panjang parameter kriptografi kode pairing v2 tidak valid/i
+            );
+
+            // Ukuran kode raksasa (> 50.000 char)
+            const hugeCode = `${PAIRING_CODE_V2_PREFIX}${'A'.repeat(50005)}`;
+            await expect(decodePairingCode(hugeCode, 'Passphrase123')).rejects.toThrow(
+                /Ukuran kode pairing v2 terlalu besar/i
+            );
         });
 
         it('publishMasterData menolak penimpaan jika masterVersionTag usang atau timestamp remote lebih baru (MasterVersionConflictError)', async () => {

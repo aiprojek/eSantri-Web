@@ -2,12 +2,14 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../db';
 import {
+    autoReconcilePostSyncLedger,
     computeSaldoFromLedger,
     detectKoperasiStokDiscrepancies,
     detectPostSyncSaldoDiscrepancies,
     evaluateSaldoHistory,
     repairSaldoFromLedger,
 } from '../services/ledgerReconciliationService';
+import { repairStokFromLedger } from '../services/stokRepairService';
 import { runFullHealthCheck } from '../services/healthCheckService';
 import type { ProdukKoperasi, RiwayatStok, SaldoSantri, TransaksiSaldo } from '../types';
 import {
@@ -304,6 +306,105 @@ describe('Fase 0 Bagian 3 & 4: Rekonsiliasi Ledger Saldo/Stok & Masa Tenggang To
             const kopyah = res.discrepancies.find((d) => d.produkId === 2)!;
             expect(kopyah.variantIssues.length).toBeGreaterThan(0);
             expect(kopyah.variantIssues[0].expectedStok).toBe(8);
+        });
+
+        it('Butir A: autoReconcilePostSyncLedger TIDAK mengubah stok otomatis; perbaikan hanya lewat repairStokFromLedger dengan audit log', async () => {
+            const testDb = await newDb('stok_confirm_repair');
+
+            // 1. Produk tunggal mismatch (stok dicatat 20, riwayat menyatakan 12)
+            // 2. Produk varian ganda (varian > 1) -> tidak boleh diperbaiki
+            // 3. Produk riwayat tidak konsisten / rantai putus (negatif / cannot reconcile)
+            const products: ProdukKoperasi[] = [
+                {
+                    id: 10,
+                    barcode: 'BRG-10',
+                    nama: 'Minyak Goreng',
+                    kategori: 'Sembako',
+                    stok: 20,
+                    satuan: 'botol',
+                    hargaBeli: 14000,
+                    hargaJual: 16000,
+                    lastModified: 3000,
+                    deleted: false,
+                },
+                {
+                    id: 20,
+                    barcode: 'BRG-20',
+                    nama: 'Baju Koko Multi Varian',
+                    kategori: 'Sandang',
+                    stok: 15,
+                    satuan: 'pcs',
+                    hargaBeli: 50000,
+                    hargaJual: 75000,
+                    hasVarian: true,
+                    varian: [
+                        { nama: 'M', stok: 5 },
+                        { nama: 'L', stok: 5 },
+                    ], // varian total 10 != stok 15
+                    lastModified: 3000,
+                    deleted: false,
+                },
+            ];
+
+            const history: RiwayatStok[] = [
+                {
+                    id: 101,
+                    produkId: 10,
+                    tanggal: '2026-05-01T08:00:00.000Z',
+                    tipe: 'Masuk',
+                    jumlah: 15,
+                    stokAwal: 0,
+                    stokAkhir: 15,
+                    keterangan: 'Kulakan awal',
+                    operator: 'admin',
+                    lastModified: 1000,
+                    deleted: false,
+                },
+                {
+                    id: 102,
+                    produkId: 10,
+                    tanggal: '2026-05-02T09:00:00.000Z',
+                    tipe: 'Penjualan',
+                    jumlah: 3,
+                    stokAwal: 15,
+                    stokAkhir: 12,
+                    keterangan: 'Kasir',
+                    operator: 'kasir',
+                    lastModified: 2000,
+                    deleted: false,
+                },
+            ];
+
+            await testDb.produkKoperasi.bulkPut(products);
+            await testDb.riwayatStok.bulkPut(history);
+
+            // A1: Jalankan autoReconcilePostSyncLedger -> STOK TIDAK BERUBAH otomatis
+            await autoReconcilePostSyncLedger(testDb, 'System Auto-Sync');
+            const p10Before = await testDb.produkKoperasi.get(10);
+            expect(p10Before?.stok).toBe(20); // Tetap 20, tidak tertimpa diam-diam!
+
+            const auditBefore = await testDb.auditLogs.toArray();
+            expect(auditBefore.filter((a) => a.table_name === 'produkKoperasi')).toHaveLength(0);
+
+            // A2 & A3: Perbaikan stok HANYA lewat repairStokFromLedger dengan konfirmasi
+            // Coba perbaiki ID 10 (konsisten) dan ID 20 (varian ganda)
+            const repairResult = await repairStokFromLedger([10, 20], 'Admin Koperasi', testDb);
+            expect(repairResult.repairedIds).toEqual([10]);
+            expect(repairResult.skippedIds).toEqual([20]); // Varian ganda ditolak/dilewati
+
+            const p10After = await testDb.produkKoperasi.get(10);
+            expect(p10After?.stok).toBe(12); // Berhasil diperbaiki ke 12
+
+            const p20After = await testDb.produkKoperasi.get(20);
+            expect(p20After?.stok).toBe(15); // Tidak disentuh
+
+            // Memeriksa audit log tercatat rapi
+            const auditLogs = await testDb.auditLogs.toArray();
+            const stokLogs = auditLogs.filter((a) => a.table_name === 'produkKoperasi');
+            expect(stokLogs).toHaveLength(1);
+            expect(stokLogs[0].changed_by).toBe('Admin Koperasi');
+            expect(stokLogs[0].old_data).toEqual(expect.objectContaining({ stok: 20 }));
+            expect(stokLogs[0].new_data).toEqual(expect.objectContaining({ stok: 12, repairedFromRiwayatStok: true }));
         });
     });
 

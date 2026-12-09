@@ -31,6 +31,7 @@ import {
     createD1WorkerFetch,
     createSqliteD1Database,
     D1DatabaseEmulator,
+    hasNodeSqlite,
     instantiateD1Worker,
 } from './helpers/d1WorkerHarness';
 import {
@@ -97,7 +98,7 @@ const installBrowserEnv = () => {
     };
 };
 
-describe('Fase D: Konvergensi Multi-Perangkat Mesin Record-Store (Cloudflare D1)', () => {
+describe.skipIf(!hasNodeSqlite)('Fase D: Konvergensi Multi-Perangkat Mesin Record-Store (Cloudflare D1)', () => {
     let dbEmu: D1DatabaseEmulator;
     let workerFetch: typeof fetch;
     let devices: VirtualSyncDevice[] = [];

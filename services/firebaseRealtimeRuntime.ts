@@ -115,7 +115,7 @@ let currentSyncSession = 0;
 let activeRoleDetails: ResolvedMemberRoleDetails | null = null;
 let activeSyncTenantId: string | null = null;
 let realtimeLedgerAuditTimer: ReturnType<typeof setTimeout> | null = null;
-let activeAuditIntervalMs = 0;
+let activeAuditIntervalMs = 15 * 60_000;
 let fbAuditFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let isFlushingFbAudit = false;
 
@@ -864,15 +864,16 @@ export const startFirebaseSync = (tenantId: string) => {
         .then((settings) => settings[0]?.cloudSyncConfig?.firebasePairedTenantId?.trim() || tenantId);
 
     void activeTenantIdPromise.then(async (actualId) => {
-        if (sessionToken !== currentSyncSession) return;
-        await ensureDeviceVaultHydrated();
-        if (sessionToken !== currentSyncSession) return;
+        try {
+            if (sessionToken !== currentSyncSession) return;
+            await ensureDeviceVaultHydrated();
+            if (sessionToken !== currentSyncSession) return;
 
-        const roleDetails = await resolveCurrentMemberRoleDetails(actualId);
-        if (sessionToken !== currentSyncSession) return;
+            const roleDetails = await resolveCurrentMemberRoleDetails(actualId);
+            if (sessionToken !== currentSyncSession) return;
 
-        activeRoleDetails = roleDetails;
-        activeSyncTenantId = actualId;
+            activeRoleDetails = roleDetails;
+            activeSyncTenantId = actualId;
 
         const initialSettingsRows = await db.settings.toArray().catch(() => []);
         if (sessionToken !== currentSyncSession) return;
@@ -1490,6 +1491,9 @@ export const startFirebaseSync = (tenantId: string) => {
                 deleting: deletingHook,
             });
         });
+        } catch (err) {
+            console.error('START_FB_SYNC_FAILED:', err);
+        }
     });
 };
 

@@ -43,9 +43,28 @@ export function makeInitials(nama: string): string {
     return initials || 'X';
 }
 
+const recentRegCodes = new Set<string>();
+
 export function makeRegNumber(year?: number): string {
     const y = Number.isFinite(year) && Number(year) > 1900 ? Math.floor(Number(year)) : new Date().getFullYear();
-    return `PSB-${y}-REG-${generateSafeBase32Code(6)}`;
+    let code = generateSafeBase32Code(6);
+    let key = `${y}:${code}`;
+    let attempts = 0;
+    while (recentRegCodes.has(key) && attempts < 10) {
+        code = generateSafeBase32Code(6);
+        key = `${y}:${code}`;
+        attempts++;
+    }
+    recentRegCodes.add(key);
+    if (recentRegCodes.size > 20000) {
+        const it = recentRegCodes.values();
+        for (let i = 0; i < 5000; i++) {
+            const next = it.next();
+            if (next.done) break;
+            recentRegCodes.delete(next.value);
+        }
+    }
+    return `PSB-${y}-REG-${code}`;
 }
 
 export function normalizeDocExtension(fileName?: string, mimeType?: string): string {

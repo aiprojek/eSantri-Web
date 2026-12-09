@@ -26,6 +26,7 @@ import {
     createD1WorkerFetch,
     createSqliteD1Database,
     D1DatabaseEmulator,
+    hasNodeSqlite,
     instantiateD1Worker,
 } from './helpers/d1WorkerHarness';
 import {
@@ -132,6 +133,8 @@ vi.mock('../firebase', () => ({
     collection: vi.fn((_db: any, ...segments: string[]) => ({ path: segments.join('/') })),
     doc: vi.fn((_db: any, ...segments: string[]) => makeDocRef(segments.join('/'))),
     query: vi.fn((ref: { path: string }) => ref),
+    orderBy: vi.fn(),
+    limit: vi.fn(),
     onSnapshot: vi.fn((target: { path: string }, onNext: (snap: any) => void) => {
         mockState.snapshotListeners.set(target.path, onNext);
         return () => {
@@ -241,7 +244,7 @@ const makeSampleLog = (idx: number, note = 'Pembayaran SPP'): AuditLog => ({
 const OWNER_KEY = 'owner-audit-secret-key-at-least-24-chars-01';
 const WORKER_URL = 'https://d1-audit.test.workers.dev';
 
-describe('Audit Log Terjadwal (Hemat Kuota) — Packing, Record-Store D1 & Firebase', () => {
+describe.skipIf(!hasNodeSqlite)('Audit Log Terjadwal (Hemat Kuota) — Packing, Record-Store D1 & Firebase', () => {
     let dbEmu: D1DatabaseEmulator;
     let workerFetch: typeof fetch;
     let devices: VirtualSyncDevice[] = [];
@@ -386,7 +389,7 @@ describe('Audit Log Terjadwal (Hemat Kuota) — Packing, Record-Store D1 & Fireb
 
         // Data operasional (santri) sudah masuk ke D1, sementara auditLogs belum dikirim (masih antre 12)
         const preRes = await dbEmu
-            .prepare(`SELECT id, table_name FROM esantri_records WHERE tenant_id = 'default'`)
+            .prepare(`SELECT rec_id AS id, tbl AS table_name FROM records WHERE tenant_id = 'default'`)
             .all();
         expect(preRes.results.some((r: any) => r.table_name === 'santri')).toBe(true);
         expect(preRes.results.some((r: any) => r.table_name === 'auditLogs')).toBe(false);
@@ -398,7 +401,7 @@ describe('Audit Log Terjadwal (Hemat Kuota) — Packing, Record-Store D1 & Fireb
         expect(getPendingRecordOpsCount('cloudflare_d1', 'default', staffStorage)).toBe(0);
 
         const postRes = await dbEmu
-            .prepare(`SELECT id, data_json FROM esantri_records WHERE tenant_id = 'default' AND table_name = 'auditLogs'`)
+            .prepare(`SELECT rec_id AS id, data AS data_json FROM records WHERE tenant_id = 'default' AND tbl = 'auditLogs'`)
             .all();
         expect(postRes.results.length).toBe(1);
         const parsedRow = JSON.parse(String(postRes.results[0].data_json));
@@ -463,7 +466,7 @@ describe('Audit Log Terjadwal (Hemat Kuota) — Packing, Record-Store D1 & Fireb
         await handle.syncNow();
 
         const serverRes = await dbEmu
-            .prepare(`SELECT id, data_json FROM esantri_records WHERE tenant_id = 'default' AND table_name = 'auditLogs'`)
+            .prepare(`SELECT rec_id AS id, data AS data_json FROM records WHERE tenant_id = 'default' AND tbl = 'auditLogs'`)
             .all();
         expect(serverRes.results.length).toBe(1);
         const rawText = String(serverRes.results[0].data_json);
@@ -503,7 +506,7 @@ describe('Audit Log Terjadwal (Hemat Kuota) — Packing, Record-Store D1 & Fireb
         } = await import('../services/firebaseRealtimeRuntime');
 
         startFirebaseSync('owner-uid-audit');
-        await new Promise((r) => setTimeout(r, 80));
+        await new Promise((r) => setTimeout(r, 250));
 
         const sampleLogs = Array.from({ length: 6 }, (_, i) => makeSampleLog(i + 1, 'Mutasi Kas'));
         for (const entry of sampleLogs) {

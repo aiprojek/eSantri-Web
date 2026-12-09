@@ -283,3 +283,60 @@ Jalankan daftar berikut pada lingkungan cloud sungguhan Anda sebelum menandai se
 - [ ] **5. Uji Skala Besar Riil (Opsional / Pondok Besar ≥ 1.000 Santri):**
   - Pada akun Cloudflare D1 Workers Free & Supabase Free dengan data ≥ 1.000 santri + ribuan transaksi, uji inisialisasi perangkat baru dari kursor `#0` dan verifikasi Worker Logs tidak mencatat error CPU exceeded (`10 ms`).
 
+---
+
+## 13. Keamanan Supabase: Proteksi Multi-Tenant & Rekomendasi Pendaftaran (Butir B)
+
+### 13.1 Anon Key Bukan Rahasia
+Kunci `SUPABASE_ANON_KEY` dirancang sebagai kunci publik browser. Keamanan data eSantri pada Supabase **TIDAK bergantung pada kerahasiaan anon key**, melainkan sepenuhnya ditegakkan oleh:
+1. **Row Level Security (RLS)** pada setiap tabel (`esantri_records`, `esantri_members`, `esantri_tenant_seq`, `esantri_invites`).
+2. **Fungsi RPC Ber-Security Definer** dengan sanitasi parameter ketat (`sync_bootstrap_tenant`, `sync_create_invite`, `sync_join_tenant`).
+
+### 13.2 Tabel Allowlist Pemilik (`esantri_tenant_owners`)
+Untuk mencegah pengambilalihan tenant atau penghabisan kuota oleh akun yang baru mendaftar:
+- Hanya akun yang terdaftar di `public.esantri_tenant_owners` yang diizinkan memanggil `sync_bootstrap_tenant`.
+- Jika user terautentikasi yang belum masuk allowlist memanggil bootstrap, server mengembalikan galat `NOT_ALLOWED_TO_CREATE_TENANT` (ERRCODE `42501`).
+- **Pendaftaran Akun Pemilik di SQL Editor**:
+```sql
+INSERT INTO public.esantri_tenant_owners (user_id, max_tenants)
+SELECT id, 1 FROM auth.users WHERE email = 'admin@pesantren.com'
+ON CONFLICT (user_id) DO NOTHING;
+```
+
+### 13.3 Rekomendasi Pengerasan Supabase Auth di Produksi
+Setelah akun Admin / Pemilik dan operator selesai didaftarkan:
+1. Buka **Supabase Dashboard > Authentication > Providers > Email**.
+2. Nonaktifkan opsi **"Allow new users to sign up"** (OFF) agar publik tidak dapat mendaftar akun baru sembarangan.
+3. Gunakan sistem undangan eSantri (`sync_create_invite` / pairing token 24 jam) untuk menambahkan perangkat atau staf baru.
+
+---
+
+## 14. Kebijakan Batching Log Audit vs Real-Time Audit Trail (Butir F)
+
+### 14.1 Mengapa Batching Diterapkan?
+Pada penyedia cloud kuota terbatas (Firebase Firestore gratis: 20.000 tulis/hari; Cloudflare D1 gratis: 100.000 tulis/hari; Supabase Free: batas baris database):
+- Setiap tindakan klik atau mutasi kecil di aplikasi menghasilkan baris `auditLogs`.
+- Jika dikirim secara instan (1 request per log), kuota gratis cloud akan habis dalam hitungan hari.
+- Dengan batching terjadwal (default: **15 menit**), puluhan log aktivitas dikemas menjadi **1 bundel dokumen terpadu** (hemat >95% pemakaian kuota dan operasi tulis).
+
+### 14.2 Jaminan Integritas & Kepatuhan Lokal
+1. **Penyimpanan Lokal Selalu Instan**: Log audit lokal **SELALU** tersimpan seketika di IndexedDB (`db.auditLogs`) saat kejadian berlangsung. Pemeriksaan buku agenda, laporan lokal, dan penelusuran riwayat di browser sama sekali tidak tertunda.
+2. **Ketahanan Saat Perangkat Mati / Offline**: Antrean batch disimpan di `localStorage` persisten (`esantri_fb_audit_batch_v1` dan `esantri_rs_pending_v1`). Jika komputer mati mendadak, log lokal tidak hilang dan otomatis dikirim saat aplikasi dibuka kembali.
+3. **Opsi Real-Time (Tanpa Batch)**: Untuk lembaga yang membutuhkan salinan cloud seketika tanpa jeda 15 menit, opsi `auditLogSyncIntervalMinutes: 0` ("Real-time / Tanpa Batch") tersedia di Pengaturan Sinkronisasi.
+4. **Pemicu Instan Manual**: Menekan tombol **Sinkronkan Sekarang** atau keluar aplikasi (*pagehide/visibilitychange*) secara otomatis mem-flush seluruh antrean audit log ke cloud.
+
+---
+
+## 15. Kebijakan Rekonsiliasi Stok Koperasi: Lapor + Konfirmasi Admin (Butir A)
+
+1. **Prinsip Deteksi dan Lapor (Non-Destruktif)**:
+   - Mesin rekonsiliasi pasca-sinkronisasi (`autoReconcilePostSyncLedger`) **TIDAK PERNAH** menimpa stok produk koperasi secara otomatis di latar belakang.
+   - Perbedaan stok antara saldo fisik produk dan riwayat mutasi hanya dideteksi dan dilaporkan pada Panel Status Sinkronisasi, Dashboard Admin, dan Pengelola Produk.
+2. **Perbaikan Eksplisit dengan Konfirmasi & Pratinjau**:
+   - Perbaikan stok hanya dapat dilakukan melalui tombol admin **"Perbaiki Stok dari Riwayat"**.
+   - Admin disajikan pratinjau lengkap (nama produk, stok sekarang, stok dari riwayat, dan selisih).
+   - Produk dengan riwayat mutasi tidak lengkap, rantai terputus, atau varian ganda tanpa pembagian riwayat per varian ditandai **"Tidak Dapat Direkonsiliasi"** dan ditolak demi mencegah salah tebak.
+3. **Pencatatan Jejak Audit Wajib**:
+   - Setiap tindakan perbaikan stok wajib menulis entri `auditLogs` (mencatat aktor pengeksekusi, stok lama, stok baru, timestamp, dan penanda `repairedFromRiwayatStok: true`).
+
+

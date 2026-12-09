@@ -27,13 +27,14 @@ import {
     createSqliteD1Database,
     D1DatabaseEmulator,
     D1WorkerModule,
+    hasNodeSqlite,
     instantiateD1Worker,
 } from './helpers/d1WorkerHarness';
 
 const OWNER_KEY = 'owner-super-secret-key-at-least-24-chars-long-001';
 const BASE_URL = 'https://d1-sync.test.workers.dev';
 
-describe('Fase D: Keamanan Cloudflare D1 Worker, Matriks Role, Kurson & Kebocoran Kunci', () => {
+describe.skipIf(!hasNodeSqlite)('Fase D: Keamanan Cloudflare D1 Worker, Matriks Role, Kurson & Kebocoran Kunci', () => {
     let dbEmu: D1DatabaseEmulator;
     let worker: D1WorkerModule;
     let env: any;
@@ -428,7 +429,7 @@ describe('Fase D: Keamanan Cloudflare D1 Worker, Matriks Role, Kurson & Kebocora
             r: 'staff',
             l: 'Kasir',
         };
-        const code = await encodePairingCodeV2(pairingPayload, 'Rahasia-1234', { iterations: 10000 });
+        const code = await encodePairingCodeV2(pairingPayload, 'Rahasia-1234', { iterations: 200000 });
         const decoded = await decodePairingCode<any>(code, 'Rahasia-1234');
         expect(decoded.payload.p).toBe('cloudflare_d1');
         expect(decoded.payload.k).toBe(memberKey);

@@ -1,6 +1,21 @@
 import { PondokSettings } from '../../../types';
 
 export type PsbExamCardColorMode = 'color' | 'bw';
+export type PsbExamCardPaperSize = 'A4' | 'F4' | 'A5';
+export type PsbFormPaperSize = 'A4' | 'F4';
+export type PsbPrintScaleMode = 'fit_1_page' | 'auto' | '95' | '90' | '85' | '80' | '75';
+
+export const VALID_PSB_SCALE_MODES: readonly PsbPrintScaleMode[] = [
+    'fit_1_page',
+    'auto',
+    '95',
+    '90',
+    '85',
+    '80',
+    '75',
+];
+
+export const DEFAULT_PSB_EXAM_CARD_VENUE = 'Ruang Seleksi Posko 1';
 
 export const DEFAULT_PSB_EXAM_CARD_RULES = [
     'Wajib membawa kartu peserta ujian fisik ini saat hadir di posko pesantren.',
@@ -16,6 +31,26 @@ export const getTodayIsoDateLocal = (now: Date = new Date()): string => {
     const month = String(now.getMonth() + 1).padStart(2, '0');
     const day = String(now.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
+};
+
+export const getTomorrowIsoDateLocal = (now: Date = new Date()): string => {
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return getTodayIsoDateLocal(tomorrow);
+};
+
+export const normalizePsbScaleMode = (value?: string): PsbPrintScaleMode => {
+    return VALID_PSB_SCALE_MODES.includes(value as PsbPrintScaleMode)
+        ? (value as PsbPrintScaleMode)
+        : 'fit_1_page';
+};
+
+export const normalizeFormPaperSize = (value?: string): PsbFormPaperSize => {
+    return value === 'F4' ? 'F4' : 'A4';
+};
+
+export const normalizeExamCardPaperSize = (value?: string): PsbExamCardPaperSize => {
+    if (value === 'F4' || value === 'A5') return value;
+    return 'A4';
 };
 
 export const formatIndonesianDateSafe = (
@@ -40,7 +75,35 @@ export const formatIndonesianDateSafe = (
     });
 };
 
+export interface PsbPrintFormDefaults {
+    paperSize: PsbFormPaperSize;
+    scaleMode: PsbPrintScaleMode;
+    tempatTtd: string;
+    colorMode: PsbExamCardColorMode;
+}
+
+export const getPsbPrintFormDefaults = (settings: PondokSettings): PsbPrintFormDefaults => {
+    const cfg = settings.psbConfig;
+    const tempatTtd =
+        cfg?.printTempatTtdDefault?.trim() ||
+        settings.kabupatenKota?.trim() ||
+        settings.alamat?.split(',')[0]?.trim() ||
+        'Posko Panitia';
+    return {
+        paperSize: normalizeFormPaperSize(cfg?.printPaperSizeDefault),
+        scaleMode: normalizePsbScaleMode(cfg?.printScaleModeDefault),
+        tempatTtd,
+        colorMode: cfg?.printColorModeDefault === 'bw' ? 'bw' : 'color',
+    };
+};
+
 export interface PsbExamCardDefaults {
+    paperSize: PsbExamCardPaperSize;
+    scaleMode: PsbPrintScaleMode;
+    tanggalUjian: string;
+    ruangUjian: string;
+    hasSavedTanggalUjian: boolean;
+    hasSavedRuangUjian: boolean;
     tempat: string;
     tanggal: string;
     colorMode: PsbExamCardColorMode;
@@ -59,6 +122,8 @@ export const getPsbExamCardDefaults = (
         settings.alamat?.split(',')[0]?.trim() ||
         'Posko Panitia';
 
+    const savedTanggalUjian = cfg?.examCardTanggalUjianDefault?.trim() || '';
+    const savedRuangUjian = cfg?.examCardRuangUjianDefault?.trim() || '';
     const tanggal = cfg?.examCardTanggalDefault?.trim() || getTodayIsoDateLocal(now);
     const colorMode: PsbExamCardColorMode = cfg?.examCardColorModeDefault === 'bw' ? 'bw' : 'color';
     const tataTertib =
@@ -67,6 +132,12 @@ export const getPsbExamCardDefaults = (
             : DEFAULT_PSB_EXAM_CARD_RULES;
 
     return {
+        paperSize: normalizeExamCardPaperSize(cfg?.examCardPaperSizeDefault),
+        scaleMode: normalizePsbScaleMode(cfg?.examCardScaleModeDefault),
+        tanggalUjian: savedTanggalUjian || getTomorrowIsoDateLocal(now),
+        ruangUjian: savedRuangUjian || DEFAULT_PSB_EXAM_CARD_VENUE,
+        hasSavedTanggalUjian: savedTanggalUjian.length > 0,
+        hasSavedRuangUjian: savedRuangUjian.length > 0,
         tempat,
         tanggal,
         colorMode,

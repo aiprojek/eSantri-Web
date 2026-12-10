@@ -850,7 +850,7 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
                 overflow: visible !important;
             }
 
-            .psb-exam-card-sheet {
+            .psb-exam-card-sheet:not(.psb-exact-page-inner) {
                 display: block !important;
                 width: 100% !important;
                 max-width: 19cm !important;
@@ -868,7 +868,7 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
                 overflow: visible !important;
             }
 
-            .psb-exam-card-sheet:not(:last-child) {
+            .psb-exam-card-sheet:not(.psb-exact-page-inner):not(:last-child) {
                 page-break-after: always !important;
                 break-after: page !important;
             }

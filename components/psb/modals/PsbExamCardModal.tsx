@@ -6,6 +6,8 @@ import { getPsbRegistrationNumber, openWhatsappChat, generatePsbExamScheduleMess
 import {
     DEFAULT_PSB_EXAM_CARD_RULES,
     PsbExamCardColorMode,
+    PsbExamCardPaperSize,
+    PsbPrintScaleMode,
     formatIndonesianDateSafe,
     formatPsbExamCardFooterText,
     formatPsbExamCardTitimangsa,
@@ -35,8 +37,10 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
     const defaults = useMemo(() => getPsbExamCardDefaults(settings), [settings]);
 
     const [qrCodeMap, setQrCodeMap] = useState<Record<number, string>>({});
-    const [tanggalUjian, setTanggalUjian] = useState<string>('');
-    const [ruangUjian, setRuangUjian] = useState<string>('Ruang Seleksi Posko 1');
+    const [paperSize, setPaperSize] = useState<PsbExamCardPaperSize>(defaults.paperSize);
+    const [scaleMode, setScaleMode] = useState<PsbPrintScaleMode>(defaults.scaleMode);
+    const [tanggalUjian, setTanggalUjian] = useState<string>(defaults.tanggalUjian);
+    const [ruangUjian, setRuangUjian] = useState<string>(defaults.ruangUjian);
     const [catatan] = useState<string>('Harap hadir 15 menit sebelum waktu ujian');
     const [colorMode, setColorMode] = useState<PsbExamCardColorMode>(defaults.colorMode);
     const [tempatKartu, setTempatKartu] = useState<string>(defaults.tempat);
@@ -62,6 +66,8 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
 
     useEffect(() => {
         if (!isOpen) return;
+        setPaperSize(defaults.paperSize);
+        setScaleMode(defaults.scaleMode);
         setColorMode(defaults.colorMode);
         setTempatKartu(defaults.tempat);
         setTanggalKartu(defaults.tanggal);
@@ -100,22 +106,21 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
         generateAllQrCodes();
 
         const first = items[0];
-        if (first.nilaiUjian?.tanggalUjian) {
-            setTanggalUjian(first.nilaiUjian.tanggalUjian.split('T')[0]);
-        } else {
-            const d = new Date();
-            d.setDate(d.getDate() + 1);
-            setTanggalUjian(d.toISOString().split('T')[0]);
+        if (!defaults.hasSavedTanggalUjian) {
+            if (first.nilaiUjian?.tanggalUjian) {
+                setTanggalUjian(first.nilaiUjian.tanggalUjian.split('T')[0]);
+            }
         }
-
-        if (first.nilaiUjian?.ruangUjian) {
-            setRuangUjian(first.nilaiUjian.ruangUjian);
+        if (!defaults.hasSavedRuangUjian) {
+            if (first.nilaiUjian?.ruangUjian) {
+                setRuangUjian(first.nilaiUjian.ruangUjian);
+            }
         }
 
         return () => {
             cancelled = true;
         };
-    }, [isOpen, items, settings]);
+    }, [isOpen, items, settings, defaults]);
 
     if (!isOpen || items.length === 0) return null;
 
@@ -134,13 +139,17 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                 ...settings,
                 psbConfig: {
                     ...settings.psbConfig,
+                    examCardPaperSizeDefault: paperSize,
+                    examCardScaleModeDefault: scaleMode,
                     examCardTempatDefault: tempatKartu.trim(),
                     examCardTanggalDefault: tanggalKartu,
                     examCardColorModeDefault: colorMode,
                     examCardTataTertibDefault: tataTertib.trim() || DEFAULT_PSB_EXAM_CARD_RULES,
+                    examCardTanggalUjianDefault: tanggalUjian,
+                    examCardRuangUjianDefault: ruangUjian.trim(),
                 },
             });
-            showToast('Pengaturan tempat, tanggal, mode warna & tata tertib kartu ujian disimpan sebagai default.', 'success');
+            showToast('Pengaturan ukuran kertas, zoom, tanggal, ruang ujian, tempat TTD, mode warna & tata tertib disimpan sebagai default.', 'success');
         } catch (err: any) {
             showToast(err?.message || 'Gagal menyimpan pengaturan default kartu ujian PSB.', 'error');
         } finally {
@@ -216,6 +225,37 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                     {items.length} Peserta Terpilih
                                 </span>
                             )}
+                            {/* Ukuran Kertas & Skala Vektor */}
+                            <div className="flex items-center gap-1.5 bg-white border border-teal-200 rounded-lg px-2.5 py-1.5 shadow-2xs">
+                                <i className="bi bi-file-earmark-medical text-teal-700"></i>
+                                <select
+                                    value={paperSize}
+                                    onChange={e => setPaperSize(e.target.value as PsbExamCardPaperSize)}
+                                    className="font-bold text-xs text-slate-800 bg-transparent outline-none cursor-pointer"
+                                    title="Ukuran Kertas Cetak Kartu Ujian"
+                                >
+                                    <option value="A4">Kertas A4</option>
+                                    <option value="F4">Kertas F4</option>
+                                    <option value="A5">Kertas A5</option>
+                                </select>
+                                <span className="text-slate-300">|</span>
+                                <i className="bi bi-aspect-ratio text-indigo-600"></i>
+                                <select
+                                    value={scaleMode}
+                                    onChange={e => setScaleMode(e.target.value as PsbPrintScaleMode)}
+                                    className="font-bold text-xs text-indigo-950 bg-transparent outline-none cursor-pointer"
+                                    title="Mode Skala / Zoom Vektor Cetak"
+                                >
+                                    <option value="fit_1_page">Fit 1 Halaman</option>
+                                    <option value="auto">100% (Otomatis)</option>
+                                    <option value="95">Skala 95%</option>
+                                    <option value="90">Skala 90%</option>
+                                    <option value="85">Skala 85%</option>
+                                    <option value="80">Skala 80%</option>
+                                    <option value="75">Skala 75%</option>
+                                </select>
+                            </div>
+
                             <div className="flex items-center gap-1.5">
                                 <label className="font-semibold text-gray-700">Tgl Ujian:</label>
                                 <input

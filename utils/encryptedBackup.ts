@@ -5,6 +5,12 @@ export const MIN_BACKUP_KDF_ITERATIONS = 210000;
 export const MAX_BACKUP_KDF_ITERATIONS = 5_000_000;
 const BACKUP_AAD = 'esantri-backup-v1';
 
+import {
+    bytesToBase64Chunked,
+    encodeJsonPartsToUint8Array,
+    serializeObjectToJsonParts,
+} from './chunkedJson';
+
 export interface EncryptedBackupEnvelope {
     format: typeof ENCRYPTED_BACKUP_FORMAT;
     version: typeof ENCRYPTED_BACKUP_VERSION;
@@ -19,12 +25,7 @@ export interface EncryptedBackupEnvelope {
 }
 
 const bytesToBase64 = (bytes: Uint8Array): string => {
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-    }
-    return btoa(binary);
+    return bytesToBase64Chunked(bytes, { contextLabel: 'File cadangan terenkripsi' });
 };
 
 const base64ToBytes = (b64: string): Uint8Array => {
@@ -93,7 +94,9 @@ export const encryptBackupPayload = async (
     crypto.getRandomValues(iv);
 
     const key = await deriveAesGcmKey(password, salt, ENCRYPTED_BACKUP_ITERATIONS, ['encrypt']);
-    const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+    const encodedPlaintext = encodeJsonPartsToUint8Array(serializeObjectToJsonParts(payload));
+    const plaintext = new Uint8Array(encodedPlaintext.byteLength);
+    plaintext.set(encodedPlaintext);
     const aad = new TextEncoder().encode(BACKUP_AAD);
 
     const encryptedBuf = await crypto.subtle.encrypt(

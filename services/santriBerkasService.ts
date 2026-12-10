@@ -2026,3 +2026,242 @@ export async function openPsbBerkasPreviewSafe(
     throw new Error('Format tautan berkas tidak valid atau tidak aman untuk dibuka.');
 }
 
+export const DEFAULT_BERKAS_JENIS_LABELS: Record<SantriBerkasJenis, string> = {
+    kk: 'Kartu Keluarga (KK)',
+    akta: 'Akta Kelahiran',
+    ijazah: 'Ijazah / SKL',
+    foto: 'Pas Foto Santri',
+    lainnya: 'Berkas Pendukung',
+};
+
+export interface SaveUploadedSantriBerkasOptions {
+    santriId: number;
+    file: Blob | File;
+    fileName?: string;
+    jenis: SantriBerkasJenis;
+    fieldLabel?: string;
+    fieldId?: string;
+    replaceBerkasId?: number;
+    settings: PondokSettings;
+    currentUser?: User | null;
+    simpanAsliTanpaKompresi?: boolean;
+    canvasCompressor?: ImageBlobCompressor;
+}
+
+export async function saveUploadedSantriBerkas(
+    options: SaveUploadedSantriBerkasOptions
+): Promise<SantriBerkas> {
+    assertCanAccessSantriBerkas(
+        options.currentUser,
+        options.replaceBerkasId !== undefined ? 'mengganti berkas santri' : 'mengunggah berkas santri'
+    );
+    if (!options.santriId || options.santriId <= 0) {
+        throw new Error('ID santri tidak valid untuk menyimpan berkas.');
+    }
+
+    await requestPersistentStorageOnce();
+
+    const rawBuffer = await options.file.arrayBuffer();
+    const rawBytes = new Uint8Array(rawBuffer);
+    const fallbackExt = options.file.type === 'application/pdf' ? '.pdf' : '.jpg';
+    const rawName =
+        (options.fileName || (options.file instanceof File ? options.file.name : '') || '').trim() ||
+        `berkas_${options.jenis}${fallbackExt}`;
+    const { mime: validatedMime } = validateFetchedBerkasBytes(rawBytes, options.file.type, rawName);
+    if (!PSB_BERKAS_ALLOWED_MIMES.has(validatedMime)) {
+        throw new Error(`Tipe berkas "${validatedMime}" tidak diizinkan. Gunakan PDF, JPG, PNG, atau WEBP.`);
+    }
+
+    const sourceBlob = new Blob([rawBuffer], { type: validatedMime });
+    const processed = await processFetchedBerkas(
+        {
+            blob: sourceBlob,
+            mime: validatedMime,
+            name: rawName,
+            sumber: 'lokal',
+        },
+        {
+            simpanAsliTanpaKompresi: Boolean(options.simpanAsliTanpaKompresi),
+            canvasCompressor: options.canvasCompressor,
+        }
+    );
+
+    await ensureDeviceVaultHydrated();
+    const e2eeCfg = options.settings.e2eeConfig;
+    const isE2eeActive = Boolean(e2eeCfg?.enabled);
+    if (isE2eeActive && !isDeviceUnlockedForConfig(e2eeCfg)) {
+        throw new Error(
+            'E2EE_LOCKED: Buka Master Password di Pengaturan > Keamanan E2EE terlebih dahulu sebelum menyimpan berkas.'
+        );
+    }
+
+    const actor = options.currentUser?.username || options.currentUser?.fullName || 'Admin';
+    const nowTs = Date.now();
+    const nowIso = new Date(nowTs).toISOString();
+
+    if (options.replaceBerkasId !== undefined) {
+        const existing = await db.santriBerkas.get(options.replaceBerkasId);
+        if (!existing || existing.id === undefined) {
+            throw new Error('Data berkas yang akan diganti tidak ditemukan.');
+        }
+        if (existing.santriId !== undefined && existing.santriId !== options.santriId) {
+            throw new Error('Berkas yang dipilih bukan milik santri ini.');
+        }
+
+        const docKey =
+            existing.pendaftarId !== undefined
+                ? `${existing.pendaftarId}:${existing.fieldId}`
+                : String(existing.id);
+
+        let blobToStore: Blob = processed.blob;
+        let terenkripsi = false;
+        let encryptionMeta: SantriBerkas['encryptionMeta'] = undefined;
+        if (isE2eeActive && e2eeCfg) {
+            const enc = await encryptLocalBerkasBlob(processed.blob, e2eeCfg, {
+                context: BERKAS_LOCAL_E2EE_CONTEXT,
+                docId: docKey,
+            });
+            blobToStore = enc.encryptedBlob;
+            terenkripsi = true;
+            encryptionMeta = enc.encryptionMeta;
+        }
+
+        const updatedRow: SantriBerkas = {
+            ...existing,
+            santriId: existing.santriId ?? options.santriId,
+            fieldLabel: (options.fieldLabel || '').trim() || existing.fieldLabel,
+            namaBerkas: processed.name,
+            mime: processed.mime,
+            ukuran: processed.ukuran,
+            sha256: processed.sha256,
+            sumberSha256: processed.sumberSha256,
+            blob: blobToStore,
+            sumber: 'lokal',
+            sumberRef: '',
+            statusUnduh: 'tersimpan',
+            pesanError: undefined,
+            cloudDeletedAt: undefined,
+            terenkripsi,
+            encryptionMeta,
+            asliTanpaKompresi: processed.asliTanpaKompresi,
+            createdAt: existing.createdAt || nowIso,
+            lastModified: nowTs,
+        };
+
+        await db.santriBerkas.put(updatedRow);
+        await logActivity(
+            'UPDATE',
+            'santriBerkas',
+            existing.id,
+            {
+                sha256: existing.sha256,
+                namaBerkas: existing.namaBerkas,
+                sumber: existing.sumber,
+            },
+            {
+                action: 'ganti_berkas_lokal',
+                santriId: options.santriId,
+                pendaftarId: existing.pendaftarId,
+                fieldId: existing.fieldId,
+                sha256: processed.sha256,
+                namaBerkas: processed.name,
+            },
+            actor
+        );
+        return updatedRow;
+    }
+
+    const existingRows = await db.santriBerkas.where('santriId').equals(options.santriId).toArray();
+    const usedFieldIds = new Set(existingRows.map((r) => r.fieldId));
+    const baseFieldId = (options.fieldId || '').trim() || `upload_${options.jenis}`;
+    let resolvedFieldId = baseFieldId;
+    let suffix = 2;
+    while (usedFieldIds.has(resolvedFieldId)) {
+        resolvedFieldId = `${baseFieldId}_${suffix++}`;
+    }
+
+    const resolvedLabel =
+        (options.fieldLabel || '').trim() ||
+        DEFAULT_BERKAS_JENIS_LABELS[options.jenis] ||
+        'Berkas Pendukung';
+
+    const targetId = await db.santriBerkas.add({
+        santriId: options.santriId,
+        jenis: options.jenis,
+        fieldId: resolvedFieldId,
+        fieldLabel: resolvedLabel,
+        namaBerkas: processed.name,
+        mime: processed.mime,
+        ukuran: processed.ukuran,
+        sha256: processed.sha256,
+        sumberSha256: processed.sumberSha256,
+        sumber: 'lokal',
+        sumberRef: '',
+        statusUnduh: 'cloud',
+        terenkripsi: false,
+        asliTanpaKompresi: processed.asliTanpaKompresi,
+        createdAt: nowIso,
+        lastModified: nowTs,
+    });
+
+    try {
+        let blobToStore: Blob = processed.blob;
+        let terenkripsi = false;
+        let encryptionMeta: SantriBerkas['encryptionMeta'] = undefined;
+        if (isE2eeActive && e2eeCfg) {
+            const enc = await encryptLocalBerkasBlob(processed.blob, e2eeCfg, {
+                context: BERKAS_LOCAL_E2EE_CONTEXT,
+                docId: String(targetId),
+            });
+            blobToStore = enc.encryptedBlob;
+            terenkripsi = true;
+            encryptionMeta = enc.encryptionMeta;
+        }
+
+        const savedRow: SantriBerkas = {
+            id: targetId,
+            santriId: options.santriId,
+            jenis: options.jenis,
+            fieldId: resolvedFieldId,
+            fieldLabel: resolvedLabel,
+            namaBerkas: processed.name,
+            mime: processed.mime,
+            ukuran: processed.ukuran,
+            sha256: processed.sha256,
+            sumberSha256: processed.sumberSha256,
+            blob: blobToStore,
+            sumber: 'lokal',
+            sumberRef: '',
+            statusUnduh: 'tersimpan',
+            pesanError: undefined,
+            terenkripsi,
+            encryptionMeta,
+            asliTanpaKompresi: processed.asliTanpaKompresi,
+            createdAt: nowIso,
+            lastModified: Date.now(),
+        };
+
+        await db.santriBerkas.put(savedRow);
+        await logActivity(
+            'INSERT',
+            'santriBerkas',
+            targetId,
+            null,
+            {
+                action: 'upload_berkas_lokal',
+                santriId: options.santriId,
+                jenis: options.jenis,
+                fieldId: resolvedFieldId,
+                fieldLabel: resolvedLabel,
+                sha256: processed.sha256,
+            },
+            actor
+        );
+        return savedRow;
+    } catch (err) {
+        await db.santriBerkas.delete(targetId);
+        throw err;
+    }
+}
+
+

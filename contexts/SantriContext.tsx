@@ -28,7 +28,7 @@ interface SantriContextType {
   santriFilters: SantriFilters;
   setSantriFilters: React.Dispatch<React.SetStateAction<SantriFilters>>;
 
-  onAddSantri: (data: Omit<Santri, 'id'>) => Promise<void>;
+  onAddSantri: (data: Omit<Santri, 'id'>) => Promise<number>;
   onUpdateSantri: (data: Santri) => Promise<void>;
   onDeleteSantri: (id: number) => Promise<void>;
   onBulkUpdateSantri: (data: Santri[]) => Promise<void>;
@@ -90,6 +90,7 @@ export const SantriProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const newSantri = addTimestamp({ ...data, id }) as Santri;
     await db.santri.put(newSantri);
     await logActivity('INSERT', 'santri', id, null, newSantri);
+    return id;
   }, []);
 
   const onUpdateSantri = useCallback(async (data: Santri) => {

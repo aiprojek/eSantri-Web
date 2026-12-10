@@ -34,6 +34,7 @@ import {
 import { MasterVersionConflictError } from '../services/syncProviders/types';
 import { formatRupiah } from '../utils/formatters';
 import { UnifiedSyncStatusPanel } from './sync/UnifiedSyncStatusPanel';
+import { StokRepairModal } from './koperasi/StokRepairModal';
 import {
     clearFirebaseSyncNotices,
     ESANTRI_FB_ROLE_STATE_EVENT,
@@ -134,6 +135,7 @@ export const AdminSyncDashboard: React.FC = () => {
     const [isRepairModalOpen, setIsRepairModalOpen] = useState(false);
     const [selectedRepairIds, setSelectedRepairIds] = useState<number[]>([]);
     const [isRepairingSaldo, setIsRepairingSaldo] = useState(false);
+    const [isRepairStokModalOpen, setIsRepairStokModalOpen] = useState(false);
 
     const config = settings.cloudSyncConfig;
 
@@ -857,9 +859,21 @@ export const AdminSyncDashboard: React.FC = () => {
             isLocalDbEmpty={Boolean(localSummaryStats?.isLocalDbEmpty)}
             onClearNotices={() => clearFirebaseSyncNotices()}
             onOpenRepairSaldo={openRepairSaldoModal}
+            onOpenRepairStok={() => setIsRepairStokModalOpen(true)}
             onRunLedgerAudit={() => {
                 void runPostSyncLedgerAudit().catch(() => undefined);
             }}
+        />
+    );
+
+    const renderRepairStokModal = () => (
+        <StokRepairModal
+            isOpen={isRepairStokModalOpen}
+            onClose={() => setIsRepairStokModalOpen(false)}
+            onSuccess={() => {
+                void runPostSyncLedgerAudit().catch(() => undefined);
+            }}
+            actorName={currentUser?.fullName || currentUser?.username || 'Admin'}
         />
     );
 
@@ -1188,6 +1202,7 @@ export const AdminSyncDashboard: React.FC = () => {
                 </SectionCard>
 
                 {renderRepairModal()}
+                {renderRepairStokModal()}
             </div>
         );
     }
@@ -1498,6 +1513,7 @@ export const AdminSyncDashboard: React.FC = () => {
                         </div>
                     </div>
                 )}
+                {renderRepairStokModal()}
             </div>
         );
     }
@@ -2137,6 +2153,7 @@ export const AdminSyncDashboard: React.FC = () => {
                     </div>
                 </div>
             )}
+            {renderRepairStokModal()}
         </div>
     );
 };

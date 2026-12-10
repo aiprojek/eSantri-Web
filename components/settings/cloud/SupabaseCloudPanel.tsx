@@ -4,6 +4,7 @@ import { SensitiveInput } from './SensitiveInput';
 import { useAppContext } from '../../../AppContext';
 import {
     CURRENT_SYNC_SUPABASE_SCHEMA_VERSION,
+    SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL,
     SYNC_SUPABASE_SQL_SETUP,
 } from '../../../services/syncSupabaseScripts';
 import {
@@ -55,7 +56,12 @@ export const SupabaseCloudPanel: React.FC<SupabaseCloudPanelProps> = ({
     const isConfigured = Boolean(effectiveUrl && effectiveAnonKey && !hasSecretKeyError);
 
     const [copiedSql, setCopiedSql] = useState(false);
+    const [copiedMigrationSql, setCopiedMigrationSql] = useState(false);
     const [isTesting, setIsTesting] = useState(false);
+    const [allowlistError, setAllowlistError] = useState<{
+        userId?: string;
+        message: string;
+    } | null>(null);
     const [testResult, setTestResult] = useState<{
         ok: boolean;
         schemaVersion?: number | null;
@@ -143,6 +149,13 @@ export const SupabaseCloudPanel: React.FC<SupabaseCloudPanelProps> = ({
         setCopiedSql(true);
         showToast('Skema SQL Supabase berhasil disalin ke clipboard!', 'success');
         setTimeout(() => setCopiedSql(false), 2500);
+    };
+
+    const handleCopyMigrationSql = () => {
+        navigator.clipboard.writeText(SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL);
+        setCopiedMigrationSql(true);
+        showToast('Skrip Migrasi SQL Supabase (v1 -> v2) disalin ke clipboard!', 'success');
+        setTimeout(() => setCopiedMigrationSql(false), 2500);
     };
 
     const handleTestConnection = async () => {
@@ -292,6 +305,7 @@ export const SupabaseCloudPanel: React.FC<SupabaseCloudPanelProps> = ({
             return;
         }
         setIsBootstrapping(true);
+        setAllowlistError(null);
         try {
             const adapter = buildAdapter();
             const res = await adapter.bootstrapTenant(bootstrapLabel.trim() || undefined);
@@ -301,7 +315,16 @@ export const SupabaseCloudPanel: React.FC<SupabaseCloudPanelProps> = ({
             showToast(`Tenant "${res.tenantId}" berhasil diinisialisasi dengan Anda sebagai Owner!`, 'success');
             await handleRefreshMembers();
         } catch (err) {
-            showToast(`Gagal inisialisasi tenant owner: ${(err as Error).message}`, 'error');
+            const rawMsg = (err as Error)?.message || '';
+            if (rawMsg.includes('NOT_ALLOWED_TO_CREATE_TENANT')) {
+                setAllowlistError({
+                    userId: authSession.userId,
+                    message: rawMsg,
+                });
+                showToast('Akun Anda belum terdaftar di allowlist pemilik tenant (public.esantri_tenant_owners).', 'error');
+            } else {
+                showToast(`Gagal inisialisasi tenant owner: ${rawMsg}`, 'error');
+            }
         } finally {
             setIsBootstrapping(false);
         }
@@ -442,13 +465,33 @@ export const SupabaseCloudPanel: React.FC<SupabaseCloudPanelProps> = ({
                 {testResult?.isOutdated && (
                     <div className="rounded-xl border-2 border-amber-400 bg-amber-50 p-3.5 text-xs text-amber-950 flex items-start gap-2.5">
                         <i className="bi bi-exclamation-triangle-fill text-amber-600 text-base shrink-0 mt-0.5"></i>
-                        <div>
+                        <div className="space-y-2 flex-1">
                             <div className="font-bold text-amber-900">
                                 Skema SQL Supabase Belum Terpasang atau Versi Lama!
                             </div>
-                            <p className="text-[11px] mt-0.5 leading-relaxed">
-                                {testResult.message} Klik tombol <strong>&ldquo;1. Salin Skema SQL Supabase&rdquo;</strong> di bawah lalu jalankan di <em>Supabase Dashboard &gt; SQL Editor</em>.
+                            <p className="text-[11px] leading-relaxed">
+                                {testResult.message}
                             </p>
+                            <div className="flex flex-wrap gap-2 pt-1">
+                                {testResult.schemaVersion === 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={handleCopyMigrationSql}
+                                        className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-xs transition-colors"
+                                    >
+                                        <i className={`bi ${copiedMigrationSql ? 'bi-check2-all' : 'bi-clipboard'}`}></i>
+                                        {copiedMigrationSql ? 'Migrasi SQL v1->v2 Tersalin!' : 'Salin Skrip Migrasi (v1 -> v2)'}
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={handleCopySql}
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-xs transition-colors"
+                                >
+                                    <i className={`bi ${copiedSql ? 'bi-check2-all' : 'bi-clipboard'}`}></i>
+                                    {copiedSql ? 'SQL Lengkap Tersalin!' : `Salin Skema Lengkap (v${CURRENT_SYNC_SUPABASE_SCHEMA_VERSION})`}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 )}
@@ -609,22 +652,54 @@ export const SupabaseCloudPanel: React.FC<SupabaseCloudPanelProps> = ({
 
                             {/* Bootstrap Owner */}
                             {!isOwner && (
-                                <div className="pt-2 border-t border-emerald-200/80 flex flex-col sm:flex-row sm:items-center gap-2">
-                                    <input
-                                        type="text"
-                                        value={bootstrapLabel}
-                                        onChange={(e) => setBootstrapLabel(e.target.value)}
-                                        placeholder="Label perangkat Owner (mis: Admin Pusat)"
-                                        className="app-input text-xs flex-1"
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => { void handleBootstrapOwner(); }}
-                                        disabled={isBootstrapping}
-                                        className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold whitespace-nowrap disabled:opacity-50"
-                                    >
-                                        {isBootstrapping ? 'Memproses...' : 'Inisialisasi Tenant Sebagai Pemilik (Owner)'}
-                                    </button>
+                                <div className="pt-2 border-t border-emerald-200/80 space-y-3">
+                                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                                        <input
+                                            type="text"
+                                            value={bootstrapLabel}
+                                            onChange={(e) => setBootstrapLabel(e.target.value)}
+                                            placeholder="Label perangkat Owner (mis: Admin Pusat)"
+                                            className="app-input text-xs flex-1"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => { void handleBootstrapOwner(); }}
+                                            disabled={isBootstrapping}
+                                            className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold whitespace-nowrap disabled:opacity-50"
+                                        >
+                                            {isBootstrapping ? 'Memproses...' : 'Inisialisasi Tenant Sebagai Pemilik (Owner)'}
+                                        </button>
+                                    </div>
+
+                                    {allowlistError && (
+                                        <div className="rounded-xl border-2 border-red-400 bg-red-50 p-3.5 text-xs text-red-950 space-y-2">
+                                            <div className="font-bold flex items-center gap-2 text-red-900">
+                                                <i className="bi bi-shield-x text-red-600 text-base shrink-0"></i>
+                                                Izin Membuat Tenant Ditolak (NOT_ALLOWED_TO_CREATE_TENANT)
+                                            </div>
+                                            <p className="text-[11px] leading-relaxed">
+                                                Akun Anda (<code>{allowlistError.userId || authSession?.userId}</code>) belum terdaftar di allowlist pemilik tenant (<code>public.esantri_tenant_owners</code>). Ini mencegah pengambilalihan tenant atau penghabisan kuota saat pendaftaran Supabase Auth dibuka.
+                                            </p>
+                                            <div className="bg-red-950/10 rounded-lg p-2 font-mono text-[11px] text-red-950 select-all break-all">
+                                                INSERT INTO public.esantri_tenant_owners (user_id) VALUES (&apos;{allowlistError.userId || authSession?.userId}&apos;);
+                                            </div>
+                                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                                                <span className="text-red-800">
+                                                    Jalankan SQL di atas di <strong>Supabase Dashboard &gt; SQL Editor</strong>. Peringatan: Matikan opsi <em>&ldquo;Allow new users to sign up&rdquo;</em> di Auth Settings bila pendaftaran bebas tidak diperlukan.
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        navigator.clipboard.writeText(`INSERT INTO public.esantri_tenant_owners (user_id) VALUES ('${allowlistError.userId || authSession?.userId}');`);
+                                                        showToast('Perintah SQL pendaftaran allowlist disalin!', 'success');
+                                                    }}
+                                                    className="px-2.5 py-1 bg-red-700 text-white font-bold rounded-lg hover:bg-red-800 transition-colors"
+                                                >
+                                                    Salin SQL Pendaftaran
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>

@@ -635,6 +635,8 @@ export interface PsbConfig {
     kotaSuratPsb?: string;
     nomorSuratPengumumanPsb?: string;
     formatNomorSuratPsb?: 'hybrid' | 'panitia' | 'tu';
+    printTempatTtdDefault?: string;
+    printColorModeDefault?: 'color' | 'bw';
     archives?: PsbArchiveRecord[];
 }
 
@@ -988,6 +990,29 @@ export interface PondokSettings {
     tempatSyahadahDefault?: string;
     formatTanggalSyahadahDefault?: 'masehi' | 'hijriah_masehi' | 'hijriah';
     manualHijriSyahadahDefault?: string;
+
+    cardPrintDefaults?: {
+        cardDesign?: string;
+        cardColorMode?: 'color' | 'bw';
+        cardWidth?: number;
+        cardHeight?: number;
+        cardFields?: string[];
+        cardShowQRCode?: boolean;
+        cardQRPlacement?: 'replace_photo' | 'with_photo';
+        cardValidityMode?: 'date' | 'forever' | 'none';
+        cardValidUntil?: string;
+        cardBacksideLayout?: 'none' | 'side-by-side' | 'separate';
+        cardRulesTitle?: string;
+        cardRules?: string;
+        cardRulesFontSize?: 'auto' | 'small' | 'normal' | 'large';
+        cardRulesCustomColor?: string;
+        cardShowQuote?: boolean;
+        cardCustomQuote?: string;
+        cardPrintPlace?: string;
+        cardPrintDate?: string;
+        cardSignatoryTitle?: string;
+        cardSignatoryId?: string;
+    };
 
     perpusConfig?: PerpusConfig;
     koperasiSettings?: KoperasiSettingsConfig;

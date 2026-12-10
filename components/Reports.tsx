@@ -124,7 +124,7 @@ const Reports: React.FC = () => {
   const availableAcademicYears = useMemo(() => getAcademicYearOptions(settings), [settings]);
 
   // -- Hooks for Logic --
-  const reportConfig = useReportConfig(filteredSantri, santriList, defaultAcademicYear);
+  const reportConfig = useReportConfig(filteredSantri, santriList, defaultAcademicYear, settings);
   const { generateReport, paperDimensions, marginValues, resetGuidanceFlag } = useReportGenerator(settings);
 
   useEffect(() => {

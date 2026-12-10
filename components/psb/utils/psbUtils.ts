@@ -78,6 +78,9 @@ export const resolveCustomFieldLabel = (
 ): string => {
     if (!rawKey) return 'Data Tambahan';
     const trimmed = String(rawKey).trim();
+    if (trimmed.startsWith('__')) {
+        return trimmed;
+    }
 
     if (/^docs(\[\])?$/i.test(trimmed)) {
         return 'Checklist Berkas Persyaratan';
@@ -650,6 +653,9 @@ export const healPendaftarRecordWithDetails = (
     const allConfiguredFields = getAllConfiguredCustomFields(settings, healed.jenjangId);
 
     for (const key of Object.keys(customObj)) {
+        if (key.startsWith('__')) {
+            continue;
+        }
         let val = customObj[key];
         if (Array.isArray(val)) {
             val = val.filter(Boolean).join(', ');

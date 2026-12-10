@@ -1,4 +1,5 @@
 import { E2eeConfig, E2eeModuleToggles, PondokSettings } from '../types';
+import { bytesToBase64Chunked } from '../utils/chunkedJson';
 
 export const E2EE_DEVICE_VAULT_STORAGE_KEY = 'esantri_e2ee_device_vault_v1';
 export const E2EE_DEVICE_VAULT_V2_STORAGE_KEY = 'esantri_e2ee_device_vault_v2';
@@ -67,13 +68,7 @@ const assertWebCrypto = () => {
 };
 
 export const bytesToBase64 = (bytes: Uint8Array): string => {
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-        const chunk = bytes.subarray(i, i + chunkSize);
-        binary += String.fromCharCode(...chunk);
-    }
-    return btoa(binary);
+    return bytesToBase64Chunked(bytes, { contextLabel: 'Paket enkripsi E2EE' });
 };
 
 export const base64ToBytes = (b64: string): Uint8Array => {

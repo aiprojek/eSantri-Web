@@ -1,6 +1,6 @@
 
 import { useState, useMemo, useCallback } from 'react';
-import { ReportType, Santri } from '../types';
+import { PondokSettings, ReportType, Santri } from '../types';
 import { deriveAcademicYearLabel } from '../utils/academicYear';
 
 const defaultIzinKetentuan = "1. Formulir ini wajib dibawa dan disimpan oleh santri selama masa izin.\n" +
@@ -8,6 +8,9 @@ const defaultIzinKetentuan = "1. Formulir ini wajib dibawa dan disimpan oleh san
     "3. Keterlambatan kembali tanpa udzur syar'i akan dikenakan sanksi sesuai peraturan yang berlaku.\n" +
     "4. Selama di luar pondok, santri wajib menjaga nama baik diri, keluarga, dan almamater.\n" +
     "5. Formulir ini harus diserahkan kembali kepada Bagian Keamanan saat tiba di pondok.";
+
+const DEFAULT_CARD_RULES_TITLE = 'Tata Tertib dan Ketentuan Kartu Santri';
+const DEFAULT_CARD_FIELDS = ['foto', 'namaLengkap', 'nis', 'jenjang', 'kelas', 'rombel', 'ttl', 'alamat', 'ayahWali'];
 
 const predefinedCardThemes = {
     'Biru': '#1e40af',
@@ -18,8 +21,11 @@ const predefinedCardThemes = {
 export const useReportConfig = (
     filteredSantri: Santri[],
     santriList: Santri[],
-    defaultAcademicYear: string = deriveAcademicYearLabel()
+    defaultAcademicYear: string = deriveAcademicYearLabel(),
+    settings?: PondokSettings
 ) => {
+    const cardDefaults = settings?.cardPrintDefaults;
+    const fallbackCardPlace = settings?.kabupatenKota?.trim() || settings?.alamat?.split(',')[0]?.trim() || '';
     const [activeReport, setActiveReport] = useState<ReportType | null>(null);
     const [paperSize, setPaperSize] = useState('A4');
     const [margin, setMargin] = useState('normal');
@@ -53,33 +59,36 @@ export const useReportConfig = (
     const [mutasiEndDate, setMutasiEndDate] = useState<string>(new Date().toISOString().split('T')[0]);
     
     // Card Configs
-    const [cardDesign, setCardDesign] = useState<string>('classic'); // 'classic', 'modern', 'vertical', 'dark', 'ceria'
-    const [cardTheme, setCardTheme] = useState<string>(predefinedCardThemes['Biru']);
-    const [cardValidityMode, setCardValidityMode] = useState<'date' | 'forever' | 'none'>('date');
-    const [cardValidUntil, setCardValidUntil] = useState<string>('2028-07-31');
-    const [cardFields, setCardFields] = useState<string[]>(['foto', 'namaLengkap', 'nis', 'jenjang', 'kelas', 'rombel', 'ttl', 'alamat', 'ayahWali']);
-    const [cardWidth, setCardWidth] = useState<number>(8.56);
-    const [cardHeight, setCardHeight] = useState<number>(5.398);
-    const [cardBacksideLayout, setCardBacksideLayout] = useState<'none' | 'side-by-side' | 'separate'>('side-by-side');
-    const [cardPrintMode, setCardPrintMode] = useState<'all' | 'selected'>('all');
-    const [selectedCardSantriIds, setSelectedCardSantriIds] = useState<number[]>([]);
-    const [cardSignatoryTitle, setCardSignatoryTitle] = useState<string>('Mudir Marhalah');
-    const [cardSignatoryId, setCardSignatoryId] = useState<string>('');
-    const [cardShowQRCode, setCardShowQRCode] = useState<boolean>(false);
-    const [cardQRCodeType, setCardQRCodeType] = useState<'qr' | 'barcode' | 'both'>('qr');
-    const [cardQRPlacement, setCardQRPlacement] = useState<'replace_photo' | 'with_photo'>('with_photo');
-    const [cardRulesFontSize, setCardRulesFontSize] = useState<'auto' | 'small' | 'normal' | 'large'>('auto');
-    const [cardRulesCustomColor, setCardRulesCustomColor] = useState<string>('');
-    const [cardShowQuote, setCardShowQuote] = useState<boolean>(true);
-    const [cardCustomQuote, setCardCustomQuote] = useState<string>('');
-    
     const defaultCardRules = `Kartu ini adalah tanda pengenal resmi santri {NamaPonpes}.
 Santri wajib membawa kartu ini selama berada di lingkungan pesantren atau saat mengikuti kegiatan resmi.
 Kartu ini tidak boleh dipindahtangankan kepada orang lain.
 Apabila kartu ini hilang atau rusak, santri wajib segera melapor kepada pengurus kesantrian untuk proses penggantian.
 Kartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaan, layanan kesehatan, dan transaksi koperasi.`;
 
-    const [cardRules, setCardRules] = useState<string>(defaultCardRules);
+    const [cardDesign, setCardDesign] = useState<string>(cardDefaults?.cardDesign || 'classic'); // 'classic', 'modern', 'vertical', 'dark', 'ceria'
+    const [cardColorMode, setCardColorMode] = useState<'color' | 'bw'>(cardDefaults?.cardColorMode || 'color');
+    const [cardTheme, setCardTheme] = useState<string>(predefinedCardThemes['Biru']);
+    const [cardValidityMode, setCardValidityMode] = useState<'date' | 'forever' | 'none'>(cardDefaults?.cardValidityMode || 'date');
+    const [cardValidUntil, setCardValidUntil] = useState<string>(cardDefaults?.cardValidUntil || '2028-07-31');
+    const [cardFields, setCardFields] = useState<string[]>(cardDefaults?.cardFields?.length ? cardDefaults.cardFields : DEFAULT_CARD_FIELDS);
+    const [cardWidth, setCardWidth] = useState<number>(cardDefaults?.cardWidth ?? 8.56);
+    const [cardHeight, setCardHeight] = useState<number>(cardDefaults?.cardHeight ?? 5.398);
+    const [cardBacksideLayout, setCardBacksideLayout] = useState<'none' | 'side-by-side' | 'separate'>(cardDefaults?.cardBacksideLayout || 'side-by-side');
+    const [cardPrintMode, setCardPrintMode] = useState<'all' | 'selected'>('all');
+    const [selectedCardSantriIds, setSelectedCardSantriIds] = useState<number[]>([]);
+    const [cardSignatoryTitle, setCardSignatoryTitle] = useState<string>(cardDefaults?.cardSignatoryTitle ?? 'Mudir Marhalah');
+    const [cardSignatoryId, setCardSignatoryId] = useState<string>(cardDefaults?.cardSignatoryId ?? '');
+    const [cardShowQRCode, setCardShowQRCode] = useState<boolean>(cardDefaults?.cardShowQRCode ?? false);
+    const [cardQRCodeType, setCardQRCodeType] = useState<'qr' | 'barcode' | 'both'>('qr');
+    const [cardQRPlacement, setCardQRPlacement] = useState<'replace_photo' | 'with_photo'>(cardDefaults?.cardQRPlacement || 'with_photo');
+    const [cardRulesFontSize, setCardRulesFontSize] = useState<'auto' | 'small' | 'normal' | 'large'>(cardDefaults?.cardRulesFontSize || 'auto');
+    const [cardRulesCustomColor, setCardRulesCustomColor] = useState<string>(cardDefaults?.cardRulesCustomColor ?? '');
+    const [cardShowQuote, setCardShowQuote] = useState<boolean>(cardDefaults?.cardShowQuote ?? true);
+    const [cardCustomQuote, setCardCustomQuote] = useState<string>(cardDefaults?.cardCustomQuote ?? '');
+    const [cardRulesTitle, setCardRulesTitle] = useState<string>(cardDefaults?.cardRulesTitle ?? DEFAULT_CARD_RULES_TITLE);
+    const [cardRules, setCardRules] = useState<string>(cardDefaults?.cardRules ?? defaultCardRules);
+    const [cardPrintPlace, setCardPrintPlace] = useState<string>(cardDefaults?.cardPrintPlace ?? fallbackCardPlace);
+    const [cardPrintDate, setCardPrintDate] = useState<string>(cardDefaults?.cardPrintDate || new Date().toISOString().split('T')[0]);
     const [agendaKedatangan, setAgendaKedatangan] = useState<string>('');
     const [semester, setSemester] = useState<'Ganjil' | 'Genap'>('Ganjil');
     const [tahunAjaran, setTahunAjaran] = useState<string>(defaultAcademicYear);
@@ -190,6 +199,31 @@ Kartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaa
     const isFinancialReport = activeReport === ReportType.LaporanArusKas || activeReport === ReportType.RekeningKoranSantri;
 
 
+    const resetCardDefaultsToFactory = useCallback(() => {
+        setCardDesign('classic');
+        setCardColorMode('color');
+        setCardTheme(predefinedCardThemes['Biru']);
+        setCardValidityMode('date');
+        setCardValidUntil('2028-07-31');
+        setCardFields(DEFAULT_CARD_FIELDS);
+        setCardWidth(8.56);
+        setCardHeight(5.398);
+        setCardBacksideLayout('side-by-side');
+        setCardSignatoryTitle('Mudir Marhalah');
+        setCardSignatoryId('');
+        setCardShowQRCode(false);
+        setCardQRCodeType('qr');
+        setCardQRPlacement('with_photo');
+        setCardRulesFontSize('auto');
+        setCardRulesCustomColor('');
+        setCardShowQuote(true);
+        setCardCustomQuote('');
+        setCardRulesTitle(DEFAULT_CARD_RULES_TITLE);
+        setCardRules(defaultCardRules);
+        setCardPrintPlace(fallbackCardPlace);
+        setCardPrintDate(new Date().toISOString().split('T')[0]);
+    }, [defaultCardRules, fallbackCardPlace]);
+
     const resetReportSpecificState = useCallback(() => {
         setSelectedMapelIds([]);
         setLabelPrintMode('all');
@@ -200,15 +234,25 @@ Kartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaa
         setSelectedCardSantriIds([]);
         setPembinaanPrintMode('all');
         setSelectedPembinaanSantriIds([]);
-        setCardDesign('classic');
+        setCardDesign(cardDefaults?.cardDesign || 'classic');
+        setCardColorMode(cardDefaults?.cardColorMode || 'color');
         setCardTheme(predefinedCardThemes['Biru']);
-        setCardValidityMode('date');
-        setCardSignatoryTitle('Mudir Marhalah');
-        setCardSignatoryId('');
-        setCardShowQRCode(false);
+        setCardValidityMode(cardDefaults?.cardValidityMode || 'date');
+        setCardValidUntil(cardDefaults?.cardValidUntil || '2028-07-31');
+        setCardSignatoryTitle(cardDefaults?.cardSignatoryTitle ?? 'Mudir Marhalah');
+        setCardSignatoryId(cardDefaults?.cardSignatoryId ?? '');
+        setCardShowQRCode(cardDefaults?.cardShowQRCode ?? false);
         setCardQRCodeType('qr');
-        setCardRulesFontSize('auto');
-        setCardRulesCustomColor('');
+        setCardQRPlacement(cardDefaults?.cardQRPlacement || 'with_photo');
+        setCardRulesFontSize(cardDefaults?.cardRulesFontSize || 'auto');
+        setCardRulesCustomColor(cardDefaults?.cardRulesCustomColor ?? '');
+        setCardShowQuote(cardDefaults?.cardShowQuote ?? true);
+        setCardCustomQuote(cardDefaults?.cardCustomQuote ?? '');
+        setCardRulesTitle(cardDefaults?.cardRulesTitle ?? DEFAULT_CARD_RULES_TITLE);
+        setCardRules(cardDefaults?.cardRules ?? defaultCardRules);
+        setCardPrintPlace(cardDefaults?.cardPrintPlace ?? fallbackCardPlace);
+        setCardPrintDate(cardDefaults?.cardPrintDate || new Date().toISOString().split('T')[0]);
+        setCardBacksideLayout(cardDefaults?.cardBacksideLayout || 'side-by-side');
         setUseHijriDate(false);
         setHijriDateMode('auto');
         setManualHijriDate('');
@@ -232,9 +276,9 @@ Kartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaa
         setJurnalEndDate(new Date().toISOString().split('T')[0]);
         setJurnalMapelFilter(null);
         setNilaiGuruFilter(null);
-        setCardFields(['foto', 'namaLengkap', 'nis', 'jenjang', 'rombel', 'ttl', 'alamat', 'ayahWali']);
-        setCardWidth(8.56);
-        setCardHeight(5.398);
+        setCardFields(cardDefaults?.cardFields?.length ? cardDefaults.cardFields : DEFAULT_CARD_FIELDS);
+        setCardWidth(cardDefaults?.cardWidth ?? 8.56);
+        setCardHeight(cardDefaults?.cardHeight ?? 5.398);
         setLabelWidth(6.4);
         setLabelHeight(3.2);
         setLabelFontSize(10);
@@ -248,7 +292,7 @@ Kartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaa
         setRombelSignatory2Title('Kepala Madrasah / Mudir');
         setRombelSignatory2Id('');
         setRombelOrientation('auto');
-    }, [defaultAcademicYear]);
+    }, [cardDefaults, defaultAcademicYear, defaultCardRules, fallbackCardPlace]);
 
     const canGenerate = useMemo(() => {
         if (!activeReport) return false;
@@ -334,6 +378,7 @@ Kartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaa
             mutasiStartDate, setMutasiStartDate,
             mutasiEndDate, setMutasiEndDate,
             cardDesign, setCardDesign,
+            cardColorMode, setCardColorMode,
             cardTheme, setCardTheme,
             cardValidityMode, setCardValidityMode,
             cardValidUntil, setCardValidUntil,
@@ -341,11 +386,14 @@ Kartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaa
             cardWidth, setCardWidth,
             cardHeight, setCardHeight,
             cardBacksideLayout, setCardBacksideLayout,
+            cardRulesTitle, setCardRulesTitle,
             cardRules, setCardRules,
             cardRulesFontSize, setCardRulesFontSize,
             cardRulesCustomColor, setCardRulesCustomColor,
             cardShowQuote, setCardShowQuote,
             cardCustomQuote, setCardCustomQuote,
+            cardPrintPlace, setCardPrintPlace,
+            cardPrintDate, setCardPrintDate,
             cardPrintMode, setCardPrintMode,
             selectedCardSantriIds, setSelectedCardSantriIds,
             cardSignatoryTitle, setCardSignatoryTitle,
@@ -353,6 +401,7 @@ Kartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaa
             cardShowQRCode, setCardShowQRCode,
             cardQRCodeType, setCardQRCodeType,
             cardQRPlacement, setCardQRPlacement,
+            resetCardDefaultsToFactory,
             agendaKedatangan, setAgendaKedatangan,
             semester, setSemester,
             tahunAjaran, setTahunAjaran,

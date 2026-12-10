@@ -419,7 +419,15 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
             }
             return;
         }
-        await downloadBackup();
+        setIsDownloadingBackup(true);
+        try {
+            await downloadBackup();
+            showToast('Cadangan JSON berhasil diunduh.', 'success');
+        } catch (err) {
+            showToast((err as Error)?.message || 'Gagal membuat file cadangan.', 'error');
+        } finally {
+            setIsDownloadingBackup(false);
+        }
     };
 
     const proceedWithParsedBackup = (data: unknown) => {

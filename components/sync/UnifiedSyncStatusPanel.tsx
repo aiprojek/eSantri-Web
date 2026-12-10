@@ -25,6 +25,7 @@ export interface UnifiedSyncStatusPanelProps {
     isLocalDbEmpty?: boolean;
     onClearNotices?: () => void;
     onOpenRepairSaldo?: () => void;
+    onOpenRepairStok?: () => void;
     onRunLedgerAudit?: () => void;
 }
 
@@ -54,6 +55,7 @@ export const UnifiedSyncStatusPanel: React.FC<UnifiedSyncStatusPanelProps> = ({
     isLocalDbEmpty,
     onClearNotices,
     onOpenRepairSaldo,
+    onOpenRepairStok,
     onRunLedgerAudit,
 }) => {
     const [showNoticeDetails, setShowNoticeDetails] = useState(false);
@@ -301,25 +303,37 @@ export const UnifiedSyncStatusPanel: React.FC<UnifiedSyncStatusPanelProps> = ({
                                   ? `${ledgerReport.saldo.checkedCount} saldo · ${ledgerReport.stok.checkedCount} produk`
                                   : `${repairableSaldoCount + unreconcilableSaldoCount} saldo, ${stokDiscrepancyCount} stok`}
                         </span>
-                        {repairableSaldoCount > 0 && onOpenRepairSaldo ? (
-                            <button
-                                type="button"
-                                onClick={onOpenRepairSaldo}
-                                className="text-rose-700 font-semibold hover:underline shrink-0"
-                            >
-                                Perbaiki
-                            </button>
-                        ) : (
-                            onRunLedgerAudit && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            {repairableSaldoCount > 0 && onOpenRepairSaldo && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenRepairSaldo}
+                                    className="text-rose-700 font-semibold hover:underline"
+                                    title="Perbaiki Saldo dari Riwayat"
+                                >
+                                    Perbaiki Saldo
+                                </button>
+                            )}
+                            {stokDiscrepancyCount > 0 && onOpenRepairStok && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenRepairStok}
+                                    className="text-amber-700 font-semibold hover:underline"
+                                    title="Perbaiki Stok dari Riwayat"
+                                >
+                                    Perbaiki Stok
+                                </button>
+                            )}
+                            {repairableSaldoCount === 0 && stokDiscrepancyCount === 0 && onRunLedgerAudit && (
                                 <button
                                     type="button"
                                     onClick={onRunLedgerAudit}
-                                    className="text-teal-700 font-semibold hover:underline shrink-0"
+                                    className="text-teal-700 font-semibold hover:underline"
                                 >
                                     Cek Ulang
                                 </button>
-                            )
-                        )}
+                            )}
+                        </div>
                     </div>
                 </div>
             </div>

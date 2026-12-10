@@ -35,6 +35,7 @@ import {
 } from './syncProviders';
 import { recordServerDateHeader } from '../utils/clockSkewMonitor';
 import { autoReconcilePostSyncLedger, runPostSyncLedgerAudit } from './ledgerReconciliationService';
+import { encodeJsonPartsToUint8Array, serializeObjectToJsonParts } from '../utils/chunkedJson';
 
 export { MasterVersionConflictError };
 
@@ -85,8 +86,8 @@ const compressData = async (
     options?: { attachPublicE2eeMeta?: E2eeConfig },
     database: ESantriDatabase = db
 ): Promise<ArrayBuffer> => {
-    const jsonString = JSON.stringify(data);
-    const stream = new Blob([jsonString]).stream();
+    const jsonParts = serializeObjectToJsonParts(data ?? {});
+    const stream = new Blob(jsonParts, { type: 'application/json' }).stream();
     const compressedStream = stream.pipeThrough(new CompressionStream('gzip'));
     const gzipBuffer = await new Response(compressedStream).arrayBuffer();
 
@@ -103,7 +104,7 @@ const compressData = async (
         if (options?.attachPublicE2eeMeta) {
             envelope.e2eeConfig = options.attachPublicE2eeMeta;
         }
-        return new TextEncoder().encode(JSON.stringify(envelope)).buffer;
+        return encodeJsonPartsToUint8Array(serializeObjectToJsonParts(envelope)).buffer as ArrayBuffer;
     }
 
     return gzipBuffer;
@@ -150,9 +151,19 @@ const decompressData = async (
 
     let wasEncrypted = false;
 
-    // Cek apakah payload berupa amplop E2EE JSON
+    // Cek apakah payload berupa amplop E2EE JSON (hindari TextDecoder pada GZIP 0x1f 0x8b)
     try {
-        const maybeText = new TextDecoder().decode(buffer);
+        const headBytes = new Uint8Array(buffer, 0, Math.min(32, buffer.byteLength));
+        let firstNonWsByte = 0;
+        for (let i = 0; i < headBytes.length; i++) {
+            const b = headBytes[i];
+            if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) {
+                firstNonWsByte = b;
+                break;
+            }
+        }
+        const isGzipHeader = headBytes.length >= 2 && headBytes[0] === 0x1f && headBytes[1] === 0x8b;
+        const maybeText = !isGzipHeader && firstNonWsByte === 0x7b ? new TextDecoder().decode(buffer) : '';
         if (maybeText.trim().startsWith('{')) {
             const parsedJson = JSON.parse(maybeText);
             const env = tryParseE2eeEnvelope(parsedJson);

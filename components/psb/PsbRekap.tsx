@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useMemo, useEffect } from 'react';
+import React, { Suspense, useState, useMemo, useEffect, useRef } from 'react';
 import { useAppContext } from '../../AppContext';
 import { useSantriContext } from '../../contexts/SantriContext';
 import { Pendaftar, PondokSettings, Santri, RiwayatStatus, Tagihan, PendaftarStatus, PsbConfig, PsbCloudProvider } from '../../types';
@@ -8,7 +8,7 @@ import { loadFirebaseRealtimeRuntime } from '../../utils/lazyFirebaseRuntimes';
 import { buildStandardExportFileName } from '../../utils/exportFileName';
 import { generateSyncSafeId } from '../../utils/idGenerator';
 import { generateNis } from '../../utils/nisGenerator';
-import { logActivity } from '../../services/logService';
+import { logActivity, setAuditSyncMute } from '../../services/logService';
 import {
     buildPsbGasScriptV31,
     clearPsbGasProbeCache,
@@ -148,9 +148,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const method = settings.psbConfig.submissionMethod === 'portal' ? 'hybrid' : settings.psbConfig.submissionMethod;
     const scriptUrl = settings.psbConfig.googleScriptUrl;
 
+    const lastAutoHealSignatureRef = useRef<string>('');
+    const isAutoHealingRef = useRef<boolean>(false);
+
     // Auto-heal existing pendaftar records and consolidate any duplicate identity twins (e.g. stale 'Baru' copies)
     useEffect(() => {
-        if (!canWrite || !pendaftarList || pendaftarList.length === 0) return;
+        if (!canWrite || !pendaftarList || pendaftarList.length === 0 || isAutoHealingRef.current) return;
         const updatesById = new Map<number, Pendaftar>();
         let hasNonNumericKey = false;
         const normalizedPool: Pendaftar[] = pendaftarList.map((p) => {
@@ -170,14 +173,29 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         }
         const recordsToUpdate = Array.from(updatesById.values());
         if (recordsToUpdate.length > 0 || hasNonNumericKey) {
-            db.transaction('rw', db.pendaftar, async () => {
-                if (recordsToUpdate.length > 0) {
-                    await db.pendaftar.bulkPut(recordsToUpdate);
+            const batchSig = `${activePsbTa}::${recordsToUpdate.map((r) => `${r.id}:${r.lastModified || 0}:${r.status}`).join(',')}${hasNonNumericKey ? ':nnk' : ''}`;
+            if (lastAutoHealSignatureRef.current === batchSig) {
+                return;
+            }
+            lastAutoHealSignatureRef.current = batchSig;
+            isAutoHealingRef.current = true;
+            void (async () => {
+                setAuditSyncMute(true);
+                try {
+                    await db.transaction('rw', db.pendaftar, async () => {
+                        if (recordsToUpdate.length > 0) {
+                            await db.pendaftar.bulkPut(recordsToUpdate);
+                        }
+                        await reconcileDuplicatePendaftarInDb(db, activePsbTa);
+                    });
+                    onUpdateList();
+                } catch (err) {
+                    console.warn('Auto-heal pendaftar warning:', err);
+                } finally {
+                    setAuditSyncMute(false);
+                    isAutoHealingRef.current = false;
                 }
-                await reconcileDuplicatePendaftarInDb(db, activePsbTa);
-            }).then(() => {
-                onUpdateList();
-            }).catch((err) => console.warn('Auto-heal pendaftar warning:', err));
+            })();
         }
     }, [canWrite, pendaftarList, settings, activePsbTa, onUpdateList]);
 

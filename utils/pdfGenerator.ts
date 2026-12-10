@@ -920,6 +920,12 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
                 -webkit-backdrop-filter: none !important;
             }
             * { transition: none !important; animation: none !important; }
+            .print-bw-mode,
+            .print-bw-mode *,
+            .print-bw-grayscale {
+                filter: grayscale(100%) !important;
+                -webkit-filter: grayscale(100%) !important;
+            }
         }
         body { background-color: white; margin: 0; padding: 0; }
         .printable-content-wrapper { transform: none !important; margin: 0 auto; }

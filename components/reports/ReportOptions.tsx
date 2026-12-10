@@ -1,6 +1,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Santri, PondokSettings, ReportType } from '../../types';
+import { useAppContext } from '../../AppContext';
 import { useReportConfig } from '../../hooks/useReportConfig';
 import { formatAcademicYearDisplay, getAcademicYearOptions } from '../../utils/academicYear';
 
@@ -152,6 +153,7 @@ type ReportOptionsProps = {
 };
 
 export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSantri, settings, selectedJenjangId }) => {
+    const { onUpdateSettings, showToast } = useAppContext();
     const { activeReport, options } = config;
     const availableAcademicYears = useMemo(() => getAcademicYearOptions(settings), [settings]);
     
@@ -578,10 +580,50 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                   <SantriSelector title="" printMode={options.izinPrintMode} setPrintMode={options.setIzinPrintMode} selectedIds={options.selectedIzinSantriIds} setSelectedIds={options.setSelectedIzinSantriIds} radioGroupName="izin" filteredSantri={filteredSantri} />
               </div>
             );
-        case ReportType.KartuSantri:
+        case ReportType.KartuSantri: {
+             const handleSaveCardDefaults = () => {
+                 onUpdateSettings({
+                     ...settings,
+                     cardPrintDefaults: {
+                         cardDesign: options.cardDesign,
+                         cardColorMode: options.cardColorMode,
+                         cardWidth: options.cardWidth,
+                         cardHeight: options.cardHeight,
+                         cardFields: options.cardFields,
+                         cardShowQRCode: options.cardShowQRCode,
+                         cardQRPlacement: options.cardQRPlacement,
+                         cardValidityMode: options.cardValidityMode,
+                         cardValidUntil: options.cardValidUntil,
+                         cardBacksideLayout: options.cardBacksideLayout,
+                         cardRulesTitle: options.cardRulesTitle,
+                         cardRules: options.cardRules,
+                         cardRulesFontSize: options.cardRulesFontSize,
+                         cardRulesCustomColor: options.cardRulesCustomColor,
+                         cardShowQuote: options.cardShowQuote,
+                         cardCustomQuote: options.cardCustomQuote,
+                         cardPrintPlace: options.cardPrintPlace,
+                         cardPrintDate: options.cardPrintDate,
+                         cardSignatoryTitle: options.cardSignatoryTitle,
+                         cardSignatoryId: options.cardSignatoryId,
+                     },
+                 });
+                 showToast('Pengaturan cetak kartu santri disimpan sebagai default.', 'success');
+             };
+
              return (
                 <div className="pt-4 border-t space-y-4">
-                    <h3 className="text-md font-semibold text-gray-700">Kustomisasi Kartu Santri</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-md font-semibold text-gray-700">Kustomisasi Kartu Santri</h3>
+                        <button
+                            type="button"
+                            onClick={handleSaveCardDefaults}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors shadow-xs"
+                            title="Simpan desain, warna, tempat, tanggal, dan tata tertib saat ini sebagai bawaan"
+                        >
+                            <i className="bi bi-bookmark-check"></i>
+                            Simpan sebagai Default
+                        </button>
+                    </div>
 
                     {/* Design Selection */}
                     <div>
@@ -595,6 +637,72 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                                 <option key={design.id} value={design.id}>{design.label}</option>
                             ))}
                         </select>
+                    </div>
+
+                    {/* Mode Warna Cetak */}
+                    <div>
+                        <label className="block mb-2 text-sm font-medium text-gray-700">Mode Warna Cetak</label>
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                onClick={() => options.setCardColorMode('color')}
+                                className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                                    options.cardColorMode !== 'bw'
+                                        ? 'bg-teal-600 text-white border-teal-600'
+                                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                                }`}
+                            >
+                                <i className="bi bi-palette-fill"></i>
+                                Berwarna
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => options.setCardColorMode('bw')}
+                                className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                                    options.cardColorMode === 'bw'
+                                        ? 'bg-gray-900 text-white border-gray-900'
+                                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                                }`}
+                            >
+                                <i className="bi bi-circle-half"></i>
+                                Hitam Putih
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Tempat & Tanggal Pembuatan/Cetak */}
+                    <div className="rounded-lg bg-gray-50 border border-gray-200 p-3 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-gray-700">Tempat &amp; Tanggal Kartu</span>
+                            <button
+                                type="button"
+                                onClick={handleSaveCardDefaults}
+                                className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 hover:underline"
+                            >
+                                Simpan Default
+                            </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                                <label className="block mb-1 text-xs font-medium text-gray-600">Tempat Pengesahan / Cetak</label>
+                                <input
+                                    type="text"
+                                    value={options.cardPrintPlace}
+                                    onChange={e => options.setCardPrintPlace(e.target.value)}
+                                    placeholder={settings.kabupatenKota || 'Contoh: Banyumas'}
+                                    className="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg w-full p-2"
+                                />
+                            </div>
+                            <div>
+                                <label className="block mb-1 text-xs font-medium text-gray-600">Tanggal Pengesahan / Cetak</label>
+                                <input
+                                    type="date"
+                                    value={options.cardPrintDate}
+                                    onChange={e => options.setCardPrintDate(e.target.value)}
+                                    className="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg w-full p-2"
+                                />
+                            </div>
+                        </div>
                     </div>
 
                     {/* Ukuran Kartu - Full width stacked */}
@@ -798,81 +906,108 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                             Opsi Bersebelahan cocok untuk cetak manual & laminating. Opsi Halaman Terpisah merender sisi belakang di lembar kertas berikutnya.
                         </p>
                         
-                        {options.cardBacksideLayout !== 'none' && (
-                            <div className="mt-3 space-y-4 rounded-lg bg-gray-50 border border-gray-200 p-3">
-                                {/* Header / Title */}
-                                <div>
-                                    <div className="flex items-center justify-between mb-1.5">
-                                        <label className="block text-xs font-semibold text-gray-800">
-                                            Tata Tertib / Ketentuan Singkat (Sisi Belakang)
-                                        </label>
-                                        <span className="text-[10px] text-gray-500">
-                                            {(options.cardRules || '').split('\n').filter((l: string) => l.trim() !== '').length} Butir • {(options.cardRules || '').length} Karakter
-                                        </span>
-                                    </div>
+                        {options.cardBacksideLayout === 'none' && (
+                            <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900">
+                                <span>Layout saat ini hanya 1 sisi. Aktifkan sisi belakang agar tata tertib ikut tercetak.</span>
+                                <button
+                                    type="button"
+                                    onClick={() => options.setCardBacksideLayout('side-by-side')}
+                                    className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold shrink-0"
+                                >
+                                    Aktifkan
+                                </button>
+                            </div>
+                        )}
 
-                                    {/* Hint Box */}
-                                    <div className="bg-blue-50 border border-blue-200 rounded-md p-2.5 mb-2 text-xs text-blue-900 flex items-start gap-2">
-                                        <i className="bi bi-info-circle text-blue-600 text-sm shrink-0 mt-0.5"></i>
-                                        <div className="space-y-0.5 text-[11px] leading-relaxed">
-                                            <p className="font-semibold text-blue-950">💡 Petunjuk Penulisan:</p>
-                                            <p>• Tekan <kbd className="px-1 py-0.5 bg-white border border-blue-300 rounded text-[10px] font-mono shadow-xs">Enter</kbd> untuk membuat nomor butir aturan baru secara otomatis (1, 2, 3...).</p>
-                                            <p>• Gunakan tag <code className="bg-white px-1 py-0.5 border border-blue-300 rounded font-mono text-[10px] text-blue-700">{`{NamaPonpes}`}</code> agar otomatis digantikan dengan nama pondok saat dicetak.</p>
-                                        </div>
-                                    </div>
+                        <div className="mt-3 space-y-4 rounded-lg bg-gray-50 border border-gray-200 p-3">
+                            {/* Judul Header Tata Tertib */}
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-800 mb-1">
+                                    Judul Tata Tertib (Sisi Belakang)
+                                </label>
+                                <input
+                                    type="text"
+                                    value={options.cardRulesTitle}
+                                    onChange={e => options.setCardRulesTitle(e.target.value)}
+                                    placeholder="Tata Tertib dan Ketentuan Kartu Santri"
+                                    className="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg w-full p-2 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                />
+                            </div>
 
-                                    {/* Toolbox Toolbar */}
-                                    <div className="flex flex-wrap items-center gap-1.5 mb-1.5 p-1.5 bg-white border border-gray-200 rounded-md">
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const current = options.cardRules || '';
-                                                const addition = current ? `\nSantri wajib mematuhi seluruh peraturan pesantren.` : `Santri wajib mematuhi seluruh peraturan pesantren.`;
-                                                options.setCardRules(current + addition);
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded text-[11px] font-medium transition-colors"
-                                            title="Tambah butir baru di baris bawah"
-                                        >
-                                            <i className="bi bi-plus-lg text-teal-600"></i>
-                                            + Butir Baru
-                                        </button>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const current = options.cardRules || '';
-                                                options.setCardRules(current + ' {NamaPonpes}');
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded text-[11px] font-medium transition-colors"
-                                            title="Sisipkan tag nama pondok"
-                                        >
-                                            <i className="bi bi-stars text-blue-600"></i>
-                                            + {'{NamaPonpes}'}
-                                        </button>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const defaultTemplate = `Kartu ini adalah tanda pengenal resmi santri {NamaPonpes}.\nSantri wajib membawa kartu ini selama berada di lingkungan pesantren atau saat mengikuti kegiatan resmi.\nKartu ini tidak boleh dipindahtangankan kepada orang lain.\nApabila kartu ini hilang atau rusak, santri wajib segera melapor kepada pengurus kesantrian untuk proses penggantian.\nKartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaan, layanan kesehatan, dan transaksi koperasi.`;
-                                                options.setCardRules(defaultTemplate);
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded text-[11px] font-medium transition-colors ml-auto"
-                                            title="Kembalikan ke susunan teks bawaan"
-                                        >
-                                            <i className="bi bi-arrow-counterclockwise text-gray-500"></i>
-                                            Reset Standar
-                                        </button>
-                                    </div>
-
-                                    {/* Textarea */}
-                                    <textarea 
-                                        value={options.cardRules} 
-                                        onChange={e => options.setCardRules(e.target.value)} 
-                                        rows={6}
-                                        className="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg w-full p-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
-                                        placeholder="Masukkan setiap poin pada baris baru (tekan Enter). Gunakan {NamaPonpes} untuk memunculkan nama pondok."
-                                    />
+                            {/* Header / Title */}
+                            <div>
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <label className="block text-xs font-semibold text-gray-800">
+                                        Tata Tertib / Ketentuan Singkat (Sisi Belakang)
+                                    </label>
+                                    <span className="text-[10px] text-gray-500">
+                                        {(options.cardRules || '').split('\n').filter((l: string) => l.trim() !== '').length} Butir • {(options.cardRules || '').length} Karakter
+                                    </span>
                                 </div>
+
+                                {/* Hint Box */}
+                                <div className="bg-blue-50 border border-blue-200 rounded-md p-2.5 mb-2 text-xs text-blue-900 flex items-start gap-2">
+                                    <i className="bi bi-info-circle text-blue-600 text-sm shrink-0 mt-0.5"></i>
+                                    <div className="space-y-0.5 text-[11px] leading-relaxed">
+                                        <p className="font-semibold text-blue-950">💡 Petunjuk Penulisan:</p>
+                                        <p>• Tekan <kbd className="px-1 py-0.5 bg-white border border-blue-300 rounded text-[10px] font-mono shadow-xs">Enter</kbd> untuk membuat nomor butir aturan baru secara otomatis (1, 2, 3...).</p>
+                                        <p>• Gunakan tag <code className="bg-white px-1 py-0.5 border border-blue-300 rounded font-mono text-[10px] text-blue-700">{`{NamaPonpes}`}</code> agar otomatis digantikan dengan nama pondok saat dicetak.</p>
+                                    </div>
+                                </div>
+
+                                {/* Toolbox Toolbar */}
+                                <div className="flex flex-wrap items-center gap-1.5 mb-1.5 p-1.5 bg-white border border-gray-200 rounded-md">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const current = options.cardRules || '';
+                                            const addition = current ? `\nSantri wajib mematuhi seluruh peraturan pesantren.` : `Santri wajib mematuhi seluruh peraturan pesantren.`;
+                                            options.setCardRules(current + addition);
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded text-[11px] font-medium transition-colors"
+                                        title="Tambah butir baru di baris bawah"
+                                    >
+                                        <i className="bi bi-plus-lg text-teal-600"></i>
+                                        + Butir Baru
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const current = options.cardRules || '';
+                                            options.setCardRules(current + ' {NamaPonpes}');
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded text-[11px] font-medium transition-colors"
+                                        title="Sisipkan tag nama pondok"
+                                    >
+                                        <i className="bi bi-stars text-blue-600"></i>
+                                        + {'{NamaPonpes}'}
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const defaultTemplate = `Kartu ini adalah tanda pengenal resmi santri {NamaPonpes}.\nSantri wajib membawa kartu ini selama berada di lingkungan pesantren atau saat mengikuti kegiatan resmi.\nKartu ini tidak boleh dipindahtangankan kepada orang lain.\nApabila kartu ini hilang atau rusak, santri wajib segera melapor kepada pengurus kesantrian untuk proses penggantian.\nKartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaan, layanan kesehatan, dan transaksi koperasi.`;
+                                            options.setCardRulesTitle('Tata Tertib dan Ketentuan Kartu Santri');
+                                            options.setCardRules(defaultTemplate);
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded text-[11px] font-medium transition-colors ml-auto"
+                                        title="Kembalikan judul dan susunan teks ke bawaan"
+                                    >
+                                        <i className="bi bi-arrow-counterclockwise text-gray-500"></i>
+                                        Reset Standar
+                                    </button>
+                                </div>
+
+                                {/* Textarea */}
+                                <textarea 
+                                    value={options.cardRules} 
+                                    onChange={e => options.setCardRules(e.target.value)} 
+                                    rows={6}
+                                    className="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg w-full p-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                    placeholder="Masukkan setiap poin pada baris baru (tekan Enter). Gunakan {NamaPonpes} untuk memunculkan nama pondok."
+                                />
+                            </div>
 
                                 {/* Typography & Color Customization Toolbox */}
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-200">
@@ -1007,12 +1142,12 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                                     </div>
                                 </div>
                             </div>
-                        )}
                     </div>
                     
                     <SantriSelector title="" printMode={options.cardPrintMode} setPrintMode={options.setCardPrintMode} selectedIds={options.selectedCardSantriIds} setSelectedIds={options.setSelectedCardSantriIds} radioGroupName="card" filteredSantri={filteredSantri} />
                 </div>
              );
+        }
         case ReportType.LabelSantri:
             return (
                 <div className="pt-4 border-t space-y-4">

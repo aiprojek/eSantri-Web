@@ -4,6 +4,7 @@ import { initialSettings } from '../data/mock';
 import { exportSyncRoleMatrix, FIREBASE_SYNC_TABLES, SYNC_EFFECTIVE_ROLES } from '../services/firebaseRolePolicy';
 import {
     CURRENT_SYNC_SUPABASE_SCHEMA_VERSION,
+    SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL,
     SYNC_SUPABASE_SQL_SETUP,
 } from '../services/syncSupabaseScripts';
 import {
@@ -120,6 +121,23 @@ describe('Fase S: Audit Keamanan SQL Supabase, Klien Auth, Sanitizer & Adapter',
             expect(SYNC_SUPABASE_SQL_SETUP).toMatch(/WHERE token_hash = v_hash[\s\S]*?AND used_at IS NULL[\s\S]*?AND expires_at > NOW\(\)/);
             expect(SYNC_SUPABASE_SQL_SETUP).toMatch(/900000/);
             expect(SYNC_SUPABASE_SQL_SETUP).toMatch(new RegExp(`'schemaVersion',\\s*${CURRENT_SYNC_SUPABASE_SCHEMA_VERSION}`));
+        });
+
+        it('Mengamankan bootstrap tenant dengan allowlist esantri_tenant_owners (v2) dan membatasi kuota tenant', () => {
+            expect(CURRENT_SYNC_SUPABASE_SCHEMA_VERSION).toBe(2);
+            expect(SYNC_SUPABASE_SQL_SETUP).toMatch(/CREATE TABLE IF NOT EXISTS public\.esantri_tenant_owners/);
+            expect(SYNC_SUPABASE_SQL_SETUP).toMatch(/ALTER TABLE public\.esantri_tenant_owners ENABLE ROW LEVEL SECURITY/);
+            expect(SYNC_SUPABASE_SQL_SETUP).toMatch(/REVOKE ALL ON TABLE public\.esantri_tenant_owners FROM PUBLIC, anon, authenticated/);
+            expect(SYNC_SUPABASE_SQL_SETUP).toMatch(/NOT_ALLOWED_TO_CREATE_TENANT/);
+            expect(SYNC_SUPABASE_SQL_SETUP).toMatch(/LIMIT_EXCEEDED: Jumlah undangan aktif/);
+        });
+
+        it('Skrip migrasi v1->v2 idempoten, memuat allowlist, backfill owner/admin yang ada, dan menaikkan versi skema', () => {
+            expect(SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL).toContain('public.esantri_tenant_owners');
+            expect(SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL).toContain('NOT_ALLOWED_TO_CREATE_TENANT');
+            expect(SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL).toContain("'schemaVersion', 2");
+            expect(SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL).toContain("FROM public.esantri_members m\nWHERE m.role IN ('owner', 'admin')");
+            expect(SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL).toMatch(/LIMIT_EXCEEDED/);
         });
     });
 

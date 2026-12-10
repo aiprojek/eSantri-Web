@@ -12,13 +12,13 @@ import { TabDataDiri } from './santriModal/TabDataDiri';
 import { TabDataOrangTua } from './santriModal/TabDataOrangTua';
 import { TabRiwayatStatus } from './santriModal/TabRiwayatStatus';
 import { TabDataLain } from './modals/TabDataLain';
-import { TabBerkasSantri } from './santriModal/TabBerkasSantri';
-import { canAccessSantriBerkas } from '../../services/santriBerkasService';
+import { TabBerkasSantri, PendingSantriBerkasUpload } from './santriModal/TabBerkasSantri';
+import { canAccessSantriBerkas, saveUploadedSantriBerkas } from '../../services/santriBerkasService';
 
 interface SantriModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (data: Santri) => Promise<void>;
+  onSave: (data: Santri) => Promise<number | void>;
   santriData: Santri | null;
   onSwitchToBulk?: () => void;
 }
@@ -30,13 +30,14 @@ export const SantriModal: React.FC<SantriModalProps> = ({
   santriData,
   onSwitchToBulk
 }) => {
-  const { settings, showAlert, currentUser } = useAppContext();
+  const { settings, showAlert, showToast, currentUser } = useAppContext();
   const { santriList } = useSantriContext();
-  const canViewBerkasTab = canAccessSantriBerkas(currentUser) && Boolean(santriData && santriData.id > 0);
+  const canViewBerkasTab = canAccessSantriBerkas(currentUser);
   const formMethods = useForm<Santri>();
   const { handleSubmit, formState: { isSubmitting }, watch, setValue, getValues, reset } = formMethods;
 
   const [activeTab, setActiveTab] = useState('dataDiri');
+  const [pendingUploads, setPendingUploads] = useState<PendingSantriBerkasUpload[]>([]);
   const [isPrestasiModalOpen, setIsPrestasiModalOpen] = useState(false);
   const [editingPrestasi, setEditingPrestasi] = useState<Prestasi | null>(null);
   const [isPelanggaranModalOpen, setIsPelanggaranModalOpen] = useState(false);
@@ -78,8 +79,41 @@ export const SantriModal: React.FC<SantriModalProps> = ({
             originalStatusRef.current = 'Aktif';
         }
         setActiveTab('dataDiri');
+        setPendingUploads([]);
     }
   }, [isOpen, santriData, reset]);
+
+  const flushPendingUploads = async (targetSantriId?: number) => {
+    if (!targetSantriId || targetSantriId <= 0 || pendingUploads.length === 0) return;
+    let savedCount = 0;
+    const errors: string[] = [];
+    for (const item of pendingUploads) {
+      try {
+        await saveUploadedSantriBerkas({
+          santriId: targetSantriId,
+          file: item.file,
+          fileName: item.file.name,
+          jenis: item.jenis,
+          fieldLabel: item.fieldLabel,
+          settings,
+          currentUser,
+          simpanAsliTanpaKompresi: item.simpanAsli,
+        });
+        savedCount++;
+      } catch (err: any) {
+        errors.push(`${item.fieldLabel || item.file.name}: ${err?.message || 'gagal disimpan'}`);
+      }
+    }
+    setPendingUploads([]);
+    if (errors.length > 0) {
+      showAlert(
+        'Sebagian Berkas Gagal Disimpan',
+        `Berhasil menyimpan ${savedCount} berkas, ${errors.length} gagal:\n${errors[0]}`
+      );
+    } else if (savedCount > 0) {
+      showToast(`${savedCount} berkas lampiran santri berhasil disimpan.`, 'success');
+    }
+  };
 
   const onFormSubmit = async (data: Santri) => {
     // Inject default photo if missing to maintain consistency
@@ -92,7 +126,8 @@ export const SantriModal: React.FC<SantriModalProps> = ({
     if (statusChanged) {
       setIsMutasiModalOpen(true);
     } else {
-      await onSave(processedData);
+      const savedId = await onSave(processedData);
+      await flushPendingUploads(typeof savedId === 'number' && savedId > 0 ? savedId : processedData.id);
     }
   };
   
@@ -113,7 +148,8 @@ export const SantriModal: React.FC<SantriModalProps> = ({
         ...getValues(),
         fotoUrl: getValues('fotoUrl') || 'https://placehold.co/150x200/e2e8f0/334155?text=Foto'
     };
-    await onSave(finalData);
+    const savedId = await onSave(finalData);
+    await flushPendingUploads(typeof savedId === 'number' && savedId > 0 ? savedId : finalData.id);
   };
 
   const handleCloseMutasiModal = () => {
@@ -179,7 +215,11 @@ export const SantriModal: React.FC<SantriModalProps> = ({
                         <TabButton tabId="riwayatStatus" label="Riwayat Status" icon="bi-clock-history" />
                         <TabButton tabId="dataLain" label="Data Lain-lain" icon="bi-journal-text" />
                         {canViewBerkasTab && (
-                            <TabButton tabId="berkas" label="Berkas" icon="bi-folder2-open" />
+                            <TabButton
+                                tabId="berkas"
+                                label={pendingUploads.length > 0 ? `Berkas (${pendingUploads.length})` : 'Berkas'}
+                                icon="bi-folder2-open"
+                            />
                         )}
                     </div>
                 </div>
@@ -196,7 +236,12 @@ export const SantriModal: React.FC<SantriModalProps> = ({
                         />
                     )}
                     {canViewBerkasTab && activeTab === 'berkas' && (
-                        <TabBerkasSantri formMethods={formMethods} santriData={santriData} />
+                        <TabBerkasSantri
+                            formMethods={formMethods}
+                            santriData={santriData}
+                            pendingUploads={pendingUploads}
+                            onChangePendingUploads={setPendingUploads}
+                        />
                     )}
                 </div>
             </div>

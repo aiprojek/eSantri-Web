@@ -141,16 +141,19 @@ const SantriList: React.FC = () => {
         }, { confirmColor: 'red' });
     };
 
-    const handleSave = async (data: any) => {
+    const handleSave = async (data: any): Promise<number | void> => {
         if (!canWrite) return;
+        let savedId: number | undefined;
         if (editingSantri) {
             await onUpdateSantri(data);
+            savedId = data.id;
             showToast('Data santri diperbarui', 'success');
         } else {
-            await onAddSantri(data);
+            savedId = await onAddSantri(data);
             showToast('Santri baru ditambahkan', 'success');
         }
         setIsModalOpen(false);
+        return savedId;
     };
 
     // Bulk Actions

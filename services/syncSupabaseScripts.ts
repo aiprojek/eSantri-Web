@@ -22,7 +22,7 @@ import { exportSyncRoleMatrix } from './firebaseRolePolicy';
  *   -> Batas aman ukuran JSON record pada `sync_upsert_batch` adalah 900.000 byte (900 KB) agar tidak terpotong Realtime.
  */
 
-export const CURRENT_SYNC_SUPABASE_SCHEMA_VERSION = 1;
+export const CURRENT_SYNC_SUPABASE_SCHEMA_VERSION = 2;
 
 const EMBEDDED_ROLE_MATRIX_JSON = JSON.stringify(exportSyncRoleMatrix().roles);
 
@@ -34,18 +34,25 @@ export const SYNC_SUPABASE_SQL_SETUP = `-- =====================================
 --
 -- CATATAN KEAMANAN & ISOLASI:
 -- 1) Seluruh tabel wajib mengaktifkan RLS. Pengguna anonim (anon) memiliki
---    akses NOL pada tabel data, anggota, dan undangan.
+--    akses NOL pada tabel data, anggota, undangan, dan allowlist pemilik.
 -- 2) Fungsi SECURITY DEFINER mematok search_path = public, pg_temp serta
 --    dicabut hak eksekusinya dari PUBLIC dan anon.
 -- 3) TIDAK ada penggunaan service_role key pada aplikasi klien.
 -- 4) Urutan server_seq dialokasikan via row-lock public.esantri_tenant_seq
 --    sehingga bebas celah urutan commit konkurensi (BIGSERIAL gap-free).
+-- 5) Pendaftaran Owner dilindungi tabel allowlist public.esantri_tenant_owners (v2).
 -- ============================================================================
 
--- 1. TABEL PENYIMPANAN REKAMAN, PENGGILIRAN SEKUENS, ANGGOTA, & UNDANGAN
+-- 1. TABEL PENYIMPANAN REKAMAN, PENGGILIRAN SEKUENS, ANGGOTA, UNDANGAN, & ALLOWLIST OWNER
 CREATE TABLE IF NOT EXISTS public.esantri_tenant_seq (
   tenant_id TEXT PRIMARY KEY,
   last_seq BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS public.esantri_tenant_owners (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  max_tenants INT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.esantri_records (
@@ -98,6 +105,7 @@ CREATE INDEX IF NOT EXISTS idx_esantri_invites_tenant
 
 -- 2. HAK AKSES TABEL DASAR (FAIL-CLOSED UNTUK ANON & PUBLIC)
 REVOKE ALL ON TABLE public.esantri_tenant_seq FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.esantri_tenant_owners FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON TABLE public.esantri_invites FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON TABLE public.esantri_members FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON TABLE public.esantri_records FROM PUBLIC, anon;
@@ -164,9 +172,18 @@ GRANT EXECUTE ON FUNCTION public.esantri_member_role(TEXT, UUID) TO authenticate
 
 -- 4. AKTIFKAN RLS PADA SELURUH TABEL & TERAPKAN POLICY PER-OPERASI
 ALTER TABLE public.esantri_tenant_seq ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.esantri_tenant_owners ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.esantri_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.esantri_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.esantri_invites ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "esantri_tenant_owners_deny_all" ON public.esantri_tenant_owners;
+CREATE POLICY "esantri_tenant_owners_deny_all"
+  ON public.esantri_tenant_owners
+  FOR ALL
+  TO anon, authenticated
+  USING (false)
+  WITH CHECK (false);
 
 DROP POLICY IF EXISTS "esantri_tenant_seq_deny_all" ON public.esantri_tenant_seq;
 CREATE POLICY "esantri_tenant_seq_deny_all"
@@ -323,6 +340,8 @@ DECLARE
   v_tenant TEXT := btrim(coalesce(p_tenant_id, 'default'));
   v_label TEXT := left(btrim(coalesce(p_label, '')), 80);
   v_existing public.esantri_members%ROWTYPE;
+  v_max_tenants INT;
+  v_owned_count INT;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'UNAUTHORIZED: Harus login Supabase terlebih dahulu.' USING ERRCODE = '42501';
@@ -358,6 +377,25 @@ BEGIN
 
   IF EXISTS (SELECT 1 FROM public.esantri_members WHERE tenant_id = v_tenant) THEN
     RAISE EXCEPTION 'TENANT_ALREADY_EXISTS: Tenant ini sudah memiliki pemilik. Minta kode pairing undangan dari admin pondok.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  -- Pemeriksaan Allowlist Pemilik (BUTIR 1 — Cegah squatting / penyalahgunaan kuota)
+  SELECT coalesce(max_tenants, 1) INTO v_max_tenants
+  FROM public.esantri_tenant_owners
+  WHERE user_id = v_uid;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'NOT_ALLOWED_TO_CREATE_TENANT: Akun Anda belum terdaftar dalam allowlist pemilik tenant. Daftarkan akun Anda di tabel public.esantri_tenant_owners melalui SQL Editor.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT count(DISTINCT tenant_id) INTO v_owned_count
+  FROM public.esantri_members
+  WHERE user_id = v_uid AND role = 'owner';
+
+  IF v_owned_count >= v_max_tenants THEN
+    RAISE EXCEPTION 'NOT_ALLOWED_TO_CREATE_TENANT: Akun Anda telah mencapai kuota maksimum kepemilikan tenant (% dari %).', v_owned_count, v_max_tenants
       USING ERRCODE = '42501';
   END IF;
 
@@ -990,6 +1028,16 @@ BEGIN
   WHERE tenant_id = v_tenant
     AND (used_at IS NOT NULL OR expires_at <= NOW());
 
+  -- Batasi jumlah undangan aktif per tenant (B4: maksimal 20 undangan aktif)
+  IF (
+    SELECT count(*)
+    FROM public.esantri_invites
+    WHERE tenant_id = v_tenant AND used_at IS NULL AND expires_at > NOW()
+  ) >= 20 THEN
+    RAISE EXCEPTION 'LIMIT_EXCEEDED: Jumlah undangan aktif untuk tenant ini telah mencapai batas maksimum (20). Tunggu hingga kedaluwarsa atau gunakan undangan yang ada.'
+      USING ERRCODE = '54000';
+  END IF;
+
   v_raw_token := 'essi_' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
   v_token_hash := encode(sha256(convert_to(v_raw_token, 'UTF8')), 'hex');
   v_expires_at := NOW() + make_interval(hours => v_ttl);
@@ -1138,4 +1186,238 @@ BEGIN
     END;
   END IF;
 END $$;
+`;
+
+export const SYNC_SUPABASE_MIGRATION_V1_TO_V2_SQL = `-- ============================================================================
+-- MIGRASI SKEMA SINKRONISASI SUPABASE POSTGRESQL: v1 -> v2 (Allowlist Pemilik & Kuota)
+-- ============================================================================
+-- Jalankan skrip idempoten ini di Supabase Dashboard > SQL Editor bila database Anda
+-- sebelumnya telah menjalankan skema v1.
+--
+-- PEMBAHARUAN KEAMANAN v2:
+-- 1. Membuat tabel public.esantri_tenant_owners (dengan RLS aktif & hak fail-closed).
+-- 2. Memasukkan seluruh pemilik & admin tenant yang sudah ada di public.esantri_members
+--    ke public.esantri_tenant_owners agar instalasi berjalan tidak terkunci.
+-- 3. Memperbarui RPC public.sync_bootstrap_tenant dengan pengecekan allowlist & batas kuota.
+-- 4. Memperbarui RPC public.sync_create_invite dengan batas maksimal 20 undangan aktif.
+-- 5. Memperbarui RPC public.sync_schema_version mengembalikan schemaVersion = 2.
+-- ============================================================================
+
+-- 1. TABEL ALLOWLIST PEMILIK & HAK AKSES FAIL-CLOSED
+CREATE TABLE IF NOT EXISTS public.esantri_tenant_owners (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  max_tenants INT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+REVOKE ALL ON TABLE public.esantri_tenant_owners FROM PUBLIC, anon, authenticated;
+ALTER TABLE public.esantri_tenant_owners ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "esantri_tenant_owners_deny_all" ON public.esantri_tenant_owners;
+CREATE POLICY "esantri_tenant_owners_deny_all"
+  ON public.esantri_tenant_owners
+  FOR ALL
+  TO anon, authenticated
+  USING (false)
+  WITH CHECK (false);
+
+-- 2. BACKFILL ANGGOTA LAMA (OWNER & ADMIN) SUPAYA INSTALASI v1 TIDAK TERKUNCI
+INSERT INTO public.esantri_tenant_owners (user_id, max_tenants)
+SELECT m.user_id, GREATEST(COUNT(DISTINCT m.tenant_id), 1)::INT
+FROM public.esantri_members m
+WHERE m.role IN ('owner', 'admin')
+GROUP BY m.user_id
+ON CONFLICT (user_id) DO NOTHING;
+
+-- 3. PERBARUI RPC sync_schema_version KE VERSI 2
+CREATE OR REPLACE FUNCTION public.sync_schema_version()
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT jsonb_build_object(
+    'service', 'esantri-sync-supabase',
+    'schemaVersion', 2,
+    'protocolVersion', 1,
+    'serverTime', (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.sync_schema_version() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.sync_schema_version() TO anon, authenticated;
+
+-- 4. PERBARUI RPC sync_bootstrap_tenant (DENGAN ALLOWLIST & KUOTA)
+CREATE OR REPLACE FUNCTION public.sync_bootstrap_tenant(
+  p_tenant_id TEXT DEFAULT 'default',
+  p_label TEXT DEFAULT ''
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_tenant TEXT := btrim(coalesce(p_tenant_id, 'default'));
+  v_label TEXT := left(btrim(coalesce(p_label, '')), 80);
+  v_existing public.esantri_members%ROWTYPE;
+  v_max_tenants INT;
+  v_owned_count INT;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'UNAUTHORIZED: Harus login Supabase terlebih dahulu.' USING ERRCODE = '42501';
+  END IF;
+  IF v_tenant = '' THEN
+    v_tenant := 'default';
+  END IF;
+  IF v_tenant !~ '^[a-zA-Z0-9_.:-]{1,128}$' THEN
+    RAISE EXCEPTION 'INVALID_TENANT: Format tenant_id tidak valid.' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.esantri_tenant_seq (tenant_id, last_seq)
+  VALUES (v_tenant, 0)
+  ON CONFLICT (tenant_id) DO NOTHING;
+
+  PERFORM 1 FROM public.esantri_tenant_seq WHERE tenant_id = v_tenant FOR UPDATE;
+
+  SELECT * INTO v_existing
+  FROM public.esantri_members
+  WHERE tenant_id = v_tenant AND user_id = v_uid
+  LIMIT 1;
+
+  IF FOUND THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'tenantId', v_existing.tenant_id,
+      'role', v_existing.role,
+      'label', v_existing.label,
+      'alreadyMember', true,
+      'serverTime', (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
+    );
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.esantri_members WHERE tenant_id = v_tenant) THEN
+    RAISE EXCEPTION 'TENANT_ALREADY_EXISTS: Tenant ini sudah memiliki pemilik. Minta kode pairing undangan dari admin pondok.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  -- Pemeriksaan Allowlist Pemilik (BUTIR 1 — Cegah squatting / penyalahgunaan kuota)
+  SELECT coalesce(max_tenants, 1) INTO v_max_tenants
+  FROM public.esantri_tenant_owners
+  WHERE user_id = v_uid;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'NOT_ALLOWED_TO_CREATE_TENANT: Akun Anda belum terdaftar dalam allowlist pemilik tenant. Daftarkan akun Anda di tabel public.esantri_tenant_owners melalui SQL Editor.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT count(DISTINCT tenant_id) INTO v_owned_count
+  FROM public.esantri_members
+  WHERE user_id = v_uid AND role = 'owner';
+
+  IF v_owned_count >= v_max_tenants THEN
+    RAISE EXCEPTION 'NOT_ALLOWED_TO_CREATE_TENANT: Akun Anda telah mencapai kuota maksimum kepemilikan tenant (% dari %).', v_owned_count, v_max_tenants
+      USING ERRCODE = '42501';
+  END IF;
+
+  INSERT INTO public.esantri_members (tenant_id, user_id, role, label)
+  VALUES (v_tenant, v_uid, 'owner', v_label);
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'tenantId', v_tenant,
+    'role', 'owner',
+    'label', v_label,
+    'alreadyMember', false,
+    'serverTime', (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.sync_bootstrap_tenant(TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_bootstrap_tenant(TEXT, TEXT) TO authenticated;
+
+-- 5. PERBARUI RPC sync_create_invite (BATAS 20 UNDANGAN AKTIF)
+CREATE OR REPLACE FUNCTION public.sync_create_invite(
+  p_tenant_id TEXT DEFAULT 'default',
+  p_role TEXT DEFAULT 'staff',
+  p_label TEXT DEFAULT '',
+  p_ttl_hours INT DEFAULT 24
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_tenant TEXT := coalesce(nullif(btrim(p_tenant_id), ''), 'default');
+  v_caller_role TEXT;
+  v_role TEXT := btrim(coalesce(p_role, 'staff'));
+  v_label TEXT := left(btrim(coalesce(p_label, '')), 80);
+  v_ttl INT := LEAST(GREATEST(COALESCE(p_ttl_hours, 24), 1), 24);
+  v_raw_token TEXT;
+  v_token_hash TEXT;
+  v_expires_at TIMESTAMPTZ;
+  v_invite_id UUID;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'UNAUTHORIZED: Harus login Supabase.' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT role INTO v_caller_role
+  FROM public.esantri_members
+  WHERE tenant_id = v_tenant AND user_id = v_uid
+  LIMIT 1;
+
+  IF v_caller_role NOT IN ('owner', 'admin') THEN
+    RAISE EXCEPTION 'FORBIDDEN: Hanya owner atau admin yang dapat membuat undangan pairing.' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_role NOT IN ('admin', 'staff', 'viewer') THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Role undangan hanya boleh admin, staff, atau viewer.' USING ERRCODE = '22023';
+  END IF;
+
+  -- Bersihkan undangan kedaluwarsa/terpakai agar tabel tetap ramping
+  DELETE FROM public.esantri_invites
+  WHERE tenant_id = v_tenant
+    AND (used_at IS NOT NULL OR expires_at <= NOW());
+
+  -- Batasi jumlah undangan aktif per tenant (B4: maksimal 20 undangan aktif)
+  IF (
+    SELECT count(*)
+    FROM public.esantri_invites
+    WHERE tenant_id = v_tenant AND used_at IS NULL AND expires_at > NOW()
+  ) >= 20 THEN
+    RAISE EXCEPTION 'LIMIT_EXCEEDED: Jumlah undangan aktif untuk tenant ini telah mencapai batas maksimum (20). Tunggu hingga kedaluwarsa atau gunakan undangan yang ada.'
+      USING ERRCODE = '54000';
+  END IF;
+
+  v_raw_token := 'essi_' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  v_token_hash := encode(sha256(convert_to(v_raw_token, 'UTF8')), 'hex');
+  v_expires_at := NOW() + make_interval(hours => v_ttl);
+
+  INSERT INTO public.esantri_invites (
+    tenant_id, token_hash, role, label, created_by, expires_at
+  ) VALUES (
+    v_tenant, v_token_hash, v_role, v_label, v_uid, v_expires_at
+  )
+  RETURNING invite_id INTO v_invite_id;
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'inviteId', v_invite_id::text,
+    'inviteToken', v_raw_token,
+    'tenantId', v_tenant,
+    'role', v_role,
+    'label', v_label,
+    'expiresAt', (EXTRACT(EPOCH FROM v_expires_at) * 1000)::bigint,
+    'serverTime', (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.sync_create_invite(TEXT, TEXT, TEXT, INT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_create_invite(TEXT, TEXT, TEXT, INT) TO authenticated;
 `;

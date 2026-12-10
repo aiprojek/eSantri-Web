@@ -9,6 +9,7 @@ import { CURRENT_PERMISSION_VERSION, migrateUserPermissions } from '../services/
 import { encryptBackupPayload } from '../utils/encryptedBackup';
 import { sanitizeSettingsForPlainBackup } from '../utils/secretSanitizer';
 import { triggerBlobDownload } from '../utils/blobDownload';
+import { serializeObjectToJsonParts } from '../utils/chunkedJson';
 
 export const prepareJsonBackupOutput = async (
     rawData: Record<string, any> & { settings: any[] },
@@ -336,7 +337,8 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? `backup_esantri_encrypted_${dateStamp}.json`
             : `backup_esantri_${dateStamp}.json`;
 
-        const blob = new Blob([JSON.stringify(outputObj, null, 2)], { type: 'application/json' });
+        const outputParts = serializeObjectToJsonParts(outputObj);
+        const blob = new Blob(outputParts, { type: 'application/json' });
         triggerBlobDownload(blob, fileName);
         
         const newSettings = { ...settings, backupConfig: { ...settings.backupConfig, lastBackup: new Date().toISOString() } };

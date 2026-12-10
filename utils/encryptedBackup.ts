@@ -138,13 +138,25 @@ export const decryptBackupPayload = async (
         throw new Error('Parameter KDF file cadangan tidak valid atau di luar batas aman.');
     }
 
-    const salt = base64ToBytes(envelope.salt);
-    const ivBytes = base64ToBytes(envelope.iv);
-    const ivBuf = new Uint8Array(ivBytes.byteLength);
-    ivBuf.set(ivBytes);
-    const cipherBytes = base64ToBytes(envelope.ciphertext);
-    const cipherBuf = new Uint8Array(cipherBytes.byteLength);
-    cipherBuf.set(cipherBytes);
+    let salt: Uint8Array;
+    let ivBuf: Uint8Array<ArrayBuffer>;
+    let cipherBuf: Uint8Array<ArrayBuffer>;
+    try {
+        salt = base64ToBytes(envelope.salt);
+        const ivBytes = base64ToBytes(envelope.iv);
+        ivBuf = new Uint8Array(ivBytes.byteLength);
+        ivBuf.set(ivBytes);
+        const cipherBytes = base64ToBytes(envelope.ciphertext);
+        cipherBuf = new Uint8Array(cipherBytes.byteLength);
+        cipherBuf.set(cipherBytes);
+    } catch {
+        throw new Error('Password cadangan salah atau file cadangan rusak/dimodifikasi.');
+    }
+
+    if (salt.byteLength < 8 || ivBuf.byteLength !== 12 || cipherBuf.byteLength < 16) {
+        throw new Error('Password cadangan salah atau file cadangan rusak/dimodifikasi.');
+    }
+
     const aad = new TextEncoder().encode(BACKUP_AAD);
 
     const key = await deriveAesGcmKey(password, salt, envelope.iterations, ['decrypt']);
@@ -163,7 +175,12 @@ export const decryptBackupPayload = async (
         throw new Error('Password cadangan salah atau file cadangan rusak/dimodifikasi.');
     }
 
-    const parsed = JSON.parse(new TextDecoder().decode(decryptedBuf));
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(new TextDecoder().decode(decryptedBuf));
+    } catch {
+        throw new Error('Isi file cadangan terenkripsi tidak valid.');
+    }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('Isi file cadangan terenkripsi tidak valid.');
     }

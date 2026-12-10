@@ -157,17 +157,21 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         const updatesById = new Map<number, Pendaftar>();
         let hasNonNumericKey = false;
         const normalizedPool: Pendaftar[] = pendaftarList.map((p) => {
-            if (typeof p.id !== 'number' || !Number.isFinite(p.id) || p.id <= 0 || Math.floor(p.id) !== p.id) {
+            const isValidNumericId =
+                typeof p.id === 'number' && Number.isFinite(p.id) && p.id > 0 && Math.floor(p.id) === p.id;
+            if (!isValidNumericId) {
                 hasNonNumericKey = true;
             }
             const { healed, changed } = healPendaftarRecordWithDetails(p, settings);
             const clean = sanitizePendaftar(healed);
-            if (changed) {
+            if (changed && isValidNumericId) {
                 updatesById.set(clean.id, clean);
             }
             return clean;
         });
-        const consolidated = buildConsolidatedPendaftarUpdates(normalizedPool, activePsbTa);
+        const consolidated = hasNonNumericKey
+            ? []
+            : buildConsolidatedPendaftarUpdates(normalizedPool, activePsbTa);
         for (const row of consolidated) {
             updatesById.set(row.id, row);
         }

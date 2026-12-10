@@ -1,8 +1,17 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { Pendaftar, PondokSettings } from '../../../types';
 import { getPsbRegistrationNumber, openWhatsappChat, generatePsbExamScheduleMessage, healPendaftarRecord, getPendaftarPhone } from '../utils/psbUtils';
+import {
+    DEFAULT_PSB_EXAM_CARD_RULES,
+    PsbExamCardColorMode,
+    formatIndonesianDateSafe,
+    formatPsbExamCardFooterText,
+    formatPsbExamCardTitimangsa,
+    getPsbExamCardDefaults,
+    parsePsbExamCardRules,
+} from '../utils/psbExamCardUtils';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { useAppContext } from '../../../AppContext';
 import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
@@ -22,19 +31,43 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
     pendaftarList: rawPendaftarList,
     settings
 }) => {
-    const { showToast } = useAppContext();
+    const { showToast, onUpdateSettings } = useAppContext();
+    const defaults = useMemo(() => getPsbExamCardDefaults(settings), [settings]);
+
     const [qrCodeMap, setQrCodeMap] = useState<Record<number, string>>({});
     const [tanggalUjian, setTanggalUjian] = useState<string>('');
     const [ruangUjian, setRuangUjian] = useState<string>('Ruang Seleksi Posko 1');
     const [catatan] = useState<string>('Harap hadir 15 menit sebelum waktu ujian');
+    const [colorMode, setColorMode] = useState<PsbExamCardColorMode>(defaults.colorMode);
+    const [tempatKartu, setTempatKartu] = useState<string>(defaults.tempat);
+    const [tanggalKartu, setTanggalKartu] = useState<string>(defaults.tanggal);
+    const [tataTertib, setTataTertib] = useState<string>(defaults.tataTertib);
+    const [isEditingRules, setIsEditingRules] = useState<boolean>(false);
+    const [isSavingDefault, setIsSavingDefault] = useState<boolean>(false);
+    const [printTimestamp, setPrintTimestamp] = useState<Date>(() => new Date());
     const printAreaRef = useRef<HTMLDivElement>(null);
 
-    const items = (rawPendaftarList && rawPendaftarList.length > 0
-        ? rawPendaftarList
-        : rawPendaftar
-            ? [rawPendaftar]
-            : []
-    ).map(p => healPendaftarRecord(p));
+    const items = useMemo(
+        () =>
+            (rawPendaftarList && rawPendaftarList.length > 0
+                ? rawPendaftarList
+                : rawPendaftar
+                    ? [rawPendaftar]
+                    : []
+            ).map(p => healPendaftarRecord(p, settings)),
+        [rawPendaftar, rawPendaftarList, settings]
+    );
+
+    const rulesList = useMemo(() => parsePsbExamCardRules(tataTertib), [tataTertib]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        setColorMode(defaults.colorMode);
+        setTempatKartu(defaults.tempat);
+        setTanggalKartu(defaults.tanggal);
+        setTataTertib(defaults.tataTertib);
+        setPrintTimestamp(new Date());
+    }, [isOpen, defaults]);
 
     useEffect(() => {
         if (!isOpen || items.length === 0) return;
@@ -82,16 +115,41 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
         return () => {
             cancelled = true;
         };
-    }, [isOpen, rawPendaftar, rawPendaftarList, settings]);
+    }, [isOpen, items, settings]);
 
     if (!isOpen || items.length === 0) return null;
 
     const isBulk = items.length > 1;
+    const isBw = colorMode === 'bw';
     const firstPendaftar = items[0];
     const firstJenjang = settings.jenjang.find(j => j.id === firstPendaftar.jenjangId)?.nama || '-';
     const firstNoReg = firstPendaftar.nomorRegistrasi || getPsbRegistrationNumber(firstPendaftar, firstJenjang);
+    const footerText = formatPsbExamCardFooterText(printTimestamp);
+    const titimangsaText = formatPsbExamCardTitimangsa(tempatKartu, tanggalKartu);
+
+    const handleSaveDefaults = async () => {
+        setIsSavingDefault(true);
+        try {
+            await onUpdateSettings({
+                ...settings,
+                psbConfig: {
+                    ...settings.psbConfig,
+                    examCardTempatDefault: tempatKartu.trim(),
+                    examCardTanggalDefault: tanggalKartu,
+                    examCardColorModeDefault: colorMode,
+                    examCardTataTertibDefault: tataTertib.trim() || DEFAULT_PSB_EXAM_CARD_RULES,
+                },
+            });
+            showToast('Pengaturan tempat, tanggal, mode warna & tata tertib kartu ujian disimpan sebagai default.', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan pengaturan default kartu ujian PSB.', 'error');
+        } finally {
+            setIsSavingDefault(false);
+        }
+    };
 
     const handlePrint = () => {
+        setPrintTimestamp(new Date());
         if (isBulk) {
             printToPdfNative('psb-exam-card', `Kartu_Ujian_PSB_Massal_${items.length}_Peserta_${new Date().toISOString().slice(0, 10)}`, {
                 paperSize: 'A4',
@@ -121,7 +179,7 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
 
     return createPortal(
         <div className="print-modal-target fixed inset-0 bg-black/60 z-[80] flex justify-center items-center p-3 sm:p-4 overflow-y-auto">
-            <div className="print-modal-card bg-white rounded-2xl shadow-2xl w-full max-w-3xl flex flex-col max-h-[92vh] overflow-hidden my-auto border border-gray-100">
+            <div className="print-modal-card bg-white rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[92vh] overflow-hidden my-auto border border-gray-100">
                 {/* Modal Header */}
                 <div className="p-4 sm:p-5 border-b flex justify-between items-center bg-teal-800 text-white no-print">
                     <div className="flex items-center gap-2.5">
@@ -149,49 +207,162 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                 </div>
 
                 {/* Control Bar (No Print) */}
-                <div className="p-4 bg-teal-50/70 border-b border-teal-100/60 no-print flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="flex flex-wrap items-center gap-3">
-                        {isBulk && (
-                            <span className="bg-purple-700 text-white px-2.5 py-0.5 rounded-full font-bold text-[11px]">
-                                {items.length} Peserta Terpilih
-                            </span>
-                        )}
-                        <div className="flex items-center gap-1.5">
-                            <label className="font-semibold text-gray-700">Tgl Ujian:</label>
-                            <input
-                                type="date"
-                                value={tanggalUjian}
-                                onChange={(e) => setTanggalUjian(e.target.value)}
-                                className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-xs focus:ring-1 focus:ring-teal-500"
-                            />
+                <div className="p-3.5 sm:p-4 bg-teal-50/70 border-b border-teal-100/60 no-print flex flex-col gap-2.5 text-xs">
+                    {/* Baris 1: Jadwal Ujian, Mode Warna, & Aksi */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            {isBulk && (
+                                <span className="bg-purple-700 text-white px-2.5 py-0.5 rounded-full font-bold text-[11px]">
+                                    {items.length} Peserta Terpilih
+                                </span>
+                            )}
+                            <div className="flex items-center gap-1.5">
+                                <label className="font-semibold text-gray-700">Tgl Ujian:</label>
+                                <input
+                                    type="date"
+                                    value={tanggalUjian}
+                                    onChange={(e) => setTanggalUjian(e.target.value)}
+                                    className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-xs focus:ring-1 focus:ring-teal-500"
+                                />
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <label className="font-semibold text-gray-700">Ruang/Meja:</label>
+                                <input
+                                    type="text"
+                                    value={ruangUjian}
+                                    onChange={(e) => setRuangUjian(e.target.value)}
+                                    className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-xs focus:ring-1 focus:ring-teal-500 w-36"
+                                    placeholder="Ruang Seleksi"
+                                />
+                            </div>
+                            <div className="flex items-center bg-white border border-teal-200 rounded-lg p-0.5 shadow-2xs">
+                                <button
+                                    type="button"
+                                    onClick={() => setColorMode('color')}
+                                    className={`px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors ${
+                                        colorMode === 'color'
+                                            ? 'bg-teal-700 text-white'
+                                            : 'text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    <i className="bi bi-palette-fill"></i>
+                                    Warna
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setColorMode('bw')}
+                                    className={`px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors ${
+                                        colorMode === 'bw'
+                                            ? 'bg-slate-900 text-white'
+                                            : 'text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    <i className="bi bi-circle-half"></i>
+                                    Hitam Putih
+                                </button>
+                            </div>
                         </div>
-                        <div className="flex items-center gap-1.5">
-                            <label className="font-semibold text-gray-700">Ruang/Meja:</label>
-                            <input
-                                type="text"
-                                value={ruangUjian}
-                                onChange={(e) => setRuangUjian(e.target.value)}
-                                className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-xs focus:ring-1 focus:ring-teal-500 w-36"
-                                placeholder="Ruang Seleksi"
-                            />
+                        <div className="flex items-center gap-2">
+                            {!isBulk && (
+                                <button
+                                    type="button"
+                                    onClick={() => handleSendWa(firstPendaftar)}
+                                    className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium flex items-center gap-1.5 transition-colors shadow-xs"
+                                >
+                                    <i className="bi bi-whatsapp"></i> Kirim ke Wali
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={handlePrint}
+                                className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs"
+                            >
+                                <i className="bi bi-printer-fill"></i> {isBulk ? `Cetak Semua Kartu (${items.length})` : 'Cetak Kartu'}
+                            </button>
                         </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                        {!isBulk && (
+
+                    {/* Baris 2: Pengaturan Tempat, Tanggal Kartu, Edit Tata Tertib & Simpan Default */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-teal-200/70">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <label className="flex items-center gap-1.5 bg-white border border-teal-200 rounded-lg px-2.5 py-1 shadow-2xs">
+                                <i className="bi bi-geo-alt-fill text-teal-700"></i>
+                                <span className="font-semibold text-slate-600">Tempat:</span>
+                                <input
+                                    type="text"
+                                    value={tempatKartu}
+                                    onChange={(e) => setTempatKartu(e.target.value)}
+                                    placeholder="Contoh: Banyumas"
+                                    className="font-semibold text-slate-900 bg-transparent outline-none w-32 sm:w-40"
+                                />
+                            </label>
+
+                            <label className="flex items-center gap-1.5 bg-white border border-teal-200 rounded-lg px-2.5 py-1 shadow-2xs">
+                                <i className="bi bi-calendar-event-fill text-teal-700"></i>
+                                <span className="font-semibold text-slate-600">Tanggal:</span>
+                                <input
+                                    type="date"
+                                    value={tanggalKartu}
+                                    onChange={(e) => setTanggalKartu(e.target.value)}
+                                    className="font-semibold text-slate-900 bg-transparent outline-none"
+                                />
+                            </label>
+
                             <button
-                                onClick={() => handleSendWa(firstPendaftar)}
-                                className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium flex items-center gap-1.5 transition-colors shadow-xs"
+                                type="button"
+                                onClick={() => setIsEditingRules(v => !v)}
+                                className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 transition-colors shadow-2xs ${
+                                    isEditingRules
+                                        ? 'bg-amber-100 border-amber-400 text-amber-950'
+                                        : 'bg-white border-teal-200 text-slate-700 hover:bg-slate-50'
+                                }`}
                             >
-                                <i className="bi bi-whatsapp"></i> Kirim ke Wali
+                                <i className="bi bi-list-check text-amber-700"></i>
+                                Edit Tata Tertib ({rulesList.length})
+                                <i className={`bi bi-chevron-${isEditingRules ? 'up' : 'down'} text-[10px]`}></i>
                             </button>
-                        )}
+                        </div>
+
                         <button
-                            onClick={handlePrint}
-                            className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs"
+                            type="button"
+                            onClick={handleSaveDefaults}
+                            disabled={isSavingDefault}
+                            className="px-3 py-1 bg-white hover:bg-teal-100 text-teal-900 border border-teal-300 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50"
+                            title="Simpan Tempat, Tanggal, Mode Warna, dan Tata Tertib ini sebagai bawaan otomatis"
                         >
-                            <i className="bi bi-printer-fill"></i> {isBulk ? `Cetak Semua Kartu (${items.length})` : 'Cetak Kartu'}
+                            <i className={`bi ${isSavingDefault ? 'bi-arrow-repeat animate-spin' : 'bi-bookmark-check-fill'}`}></i>
+                            Set sebagai Default
                         </button>
                     </div>
+
+                    {/* Panel Editor Tata Tertib (Collapsible) */}
+                    {isEditingRules && (
+                        <div className="bg-white border border-amber-200 rounded-xl p-3 space-y-2 shadow-2xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <span className="font-bold text-slate-800">Edit Tata Tertib Peserta Ujian</span>
+                                    <span className="ml-2 text-[11px] text-slate-500">
+                                        Pisahkan setiap poin dengan baris baru (Enter).
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setTataTertib(DEFAULT_PSB_EXAM_CARD_RULES)}
+                                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                                >
+                                    <i className="bi bi-arrow-counterclockwise"></i>
+                                    Reset Standar
+                                </button>
+                            </div>
+                            <textarea
+                                rows={4}
+                                value={tataTertib}
+                                onChange={(e) => setTataTertib(e.target.value)}
+                                placeholder="Masukkan butir tata tertib ujian (satu baris per poin)..."
+                                className="w-full border border-slate-300 rounded-lg p-2 text-xs text-slate-900 focus:ring-1 focus:ring-teal-500 outline-none"
+                            />
+                        </div>
+                    )}
                 </div>
 
                 {/* Printable Exam Card Sheet - items-start & h-fit ensures card expands cleanly without clipping */}
@@ -210,7 +381,10 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                             return (
                                 <div
                                     key={pendaftar.id}
-                                    className="psb-exam-card-sheet bg-white border-2 border-dashed border-gray-400 p-6 sm:p-8 rounded-xl shadow-md w-full h-fit mx-auto text-gray-900 print:shadow-none print:border-solid print:border-black print:m-0 print:p-6"
+                                    className={`psb-exam-card-sheet bg-white border-2 border-dashed border-gray-400 p-6 sm:p-8 rounded-xl shadow-md w-full h-fit mx-auto text-gray-900 print:shadow-none print:border-solid print:border-black print:m-0 print:p-6 ${
+                                        isBw ? 'print-bw-mode' : ''
+                                    }`}
+                                    style={isBw ? { filter: 'grayscale(100%)' } : undefined}
                                 >
                                     {/* Kop Pesantren */}
                                     {(() => {
@@ -224,12 +398,12 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                                         alt="Logo"
                                                         width={64}
                                                         height={64}
-                                                        className="psb-kop-logo w-16 h-16 object-contain shrink-0"
+                                                        className={`psb-kop-logo w-16 h-16 object-contain shrink-0 ${isBw ? 'grayscale print-bw-grayscale' : ''}`}
                                                         referrerPolicy="no-referrer"
                                                     />
                                                 ) : (
                                                     <div
-                                                        className="psb-kop-logo w-16 h-16 rounded-full bg-teal-800 text-white flex items-center justify-center text-2xl font-black shrink-0"
+                                                        className={`psb-kop-logo w-16 h-16 rounded-full ${isBw ? 'bg-gray-800' : 'bg-teal-800'} text-white flex items-center justify-center text-2xl font-black shrink-0`}
                                                         style={{ width: '64px', height: '64px' }}
                                                     >
                                                         <i className="bi bi-building"></i>
@@ -264,7 +438,7 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                                         alt="Logo Ponpes"
                                                         width={64}
                                                         height={64}
-                                                        className="psb-kop-logo w-16 h-16 object-contain shrink-0"
+                                                        className={`psb-kop-logo w-16 h-16 object-contain shrink-0 ${isBw ? 'grayscale print-bw-grayscale' : ''}`}
                                                         referrerPolicy="no-referrer"
                                                     />
                                                 )}
@@ -274,8 +448,8 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
 
                                     {/* Judul Kartu */}
                                     <div className="text-center mb-4">
-                                        <div className="inline-block bg-teal-50 border border-teal-200 px-4 py-1 rounded-full">
-                                            <h3 className="text-xs sm:text-sm font-black text-teal-900 uppercase tracking-wide">
+                                        <div className={`inline-block border px-4 py-1 rounded-full ${isBw ? 'bg-gray-100 border-gray-400' : 'bg-teal-50 border-teal-200'}`}>
+                                            <h3 className={`text-xs sm:text-sm font-black uppercase tracking-wide ${isBw ? 'text-gray-950' : 'text-teal-900'}`}>
                                                 KARTU TANDA PESERTA UJIAN SELEKSI MASUK
                                             </h3>
                                         </div>
@@ -294,7 +468,7 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                                     alt="QR Code Registrasi"
                                                     width={96}
                                                     height={96}
-                                                    className="w-24 h-24 object-contain rounded"
+                                                    className={`w-24 h-24 object-contain rounded ${isBw ? 'grayscale print-bw-grayscale' : ''}`}
                                                     style={{
                                                         width: '96px',
                                                         height: '96px',
@@ -308,7 +482,11 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                                     QR Code
                                                 </div>
                                             )}
-                                            <span className="font-mono text-[10px] font-bold text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200">
+                                            <span className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                                isBw
+                                                    ? 'text-gray-900 bg-gray-100 border-gray-300'
+                                                    : 'text-teal-800 bg-teal-50 border-teal-200'
+                                            }`}>
                                                 {noReg}
                                             </span>
                                         </div>
@@ -321,7 +499,7 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                             </div>
                                             <div className="grid grid-cols-3 gap-1">
                                                 <span className="font-semibold text-gray-500">No. Registrasi</span>
-                                                <span className="col-span-2 font-mono font-bold text-teal-900">{noReg}</span>
+                                                <span className={`col-span-2 font-mono font-bold ${isBw ? 'text-gray-950' : 'text-teal-900'}`}>{noReg}</span>
                                             </div>
                                             <div className="grid grid-cols-3 gap-1">
                                                 <span className="font-semibold text-gray-500">NISN / NIK</span>
@@ -330,7 +508,9 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                             <div className="grid grid-cols-3 gap-1">
                                                 <span className="font-semibold text-gray-500">Jenjang / Jalur</span>
                                                 <span className="col-span-2 font-medium">
-                                                    <span className="bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded text-[11px] font-semibold mr-1.5">
+                                                    <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold mr-1.5 ${
+                                                        isBw ? 'bg-gray-200 text-gray-900' : 'bg-blue-100 text-blue-800'
+                                                    }`}>
                                                         {jenjang}
                                                     </span>
                                                     {pendaftar.jalurPendaftaran || 'Reguler'}
@@ -352,16 +532,18 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                     </div>
 
                                     {/* Jadwal & Lokasi Ujian */}
-                                    <div className="p-3 bg-teal-50/60 rounded-xl border border-teal-200 mb-4 text-xs">
+                                    <div className={`p-3 rounded-xl border mb-4 text-xs ${
+                                        isBw ? 'bg-gray-50 border-gray-300' : 'bg-teal-50/60 border-teal-200'
+                                    }`}>
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                             <div>
-                                                <span className="font-bold text-teal-900 block">Jadwal Ujian:</span>
+                                                <span className={`font-bold block ${isBw ? 'text-gray-950' : 'text-teal-900'}`}>Jadwal Ujian:</span>
                                                 <span className="font-medium text-gray-800">
-                                                    {tanggalUjian ? new Date(tanggalUjian).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '-'}
+                                                    {formatIndonesianDateSafe(tanggalUjian, true)}
                                                 </span>
                                             </div>
                                             <div>
-                                                <span className="font-bold text-teal-900 block">Ruang / Lokasi:</span>
+                                                <span className={`font-bold block ${isBw ? 'text-gray-950' : 'text-teal-900'}`}>Ruang / Lokasi:</span>
                                                 <span className="font-medium text-gray-800">{ruangUjian || 'Posko PSB'}</span>
                                             </div>
                                         </div>
@@ -370,7 +552,7 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                     {/* Lembar Verifikasi Penilaian Posko */}
                                     <div className="mb-4">
                                         <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wide mb-1.5 flex items-center gap-1.5">
-                                            <i className="bi bi-pencil-square text-teal-700"></i> Lembar Verifikasi & Nilai Penguji
+                                            <i className={`bi bi-pencil-square ${isBw ? 'text-gray-800' : 'text-teal-700'}`}></i> Lembar Verifikasi & Nilai Penguji
                                         </h4>
                                         <table className="w-full text-xs border border-gray-300 rounded-lg overflow-hidden">
                                             <thead className="bg-gray-100 text-gray-700 font-semibold text-[11px]">
@@ -419,19 +601,25 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                     </div>
 
                                     {/* Catatan Tata Tertib */}
-                                    <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-lg mb-6 text-[10px] text-amber-900 leading-relaxed">
-                                        <p className="font-bold mb-1">Tata Tertib Peserta Ujian:</p>
-                                        <ul className="list-disc list-inside space-y-0.5">
-                                            <li>Wajib membawa kartu peserta ujian fisik ini saat hadir di posko pesantren.</li>
-                                            <li>Membawa fotokopi berkas fisik (KK, Akta Kelahiran, SKL/Ijazah, dan Surat Sehat).</li>
-                                            <li>Berpakaian rapi, bersih, sopan, dan menutup aurat (busana muslim/muslimah).</li>
-                                            <li>Hadir minimal 15 menit sebelum pelaksanaan ujian dimulai.</li>
-                                        </ul>
-                                    </div>
+                                    {rulesList.length > 0 && (
+                                        <div className={`p-3 border rounded-lg mb-6 text-[10px] leading-relaxed ${
+                                            isBw
+                                                ? 'bg-gray-50 border-gray-300 text-gray-900'
+                                                : 'bg-amber-50/70 border-amber-200/80 text-amber-900'
+                                        }`}>
+                                            <p className="font-bold mb-1">Tata Tertib Peserta Ujian:</p>
+                                            <ul className="list-disc list-inside space-y-0.5">
+                                                {rulesList.map((rule, idx) => (
+                                                    <li key={idx}>{rule}</li>
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    )}
 
                                     {/* Tanda Tangan */}
                                     <div className="grid grid-cols-2 gap-4 text-center text-xs mt-6 pt-2">
                                         <div>
+                                            <p className="text-gray-500">&nbsp;</p>
                                             <p className="text-gray-500">Calon Santri / Wali,</p>
                                             <div className="h-14"></div>
                                             <p className="font-bold border-t border-gray-400 inline-block px-4 pt-1">
@@ -439,12 +627,19 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                             </p>
                                         </div>
                                         <div>
+                                            <p className="font-semibold text-gray-700">{titimangsaText}</p>
                                             <p className="text-gray-500">Panitia PSB Posko,</p>
                                             <div className="h-14"></div>
                                             <p className="font-bold border-t border-gray-400 inline-block px-4 pt-1">
                                                 (.........................................)
                                             </p>
                                         </div>
+                                    </div>
+
+                                    {/* Footer Print Info */}
+                                    <div className="mt-5 pt-2 border-t border-dashed border-gray-400 text-[10px] text-gray-600 flex flex-wrap justify-between items-center gap-2">
+                                        <span>{footerText}</span>
+                                        <span className="shrink-0">Dokumen Resmi Panitia PSB</span>
                                     </div>
                                 </div>
                             );

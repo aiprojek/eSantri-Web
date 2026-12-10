@@ -75,6 +75,26 @@ export interface SyncServiceDeps {
 const getDb = (deps?: SyncServiceDeps): ESantriDatabase => deps?.database ?? db;
 const getNow = (deps?: SyncServiceDeps): number => (deps?.now ? deps.now() : Date.now());
 
+let pendingAuditUnmuteTimer: ReturnType<typeof setTimeout> | null = null;
+const muteAuditForDatabase = (database: ESantriDatabase) => {
+    if (database !== db) return;
+    if (pendingAuditUnmuteTimer) {
+        clearTimeout(pendingAuditUnmuteTimer);
+        pendingAuditUnmuteTimer = null;
+    }
+    setAuditSyncMute(true);
+};
+const unmuteAuditForDatabaseDeferred = (database: ESantriDatabase) => {
+    if (database !== db) return;
+    if (pendingAuditUnmuteTimer) {
+        clearTimeout(pendingAuditUnmuteTimer);
+    }
+    pendingAuditUnmuteTimer = setTimeout(() => {
+        pendingAuditUnmuteTimer = null;
+        setAuditSyncMute(false);
+    }, 120);
+};
+
 // --- HELPER: COMPRESSION & DECOMPRESSION ---
 
 /**
@@ -771,34 +791,34 @@ export const downloadAndMergeMaster = async (
             }
 
             if (itemsToPut.length > 0) {
-                setAuditSyncMute(true);
-                try {
-                    await table.bulkPut(itemsToPut);
-                } finally {
-                    setTimeout(() => setAuditSyncMute(false), 120);
-                }
+                await table.bulkPut(itemsToPut);
             }
         };
 
-        for (const tableName of HUB_SPOKE_MASTER_TABLES) {
-            if (tableName === 'settings' && masterData.settings) {
-                const mSettings = masterData.settings[0];
-                if (mSettings) {
-                    const localSettings = await database.settings.toArray();
-                    if (localSettings.length > 0) {
-                        const lSettings = localSettings[0];
-                        if (getTime(mSettings.lastModified) >= getTime(lSettings.lastModified)) {
-                            const { id: _, ...rest } = mSettings;
-                            const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
-                            await database.settings.update(lSettings.id!, mergedSettings);
+        muteAuditForDatabase(database);
+        try {
+            for (const tableName of HUB_SPOKE_MASTER_TABLES) {
+                if (tableName === 'settings' && masterData.settings) {
+                    const mSettings = masterData.settings[0];
+                    if (mSettings) {
+                        const localSettings = await database.settings.toArray();
+                        if (localSettings.length > 0) {
+                            const lSettings = localSettings[0];
+                            if (getTime(mSettings.lastModified) >= getTime(lSettings.lastModified)) {
+                                const { id: _, ...rest } = mSettings;
+                                const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
+                                await database.settings.update(lSettings.id!, mergedSettings);
+                            }
+                        } else {
+                            await database.settings.add(mSettings);
                         }
-                    } else {
-                        await database.settings.add(mSettings);
                     }
+                } else {
+                    await mergeTable(tableName, masterData[tableName]);
                 }
-            } else {
-                await mergeTable(tableName, masterData[tableName]);
             }
+        } finally {
+            unmuteAuditForDatabaseDeferred(database);
         }
     });
 
@@ -1103,7 +1123,7 @@ export const processInboxFile = async (
         }
 
         if (conflicts.length === 0) {
-            setAuditSyncMute(true);
+            muteAuditForDatabase(database);
             try {
                 for (const batch of stagedPuts) {
                     const table = (database as any)[batch.tableName];
@@ -1118,7 +1138,7 @@ export const processInboxFile = async (
                     }
                 }
             } finally {
-                setTimeout(() => setAuditSyncMute(false), 120);
+                unmuteAuditForDatabaseDeferred(database);
             }
             await reconcileDuplicatePendaftarInDb(database).catch(() => 0);
         }

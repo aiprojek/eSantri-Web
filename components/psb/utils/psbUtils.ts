@@ -615,7 +615,7 @@ export const healPendaftarRecordWithDetails = (
     };
 
     const numericFields = new Set(['tinggiBadan', 'beratBadan', 'anakKe', 'jumlahSaudara', 'gelombang', 'targetJuz']);
-    const metadataKeysToDrop = new Set(['sheetname', 'jenjangid', 'status', 'tanggaldaftar', 'drivefolderid', 'folderid', 'id', 'nomorregistrasi', 'timestamp', 'tahunajaran', 'tahunajaranaktif', 'psbtahunajaran']);
+    const metadataKeysToDrop = new Set(['sheetname', 'jenjangid', 'status', 'tanggaldaftar', 'drivefolderid', 'folderid', 'id', 'nomorregistrasi', 'timestamp']);
 
     const parseNumeric = (val: any): number | undefined => {
         if (val === undefined || val === null || val === '') return undefined;

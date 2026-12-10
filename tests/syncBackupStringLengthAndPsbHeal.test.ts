@@ -256,4 +256,104 @@ describe('Sync/Backup Invalid String Length & PSB Auto-Heal Regression', () => {
         expect(logs[0].old_data.nested.deepText.length).toBeLessThan(2020);
         expect(logs[0].old_data.nested.arr[0]).toBe('[Data Berkas/Gambar Base64]');
     });
+
+    it('PoC: serializeObjectToJsonParts chunks nested arrays on RangeError and respects Date.toJSON()', () => {
+        const createdAt = new Date('2026-12-09T12:00:00.000Z');
+        const giantNestedArray = ['alpha', 'beta', { deep: 'gamma' }];
+        const recordWithGiantArray = {
+            id: 42,
+            createdAt,
+            nestedList: giantNestedArray,
+        };
+        const payload = {
+            records: [recordWithGiantArray],
+        };
+
+        const origStringify = JSON.stringify;
+        vi.spyOn(JSON, 'stringify').mockImplementation((val: any, ...rest: any[]) => {
+            if (val === recordWithGiantArray || val === giantNestedArray) {
+                throw new RangeError('Invalid string length');
+            }
+            return origStringify(val, ...(rest as [any, any]));
+        });
+
+        const parts = serializeObjectToJsonParts(payload);
+        const parsed = JSON.parse(new TextDecoder().decode(encodeJsonPartsToUint8Array(parts)));
+        expect(parsed.records).toHaveLength(1);
+        expect(parsed.records[0].createdAt).toBe('2026-12-09T12:00:00.000Z');
+        expect(parsed.records[0].nestedList).toEqual(['alpha', 'beta', { deep: 'gamma' }]);
+    });
+
+    it('PoC: sanitizeSnapshot preserves Date, strips binary buffers & proto keys, redacts secrets, and stops cycles cleanly', async () => {
+        const circular: any = {
+            createdAt: new Date('2026-12-09T08:30:00.000Z'),
+            binaryBuf: new Uint8Array([1, 2, 3, 4]),
+            nested: {
+                cloudAdminKey: 'super-secret-admin-key',
+                geminiApiKey: 'AIzaSecretKey123',
+            },
+        };
+        circular.self = circular;
+        const rawWithProto = JSON.parse('{"__proto__":{"polluted":true},"safeField":"ok"}');
+
+        await logActivity('UPDATE', 'settings', 'audit-poc-1', rawWithProto, circular, 'auditor');
+
+        const logs = await db.auditLogs.toArray();
+        expect(logs.length).toBe(1);
+        expect(logs[0].old_data.safeField).toBe('ok');
+        expect(Object.prototype.hasOwnProperty.call(logs[0].old_data, '__proto__')).toBe(false);
+        expect(logs[0].new_data.createdAt).toBe('2026-12-09T08:30:00.000Z');
+        expect(logs[0].new_data.binaryBuf).toBe('[Data Biner]');
+        expect(logs[0].new_data.nested.cloudAdminKey).toBe('[REDACTED]');
+        expect(logs[0].new_data.nested.geminiApiKey).toBe('[REDACTED]');
+        expect(logs[0].new_data.self).toBe('[Referensi Melingkar]');
+    });
+
+    it('PoC: healPendaftarRecordWithDetails promotes customData.tahunAjaran instead of dropping it before aliasMap', () => {
+        const applicant = {
+            id: 6601,
+            namaLengkap: 'Umar Calon Baru',
+            jenisKelamin: 'Laki-laki',
+            tempatLahir: 'Yogyakarta',
+            tanggalLahir: '2012-06-01',
+            kewarganegaraan: 'WNI',
+            alamat: { detail: 'Jl. Kenanga' },
+            namaAyah: 'Ali',
+            namaIbu: 'Aisyah',
+            jenjangId: 1,
+            kelasId: 0,
+            rombelId: 0,
+            tanggalMasuk: '2026-12-09',
+            jenisSantri: 'Mondok - Baru',
+            tanggalDaftar: '2026-12-09',
+            status: 'Baru',
+            customData: JSON.stringify({
+                tahunAjaran: '2027/2028',
+                __cloudSubmissionId: 'sub-6601',
+            }),
+        } as Pendaftar;
+
+        const pass1 = healPendaftarRecordWithDetails(applicant, initialSettings);
+        expect(pass1.changed).toBe(true);
+        expect(pass1.healed.tahunAjaran).toBe('2027/2028');
+        const customAfter = JSON.parse(pass1.healed.customData || '{}');
+        expect(customAfter.tahunAjaran).toBeUndefined();
+        expect(customAfter.__cloudSubmissionId).toBe('sub-6601');
+
+        const pass2 = healPendaftarRecordWithDetails(pass1.healed, initialSettings);
+        expect(pass2.changed).toBe(false);
+    });
+
+    it('PoC: decryptBackupPayload rejects malformed base64 and non-12-byte IV with safe Indonesian error', async () => {
+        const valid = await encryptBackupPayload({ santri: [{ id: 1 }] }, 'SandiKuat#2026');
+
+        await expect(
+            decryptBackupPayload({ ...valid, ciphertext: '%%%invalid-base64%%%' }, 'SandiKuat#2026')
+        ).rejects.toThrow('Password cadangan salah atau file cadangan rusak/dimodifikasi.');
+
+        const shortIvB64 = Buffer.from(new Uint8Array(4)).toString('base64');
+        await expect(
+            decryptBackupPayload({ ...valid, iv: shortIvB64 }, 'SandiKuat#2026')
+        ).rejects.toThrow('Password cadangan salah atau file cadangan rusak/dimodifikasi.');
+    });
 });

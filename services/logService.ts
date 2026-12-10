@@ -1,7 +1,7 @@
 import { db } from '../db';
 import { AuditLog } from '../types';
 import { v4 as uuidv4 } from 'uuid';
-import { redactSecretsForAudit } from '../utils/secretSanitizer';
+import { isAuditSecretKeyName } from '../utils/secretSanitizer';
 
 let isSyncingMuted = false;
 const recentLogKeys = new Map<string, number>();
@@ -72,10 +72,13 @@ const buildCandidateSnapshot = (obj: any, mods: Record<string, any>) => {
     return next;
 };
 
+const SNAPSHOT_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
- * Sanitizes large binary/base64 strings from audit snapshots to keep IndexedDB & Cloud sync lightweight.
+ * Sanitizes large binary/base64 strings, secret keys, and special objects from audit snapshots
+ * in a single O(N) pass to keep IndexedDB & Cloud sync lightweight.
  */
-const sanitizeSnapshotValue = (val: any, depth: number): any => {
+const sanitizeSnapshotValue = (val: any, depth: number, seen: WeakSet<object> = new WeakSet()): any => {
     if (val === null || val === undefined) return val;
     if (typeof val === 'string') {
         if (val.length > 500 && /^data:(?:image|application|[a-z]+\/[a-z0-9.+-]+;base64)/i.test(val)) {
@@ -87,21 +90,45 @@ const sanitizeSnapshotValue = (val: any, depth: number): any => {
         return val;
     }
     if (typeof val !== 'object') return val;
+    if (val instanceof Date) {
+        return Number.isFinite(val.getTime()) ? val.toISOString() : null;
+    }
+    if (val instanceof RegExp) {
+        return val.toString();
+    }
+    if (val instanceof ArrayBuffer || ArrayBuffer.isView(val)) {
+        return '[Data Biner]';
+    }
+    if ((typeof Blob !== 'undefined' && val instanceof Blob) || (typeof File !== 'undefined' && val instanceof File)) {
+        return '[Berkas Biner]';
+    }
     if (depth > 6) return '[Objek Terlalu Dalam]';
-    if (Array.isArray(val)) {
-        const sliced = val.length > 30 ? val.slice(0, 30) : val;
-        const mapped = sliced.map((item) => sanitizeSnapshotValue(item, depth + 1));
-        if (val.length > 30) {
-            mapped.push(`...(${val.length - 30} item lainnya)`);
+    if (seen.has(val)) return '[Referensi Melingkar]';
+
+    seen.add(val);
+    try {
+        if (Array.isArray(val)) {
+            const sliced = val.length > 30 ? val.slice(0, 30) : val;
+            const mapped = sliced.map((item) => sanitizeSnapshotValue(item, depth + 1, seen));
+            if (val.length > 30) {
+                mapped.push(`...(${val.length - 30} item lainnya)`);
+            }
+            return mapped;
         }
-        return mapped;
+
+        const clone: Record<string, any> = {};
+        for (const [k, v] of Object.entries(val)) {
+            if (SNAPSHOT_PROTO_KEYS.has(k)) continue;
+            if (isAuditSecretKeyName(k) && typeof v === 'string' && v.trim() !== '') {
+                clone[k] = '[REDACTED]';
+            } else {
+                clone[k] = sanitizeSnapshotValue(v, depth + 1, seen);
+            }
+        }
+        return clone;
+    } finally {
+        seen.delete(val);
     }
-    const redacted = redactSecretsForAudit(val);
-    const clone: Record<string, any> = {};
-    for (const [k, v] of Object.entries(redacted)) {
-        clone[k] = sanitizeSnapshotValue(v, depth + 1);
-    }
-    return clone;
 };
 
 const sanitizeSnapshot = (data: any): any => {

@@ -458,23 +458,39 @@ const AUDIT_SECRET_KEY_NAMES = new Set([
     'recoveryKeyHash',
 ]);
 
+export const isAuditSecretKeyName = (key: string): boolean => AUDIT_SECRET_KEY_NAMES.has(key);
+
+const AUDIT_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
  * Redaksi field rahasia sebelum snapshot settings/users masuk ke db.auditLogs (yang ikut tersinkron ke cloud).
  */
-export const redactSecretsForAudit = (value: any, depth: number = 0): any => {
+export const redactSecretsForAudit = (
+    value: any,
+    depth: number = 0,
+    seen: WeakSet<object> = new WeakSet()
+): any => {
     if (!value || typeof value !== 'object' || depth > 6) return value;
-    if (Array.isArray(value)) {
-        return value.map((item) => redactSecretsForAudit(item, depth + 1));
-    }
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(value)) {
-        if (AUDIT_SECRET_KEY_NAMES.has(k) && typeof v === 'string' && v.trim() !== '') {
-            out[k] = '[REDACTED]';
-        } else if (v && typeof v === 'object') {
-            out[k] = redactSecretsForAudit(v, depth + 1);
-        } else {
-            out[k] = v;
+    if (value instanceof Date) return value;
+    if (seen.has(value)) return '[Referensi Melingkar]';
+    seen.add(value);
+    try {
+        if (Array.isArray(value)) {
+            return value.map((item) => redactSecretsForAudit(item, depth + 1, seen));
         }
+        const out: Record<string, any> = {};
+        for (const [k, v] of Object.entries(value)) {
+            if (AUDIT_PROTO_KEYS.has(k)) continue;
+            if (AUDIT_SECRET_KEY_NAMES.has(k) && typeof v === 'string' && v.trim() !== '') {
+                out[k] = '[REDACTED]';
+            } else if (v && typeof v === 'object') {
+                out[k] = redactSecretsForAudit(v, depth + 1, seen);
+            } else {
+                out[k] = v;
+            }
+        }
+        return out;
+    } finally {
+        seen.delete(value);
     }
-    return out;
 };

@@ -1,7 +1,6 @@
 
 import React, { useMemo, useState } from 'react';
 import { Santri, PondokSettings, ReportType } from '../../types';
-import { useAppContext } from '../../AppContext';
 import { useReportConfig } from '../../hooks/useReportConfig';
 import { formatAcademicYearDisplay, getAcademicYearOptions } from '../../utils/academicYear';
 
@@ -153,7 +152,6 @@ type ReportOptionsProps = {
 };
 
 export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSantri, settings, selectedJenjangId }) => {
-    const { onUpdateSettings, showToast } = useAppContext();
     const { activeReport, options } = config;
     const availableAcademicYears = useMemo(() => getAcademicYearOptions(settings), [settings]);
     
@@ -581,49 +579,9 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
               </div>
             );
         case ReportType.KartuSantri: {
-             const handleSaveCardDefaults = () => {
-                 onUpdateSettings({
-                     ...settings,
-                     cardPrintDefaults: {
-                         cardDesign: options.cardDesign,
-                         cardColorMode: options.cardColorMode,
-                         cardWidth: options.cardWidth,
-                         cardHeight: options.cardHeight,
-                         cardFields: options.cardFields,
-                         cardShowQRCode: options.cardShowQRCode,
-                         cardQRPlacement: options.cardQRPlacement,
-                         cardValidityMode: options.cardValidityMode,
-                         cardValidUntil: options.cardValidUntil,
-                         cardBacksideLayout: options.cardBacksideLayout,
-                         cardRulesTitle: options.cardRulesTitle,
-                         cardRules: options.cardRules,
-                         cardRulesFontSize: options.cardRulesFontSize,
-                         cardRulesCustomColor: options.cardRulesCustomColor,
-                         cardShowQuote: options.cardShowQuote,
-                         cardCustomQuote: options.cardCustomQuote,
-                         cardPrintPlace: options.cardPrintPlace,
-                         cardPrintDate: options.cardPrintDate,
-                         cardSignatoryTitle: options.cardSignatoryTitle,
-                         cardSignatoryId: options.cardSignatoryId,
-                     },
-                 });
-                 showToast('Pengaturan cetak kartu santri disimpan sebagai default.', 'success');
-             };
-
              return (
                 <div className="pt-4 border-t space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-md font-semibold text-gray-700">Kustomisasi Kartu Santri</h3>
-                        <button
-                            type="button"
-                            onClick={handleSaveCardDefaults}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors shadow-xs"
-                            title="Simpan desain, warna, tempat, tanggal, dan tata tertib saat ini sebagai bawaan"
-                        >
-                            <i className="bi bi-bookmark-check"></i>
-                            Simpan sebagai Default
-                        </button>
-                    </div>
+                    <h3 className="text-md font-semibold text-gray-700">Kustomisasi Kartu Santri</h3>
 
                     {/* Design Selection */}
                     <div>
@@ -637,72 +595,6 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                                 <option key={design.id} value={design.id}>{design.label}</option>
                             ))}
                         </select>
-                    </div>
-
-                    {/* Mode Warna Cetak */}
-                    <div>
-                        <label className="block mb-2 text-sm font-medium text-gray-700">Mode Warna Cetak</label>
-                        <div className="grid grid-cols-2 gap-2">
-                            <button
-                                type="button"
-                                onClick={() => options.setCardColorMode('color')}
-                                className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                                    options.cardColorMode !== 'bw'
-                                        ? 'bg-teal-600 text-white border-teal-600'
-                                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                                }`}
-                            >
-                                <i className="bi bi-palette-fill"></i>
-                                Berwarna
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => options.setCardColorMode('bw')}
-                                className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                                    options.cardColorMode === 'bw'
-                                        ? 'bg-gray-900 text-white border-gray-900'
-                                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                                }`}
-                            >
-                                <i className="bi bi-circle-half"></i>
-                                Hitam Putih
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Tempat & Tanggal Pembuatan/Cetak */}
-                    <div className="rounded-lg bg-gray-50 border border-gray-200 p-3 space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-gray-700">Tempat &amp; Tanggal Kartu</span>
-                            <button
-                                type="button"
-                                onClick={handleSaveCardDefaults}
-                                className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 hover:underline"
-                            >
-                                Simpan Default
-                            </button>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <div>
-                                <label className="block mb-1 text-xs font-medium text-gray-600">Tempat Pengesahan / Cetak</label>
-                                <input
-                                    type="text"
-                                    value={options.cardPrintPlace}
-                                    onChange={e => options.setCardPrintPlace(e.target.value)}
-                                    placeholder={settings.kabupatenKota || 'Contoh: Banyumas'}
-                                    className="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg w-full p-2"
-                                />
-                            </div>
-                            <div>
-                                <label className="block mb-1 text-xs font-medium text-gray-600">Tanggal Pengesahan / Cetak</label>
-                                <input
-                                    type="date"
-                                    value={options.cardPrintDate}
-                                    onChange={e => options.setCardPrintDate(e.target.value)}
-                                    className="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg w-full p-2"
-                                />
-                            </div>
-                        </div>
                     </div>
 
                     {/* Ukuran Kartu - Full width stacked */}
@@ -906,33 +798,8 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                             Opsi Bersebelahan cocok untuk cetak manual & laminating. Opsi Halaman Terpisah merender sisi belakang di lembar kertas berikutnya.
                         </p>
                         
-                        {options.cardBacksideLayout === 'none' && (
-                            <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900">
-                                <span>Layout saat ini hanya 1 sisi. Aktifkan sisi belakang agar tata tertib ikut tercetak.</span>
-                                <button
-                                    type="button"
-                                    onClick={() => options.setCardBacksideLayout('side-by-side')}
-                                    className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold shrink-0"
-                                >
-                                    Aktifkan
-                                </button>
-                            </div>
-                        )}
-
-                        <div className="mt-3 space-y-4 rounded-lg bg-gray-50 border border-gray-200 p-3">
-                            {/* Judul Header Tata Tertib */}
-                            <div>
-                                <label className="block text-xs font-semibold text-gray-800 mb-1">
-                                    Judul Tata Tertib (Sisi Belakang)
-                                </label>
-                                <input
-                                    type="text"
-                                    value={options.cardRulesTitle}
-                                    onChange={e => options.setCardRulesTitle(e.target.value)}
-                                    placeholder="Tata Tertib dan Ketentuan Kartu Santri"
-                                    className="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg w-full p-2 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
-                                />
-                            </div>
+                        {options.cardBacksideLayout !== 'none' && (
+                            <div className="mt-3 space-y-4 rounded-lg bg-gray-50 border border-gray-200 p-3">
 
                             {/* Header / Title */}
                             <div>
@@ -988,11 +855,10 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                                         type="button"
                                         onClick={() => {
                                             const defaultTemplate = `Kartu ini adalah tanda pengenal resmi santri {NamaPonpes}.\nSantri wajib membawa kartu ini selama berada di lingkungan pesantren atau saat mengikuti kegiatan resmi.\nKartu ini tidak boleh dipindahtangankan kepada orang lain.\nApabila kartu ini hilang atau rusak, santri wajib segera melapor kepada pengurus kesantrian untuk proses penggantian.\nKartu ini berlaku sebagai akses (jika terintegrasi) untuk peminjaman perpustakaan, layanan kesehatan, dan transaksi koperasi.`;
-                                            options.setCardRulesTitle('Tata Tertib dan Ketentuan Kartu Santri');
                                             options.setCardRules(defaultTemplate);
                                         }}
                                         className="inline-flex items-center gap-1 px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded text-[11px] font-medium transition-colors ml-auto"
-                                        title="Kembalikan judul dan susunan teks ke bawaan"
+                                        title="Kembalikan susunan teks ke bawaan"
                                     >
                                         <i className="bi bi-arrow-counterclockwise text-gray-500"></i>
                                         Reset Standar
@@ -1117,31 +983,48 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                                 </div>
 
                                 <div className="space-y-3 pt-2 border-t border-gray-200">
-                                    <div>
-                                        <label className="block mb-1 text-xs font-medium text-gray-700">Jabatan Penanda Tangan (Belakang)</label>
+                                    <label className="flex items-center gap-2 cursor-pointer select-none">
                                         <input
-                                            type="text"
-                                            value={options.cardSignatoryTitle}
-                                            onChange={e => options.setCardSignatoryTitle(e.target.value)}
-                                            className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5"
-                                            placeholder="Contoh: Mudir Marhalah"
+                                            type="checkbox"
+                                            id="card-show-back-signature"
+                                            checked={options.cardShowBackSignature ?? true}
+                                            onChange={e => options.setCardShowBackSignature(e.target.checked)}
+                                            className="w-4 h-4 text-teal-600 bg-gray-100 border-gray-300 rounded focus:ring-teal-500"
                                         />
-                                    </div>
-                                    <div>
-                                        <label className="block mb-1 text-xs font-medium text-gray-700">Penanda Tangan (Belakang)</label>
-                                        <select
-                                            value={options.cardSignatoryId}
-                                            onChange={e => options.setCardSignatoryId(e.target.value)}
-                                            className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5"
-                                        >
-                                            <option value="">-- Pengasuh Utama --</option>
-                                            {settings.tenagaPengajar.map((p: any) => (
-                                                <option key={p.id} value={p.id.toString()}>{p.nama}</option>
-                                            ))}
-                                        </select>
-                                    </div>
+                                        <span className="text-xs font-semibold text-gray-800">
+                                            Tampilkan Tanda Tangan di Bagian Belakang
+                                        </span>
+                                    </label>
+                                    {(options.cardShowBackSignature ?? true) && (
+                                        <>
+                                            <div>
+                                                <label className="block mb-1 text-xs font-medium text-gray-700">Jabatan Penanda Tangan (Belakang)</label>
+                                                <input
+                                                    type="text"
+                                                    value={options.cardSignatoryTitle}
+                                                    onChange={e => options.setCardSignatoryTitle(e.target.value)}
+                                                    className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5"
+                                                    placeholder="Contoh: Mudir Marhalah"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block mb-1 text-xs font-medium text-gray-700">Penanda Tangan (Belakang)</label>
+                                                <select
+                                                    value={options.cardSignatoryId}
+                                                    onChange={e => options.setCardSignatoryId(e.target.value)}
+                                                    className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5"
+                                                >
+                                                    <option value="">-- Pengasuh Utama --</option>
+                                                    {settings.tenagaPengajar.map((p: any) => (
+                                                        <option key={p.id} value={p.id.toString()}>{p.nama}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
                             </div>
+                        )}
                     </div>
                     
                     <SantriSelector title="" printMode={options.cardPrintMode} setPrintMode={options.setCardPrintMode} selectedIds={options.selectedCardSantriIds} setSelectedIds={options.setSelectedCardSantriIds} radioGroupName="card" filteredSantri={filteredSantri} />

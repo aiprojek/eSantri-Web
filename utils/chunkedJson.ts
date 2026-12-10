@@ -33,7 +33,12 @@ const pushJsonStringParts = (value: string, parts: string[], sliceChars: number 
     parts.push('"');
 };
 
-const safeStringifyValueToParts = (value: unknown, parts: string[], maxChunkChars: number): void => {
+const safeStringifyValueToParts = (
+    value: unknown,
+    parts: string[],
+    maxChunkChars: number,
+    seen: WeakSet<object> = new WeakSet()
+): void => {
     if (typeof value === 'string') {
         pushJsonStringParts(value, parts);
         return;
@@ -47,24 +52,56 @@ const safeStringifyValueToParts = (value: unknown, parts: string[], maxChunkChar
         }
         return;
     } catch (err) {
-        if (!(err instanceof RangeError) || !value || typeof value !== 'object' || Array.isArray(value)) {
+        if (!(err instanceof RangeError) || !value || typeof value !== 'object') {
             throw err;
         }
     }
 
-    // Fallback for an unusually huge single object that failed JSON.stringify
-    const obj = value as Record<string, unknown>;
-    parts.push('{');
-    let firstProp = true;
-    for (const [k, v] of Object.entries(obj)) {
-        if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
-        if (!firstProp) parts.push(',');
-        firstProp = false;
-        parts.push(JSON.stringify(k));
-        parts.push(':');
-        safeStringifyValueToParts(v, parts, maxChunkChars);
+    if (seen.has(value as object)) {
+        throw new TypeError('Converting circular structure to JSON');
     }
-    parts.push('}');
+    seen.add(value as object);
+
+    try {
+        if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+            const jsonVal = (value as { toJSON: () => unknown }).toJSON();
+            if (jsonVal !== value) {
+                safeStringifyValueToParts(jsonVal, parts, maxChunkChars, seen);
+                return;
+            }
+        }
+
+        if (Array.isArray(value)) {
+            parts.push('[');
+            for (let i = 0; i < value.length; i++) {
+                if (i > 0) parts.push(',');
+                const item = value[i];
+                if (item === undefined || typeof item === 'function' || typeof item === 'symbol') {
+                    parts.push('null');
+                } else {
+                    safeStringifyValueToParts(item, parts, maxChunkChars, seen);
+                }
+            }
+            parts.push(']');
+            return;
+        }
+
+        // Fallback for an unusually huge single object that failed JSON.stringify
+        const obj = value as Record<string, unknown>;
+        parts.push('{');
+        let firstProp = true;
+        for (const [k, v] of Object.entries(obj)) {
+            if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+            if (!firstProp) parts.push(',');
+            firstProp = false;
+            parts.push(JSON.stringify(k));
+            parts.push(':');
+            safeStringifyValueToParts(v, parts, maxChunkChars, seen);
+        }
+        parts.push('}');
+    } finally {
+        seen.delete(value as object);
+    }
 };
 
 /**
@@ -76,6 +113,9 @@ export const serializeObjectToJsonParts = (
     obj: Record<string, unknown>,
     options?: { maxChunkChars?: number }
 ): string[] => {
+    if (!obj || typeof obj !== 'object') {
+        return [JSON.stringify(obj ?? {}) ?? 'null'];
+    }
     const maxChunkChars = Math.max(8192, options?.maxChunkChars ?? DEFAULT_CHUNK_CHARS);
     const parts: string[] = [];
     let currentBuffer = '{';

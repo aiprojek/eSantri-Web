@@ -25,6 +25,7 @@ import {
 } from '../../../services/santriBerkasService';
 import { buildStandardExportFileName } from '../../../utils/exportFileName';
 import { mergePortalConfig } from '../../../services/portalGasService';
+import { setAuditSyncMute } from '../../../services/logService';
 import { sanitizeRestoredBackupTableRows } from '../../../utils/sanitizeBackup';
 
 interface TabBackupProps {
@@ -485,24 +486,29 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                 try {
                     const permissionMigrationItems: PermissionMigrationItem[] = [];
                     const txTables = restorePlan.map((item) => item.table);
-                    await (db as any).transaction('rw', ...txTables, async () => {
-                        const existingLocalSettings = await db.settings.toArray();
-                        const localSettingSnapshot = existingLocalSettings[0] || null;
+                    setAuditSyncMute(true);
+                    try {
+                        await (db as any).transaction('rw', ...txTables, async () => {
+                            const existingLocalSettings = await db.settings.toArray();
+                            const localSettingSnapshot = existingLocalSettings[0] || null;
 
-                        for (const item of restorePlan) {
-                            await item.table.clear();
-                            if (item.rows.length === 0) continue;
+                            for (const item of restorePlan) {
+                                await item.table.clear();
+                                if (item.rows.length === 0) continue;
 
-                            const sanitizedRows = sanitizeRestoredBackupTableRows(item.key, item.rows, {
-                                localSettingSnapshot,
-                                mergePortalConfig,
-                                permissionMigrationItems,
-                            });
-                            if (sanitizedRows.length > 0) {
-                                await item.table.bulkPut(sanitizedRows);
+                                const sanitizedRows = sanitizeRestoredBackupTableRows(item.key, item.rows, {
+                                    localSettingSnapshot,
+                                    mergePortalConfig,
+                                    permissionMigrationItems,
+                                });
+                                if (sanitizedRows.length > 0) {
+                                    await item.table.bulkPut(sanitizedRows);
+                                }
                             }
-                        }
-                    });
+                        });
+                    } finally {
+                        setTimeout(() => setAuditSyncMute(false), 120);
+                    }
 
                     const restoredKeys = restorePlan.map((item) => item.key);
                     const restoredLabels = RESTORE_TABLE_CONFIG
@@ -578,6 +584,14 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                 if (restoreInputRef.current) {
                     restoreInputRef.current.value = '';
                 }
+            }
+        };
+
+        reader.onerror = () => {
+            console.error('Failed to read backup file:', reader.error);
+            showToast('Gagal membaca file cadangan dari perangkat. Pastikan file tidak rusak atau terlalu besar.', 'error');
+            if (restoreInputRef.current) {
+                restoreInputRef.current.value = '';
             }
         };
 

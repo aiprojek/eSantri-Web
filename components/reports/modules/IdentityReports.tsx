@@ -216,8 +216,7 @@ const CardBarcodeView: React.FC<{ value: string; width?: number; height?: number
 // --- KARTU SANTRI ---
 
 const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; options: any }> = ({ santri, settings, options }) => {
-    const { cardDesign, cardColorMode = 'color', cardValidUntil, cardFields, cardWidth, cardHeight, cardValidityMode, cardShowQRCode, cardQRPlacement = 'with_photo' } = options || {};
-    const isBw = cardColorMode === 'bw';
+    const { cardDesign, cardValidUntil, cardFields, cardWidth, cardHeight, cardValidityMode, cardShowQRCode, cardQRPlacement = 'with_photo' } = options || {};
     const rombel = settings.rombel?.find(r => r.id === santri.rombelId);
     const kelas = rombel ? settings.kelas?.find(k => k.id === rombel.kelasId) : (santri.kelasId ? settings.kelas?.find(k => k.id === santri.kelasId) : undefined);
     const jenjang = kelas ? settings.jenjang?.find(j => j.id === kelas.jenjangId) : (santri.jenjangId ? settings.jenjang?.find(j => j.id === santri.jenjangId) : undefined);
@@ -392,7 +391,6 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
         height: `${cardHeight}cm`,
         flexShrink: 0,
         boxSizing: 'border-box',
-        ...(isBw ? { filter: 'grayscale(100%)' } : {}),
     };
 
     const themeQrStyles: Record<string, { badgeBorder: string; onlyBorder: string }> = {
@@ -440,12 +438,7 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
         qrPositionClass?: string;
         isDark?: boolean;
     }) => {
-        const themeStyle = isBw
-            ? {
-                badgeBorder: 'border border-gray-800 ring-1 ring-gray-400 shadow-xs',
-                onlyBorder: 'border-2 border-gray-800 shadow-sm'
-            }
-            : (themeQrStyles[variant] || themeQrStyles.classic);
+        const themeStyle = themeQrStyles[variant] || themeQrStyles.classic;
         const isCircular = shapeClass.includes('rounded-full');
 
         if (cardShowQRCode && cardQRPlacement === 'replace_photo') {
@@ -467,7 +460,7 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
                     <SmartAvatar
                         santri={santri}
                         variant={variant}
-                        className={`w-full h-full object-cover ${shapeClass} ${borderClass} ${isBw ? 'grayscale print-bw-grayscale' : ''}`}
+                        className={`w-full h-full object-cover ${shapeClass} ${borderClass}`}
                         forcePlaceholder={!showPhoto}
                     />
                     {nisValue && (
@@ -483,7 +476,7 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
             <SmartAvatar
                 santri={santri}
                 variant={variant}
-                className={`${widthClass} ${heightClass} object-cover ${shapeClass} ${borderClass} ${isBw ? 'grayscale print-bw-grayscale' : ''}`}
+                className={`${widthClass} ${heightClass} object-cover ${shapeClass} ${borderClass}`}
                 forcePlaceholder={!showPhoto}
             />
         );
@@ -501,27 +494,21 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
 
     // --- Design 1: Classic Traditional ---
     if (cardDesign === 'classic') {
-        const bgMain = isBw ? '#1f2937' : '#1B4D3E';
-        const borderAccent = isBw ? '#d1d5db' : '#D4AF37';
-        const accentText = isBw ? 'text-gray-200' : 'text-[#D4AF37]';
-        const headerBorder = isBw ? 'border-gray-400/40' : 'border-[#D4AF37]/30';
-        const photoBorder = isBw ? 'border-2 border-gray-300 shadow-lg bg-gray-100' : 'border-2 border-[#D4AF37] shadow-lg bg-[#f0fdf4]';
-        const imgBw = isBw ? 'grayscale print-bw-grayscale' : '';
         return (
-            <div className={`rounded-xl overflow-hidden relative flex flex-col text-white border-4 border-double ${isBw ? 'print-bw-mode' : ''}`}
-                 style={{ ...cardStyle, backgroundColor: bgMain, borderColor: borderAccent, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' } as any}>
-                <div className={`flex justify-between items-center px-2 py-1.5 border-b ${headerBorder} bg-black/20 h-1/4`}>
+            <div className="rounded-xl overflow-hidden relative flex flex-col text-white border-4 border-double"
+                 style={{ ...cardStyle, backgroundColor: '#1B4D3E', borderColor: '#D4AF37', printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' } as any}>
+                <div className="flex justify-between items-center px-2 py-1.5 border-b border-[#D4AF37]/30 bg-black/20 h-1/4">
                     {/* Left Logo (Yayasan) */}
                     <div className="w-10 h-full flex items-center justify-center">
-                        {settings.logoYayasanUrl && <img src={settings.logoYayasanUrl} alt="Logo Yayasan" className={`max-h-full max-w-full object-contain ${imgBw}`} referrerPolicy="no-referrer" />}
+                        {settings.logoYayasanUrl && <img src={settings.logoYayasanUrl} alt="Logo Yayasan" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />}
                     </div>
                     <div className="text-center flex-grow px-1">
-                        <div className={`${classicYayasanSize} font-bold uppercase tracking-wider ${accentText} leading-tight break-words`}>{settings.namaYayasan}</div>
+                        <div className={`${classicYayasanSize} font-bold uppercase tracking-wider text-[#D4AF37] leading-tight break-words`}>{settings.namaYayasan}</div>
                         <div className={`${classicPonpesSize} font-bold leading-tight break-words`}>{settings.namaPonpes}</div>
                     </div>
                     {/* Right Logo (Ponpes) */}
                     <div className="w-10 h-full flex items-center justify-center">
-                        {settings.logoPonpesUrl && <img src={settings.logoPonpesUrl} alt="Logo Ponpes" className={`max-h-full max-w-full object-contain ${imgBw}`} referrerPolicy="no-referrer" />}
+                        {settings.logoPonpesUrl && <img src={settings.logoPonpesUrl} alt="Logo Ponpes" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />}
                     </div>
                 </div>
                 
@@ -532,14 +519,14 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
                             shapeClass: 'rounded-sm',
                             widthClass: 'w-[2cm]',
                             heightClass: 'h-[2.5cm]',
-                            borderClass: photoBorder,
+                            borderClass: 'border-2 border-[#D4AF37] shadow-lg bg-[#f0fdf4]',
                             qrSize: 20,
                             qrOnlySize: 48,
                             qrPositionClass: 'bottom-0.5 right-0.5'
                         })}
                     </div>
                     <div className="flex-grow text-[7pt] space-y-0.5 z-10 flex flex-col justify-center">
-                        {showNama && <div className={`font-bold ${accentText} border-b ${headerBorder} pb-0.5 mb-1`} style={getSmartNamaStyle(nama, 9.8)}>{nama}</div>}
+                        {showNama && <div className="font-bold text-[#D4AF37] border-b border-[#D4AF37]/30 pb-0.5 mb-1" style={getSmartNamaStyle(nama, 9.8)}>{nama}</div>}
                         {showNamaHijrah && Boolean(namaHijrah) && <div className="grid grid-cols-[42px_1fr]" style={getSmartFieldStyle(namaHijrah, 6.5)}><span>Hijrah</span><span>: {namaHijrah}</span></div>}
                         {showNis && <div className="grid grid-cols-[42px_1fr]" style={getSmartFieldStyle(nis, 6.8)}><span>NIS</span><span style={getSmartNisStyle(nis, 6.8)}>: {nis}</span></div>}
                         {showNisn && Boolean(nisn) && <div className="grid grid-cols-[42px_1fr]" style={getSmartFieldStyle(nisn, 6.5)}><span>NISN</span><span>: {nisn}</span></div>}
@@ -558,13 +545,13 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
                     </div>
                     
                     {/* Pattern Overlay */}
-                    <div className={`absolute right-[-20px] bottom-[-20px] ${accentText} opacity-10 text-[80pt] pointer-events-none`}>
+                    <div className="absolute right-[-20px] bottom-[-20px] text-[#D4AF37] opacity-10 text-[80pt] pointer-events-none">
                         <i className="bi bi-stars"></i>
                     </div>
                 </div>
 
                 {validityText && (
-                    <div className={`${isBw ? 'bg-gray-200 text-gray-900' : 'bg-[#D4AF37] text-[#1B4D3E]'} text-[5pt] text-center py-0.5 font-bold h-[12px]`}>
+                    <div className="bg-[#D4AF37] text-[#1B4D3E] text-[5pt] text-center py-0.5 font-bold h-[12px]">
                         {validityText}
                     </div>
                 )}
@@ -574,19 +561,17 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
     
     // --- Design 2: Modern Tech ---
     else if (cardDesign === 'modern') {
-        const stripePrimary = isBw ? 'linear-gradient(110deg, #374151 0%, #374151 38%, transparent 38.2%)' : 'linear-gradient(110deg, #2563eb 0%, #2563eb 38%, transparent 38.2%)';
-        const stripeSecondary = isBw ? 'linear-gradient(110deg, rgba(107, 114, 128, 0.45) 0%, rgba(107, 114, 128, 0.45) 42%, transparent 42.2%)' : 'linear-gradient(110deg, rgba(59, 130, 246, 0.5) 0%, rgba(59, 130, 246, 0.5) 42%, transparent 42.2%)';
         return (
-            <div className={`rounded-lg overflow-hidden relative flex flex-col bg-white text-gray-800 border ${isBw ? 'border-gray-400 print-bw-mode' : 'border-gray-200'} shadow-sm`}
+            <div className="rounded-lg overflow-hidden relative flex flex-col bg-white text-gray-800 border border-gray-200 shadow-sm"
                  style={{ ...cardStyle, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' } as any}>
                 {/* Background Decor (Optimized for exports) */}
-                <div className="absolute inset-0 z-0" style={{ background: stripePrimary }}></div>
-                <div className="absolute inset-0 z-0" style={{ background: stripeSecondary }}></div>
+                <div className="absolute inset-0 z-0" style={{ background: 'linear-gradient(110deg, #2563eb 0%, #2563eb 38%, transparent 38.2%)' }}></div>
+                <div className="absolute inset-0 z-0" style={{ background: 'linear-gradient(110deg, rgba(59, 130, 246, 0.5) 0%, rgba(59, 130, 246, 0.5) 42%, transparent 42.2%)' }}></div>
                 
                 {/* Header Section (Moved to Top) */}
-                <div className={`${isBw ? 'bg-gray-100 border-gray-300' : 'bg-blue-600/10 border-blue-100'} p-1.5 border-b text-center z-10 relative`}>
+                <div className="bg-blue-600/10 p-1.5 border-b border-blue-100 text-center z-10 relative">
                      <div className="text-[5.8pt] font-light text-gray-600 uppercase tracking-widest leading-tight">{settings.namaYayasan}</div>
-                     <div className={`${modernPonpesSize} font-bold ${isBw ? 'text-gray-900' : 'text-blue-900'} leading-tight mt-0.5 break-words`}>{settings.namaPonpes}</div>
+                     <div className={`${modernPonpesSize} font-bold text-blue-900 leading-tight mt-0.5 break-words`}>{settings.namaPonpes}</div>
                 </div>
 
                 {/* Body Section: Photo and Data */}
@@ -605,8 +590,8 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
                     </div>
                     <div className="text-right flex-grow pl-2 pt-1 flex flex-col items-end">
                         <div className="text-[6pt] text-gray-500 tracking-[0.2em] uppercase mb-1">Kartu Tanda Santri</div>
-                        {showNama && <div className={`font-bold ${isBw ? 'text-gray-950' : 'text-blue-900'} leading-tight`} style={getSmartNamaStyle(nama, 9.5)}>{nama}</div>}
-                        {showNis && <div className={`font-mono ${isBw ? 'text-gray-900 bg-gray-100' : 'text-blue-600 bg-blue-50'} inline-block px-1 rounded mt-1`} style={getSmartNisStyle(nis, 7.8)}>{nis}</div>}
+                        {showNama && <div className="font-bold text-blue-900 leading-tight" style={getSmartNamaStyle(nama, 9.5)}>{nama}</div>}
+                        {showNis && <div className="font-mono text-blue-600 bg-blue-50 inline-block px-1 rounded mt-1" style={getSmartNisStyle(nis, 7.8)}>{nis}</div>}
                         
                         <div className="mt-1 text-[6.5pt] space-y-0.5 text-gray-600">
                             {showNamaHijrah && Boolean(namaHijrah) && <div className="flex justify-end gap-1" style={getSmartFieldStyle(namaHijrah, 6.5)}><span className="font-semibold">Hijrah:</span> <span>{namaHijrah}</span></div>}
@@ -642,9 +627,9 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
     // --- Design 3: Vertical ID ---
     else if (cardDesign === 'vertical') {
         return (
-            <div className={`rounded-lg overflow-hidden relative flex flex-col bg-white text-gray-800 border shadow-sm items-center text-center ${isBw ? 'print-bw-mode border-gray-400' : ''}`}
+            <div className="rounded-lg overflow-hidden relative flex flex-col bg-white text-gray-800 border shadow-sm items-center text-center"
                  style={{ ...cardStyle, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' } as any}>
-                <div className={`w-[150%] h-24 ${isBw ? 'bg-gray-800' : 'bg-red-700'} absolute top-0 left-[-25%] rounded-b-[50%] z-0`}></div>
+                <div className="w-[150%] h-24 bg-red-700 absolute top-0 left-[-25%] rounded-b-[50%] z-0"></div>
                 
                 <div className="z-10 mt-3 text-white px-2">
                     <div className="text-[5.5pt] opacity-80 uppercase tracking-widest">KARTU SANTRI</div>
@@ -666,7 +651,7 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
 
                 <div className="z-10 mt-4 px-2 w-full flex-grow flex flex-col items-center overflow-hidden">
                     {showNama && <div className="font-bold text-gray-900 leading-tight" style={getSmartNamaStyle(nama, 8.8)}>{nama}</div>}
-                    {showNis && <div className={`${isBw ? 'text-gray-800' : 'text-red-600'} font-medium mt-0.5 mb-2`} style={getSmartNisStyle(nis, 7.0)}>{nis}</div>}
+                    {showNis && <div className="text-red-600 font-medium mt-0.5 mb-2" style={getSmartNisStyle(nis, 7.0)}>{nis}</div>}
                     
                     <div className="w-full border-t border-gray-200 my-1"></div>
                     
@@ -699,22 +684,21 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
     
     // --- Design 4: Dark Premium ---
     else if (cardDesign === 'dark') {
-        const imgBw = isBw ? 'grayscale print-bw-grayscale' : '';
         return (
-            <div className={`rounded-xl overflow-hidden relative flex flex-col ${isBw ? 'bg-gray-900 border-gray-700 print-bw-mode' : 'bg-slate-900 border-slate-700'} text-white border`}
+            <div className="rounded-xl overflow-hidden relative flex flex-col bg-slate-900 text-white border border-slate-700"
                  style={{ ...cardStyle, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' } as any}>
-                <div className={`absolute top-0 right-0 w-32 h-32 ${isBw ? 'bg-gray-400' : 'bg-teal-500'} rounded-full blur-[40px] opacity-20 -mr-10 -mt-10`}></div>
-                <div className={`absolute bottom-0 left-0 w-24 h-24 ${isBw ? 'bg-gray-500' : 'bg-purple-500'} rounded-full blur-[30px] opacity-20 -ml-8 -mb-8`}></div>
+                <div className="absolute top-0 right-0 w-32 h-32 bg-teal-500 rounded-full blur-[40px] opacity-20 -mr-10 -mt-10"></div>
+                <div className="absolute bottom-0 left-0 w-24 h-24 bg-purple-500 rounded-full blur-[30px] opacity-20 -ml-8 -mb-8"></div>
 
                 <div className="flex items-center justify-between p-3 border-b border-slate-800 z-10">
                     <div className="flex items-center gap-2">
                         {settings.logoPonpesUrl && (
                             <div className="w-8 h-8 flex items-center justify-center">
-                                <img src={settings.logoPonpesUrl} alt="Logo" className={`max-h-full max-w-full object-contain ${imgBw}`} referrerPolicy="no-referrer" />
+                                <img src={settings.logoPonpesUrl} alt="Logo" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
                             </div>
                         )}
                         <div>
-                            <div className={`text-[7.5pt] font-normal ${isBw ? 'text-gray-300' : 'text-teal-400'}`}>Kartu Santri</div>
+                            <div className="text-[7.5pt] font-normal text-teal-400">Kartu Santri</div>
                             <div className={`${darkPonpesSize} font-bold tracking-wide uppercase leading-tight break-words`}>{settings.namaPonpes}</div>
                         </div>
                     </div>
@@ -733,7 +717,7 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
                             qrPositionClass: 'bottom-0.5 right-0.5'
                         })}
                         <div className="text-center">
-                            {showNis && <div className={`font-mono font-bold ${isBw ? 'text-gray-200' : 'text-teal-400'}`} style={getSmartNisStyle(nis, 8.5)}>{nis}</div>}
+                            {showNis && <div className="font-mono font-bold text-teal-400" style={getSmartNisStyle(nis, 8.5)}>{nis}</div>}
                             <div className="text-[5pt] text-slate-400 uppercase tracking-widest">Nomor Induk</div>
                         </div>
                     </div>
@@ -780,11 +764,9 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
     
     // --- Design 5: Ceria / TPQ ---
     else if (cardDesign === 'ceria') {
-        const labelCls = isBw ? 'text-gray-500' : 'text-orange-400';
-        const valCls = isBw ? 'text-gray-900' : 'text-teal-700';
         return (
-            <div className={`rounded-2xl overflow-hidden relative flex flex-col ${isBw ? 'bg-gray-50 text-gray-950 border-gray-400 print-bw-mode' : 'bg-orange-50 text-orange-900 border-orange-200'} border-2`} style={cardStyle}>
-                <div className={`${isBw ? 'bg-gray-800' : 'bg-orange-400'} p-2 text-center text-white relative overflow-hidden`}>
+            <div className="rounded-2xl overflow-hidden relative flex flex-col bg-orange-50 text-orange-900 border-2 border-orange-200" style={cardStyle}>
+                <div className="bg-orange-400 p-2 text-center text-white relative overflow-hidden">
                     <div className="absolute w-4 h-4 bg-white rounded-full opacity-20 top-1 left-2"></div>
                     <div className="absolute w-6 h-6 bg-white rounded-full opacity-20 bottom-[-10px] right-4"></div>
                     <div className="text-[7.5pt] font-normal mb-0.5 relative z-10">Kartu Santri</div>
@@ -793,14 +775,14 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
 
                 <div className="flex p-2 gap-3 items-start flex-grow pl-4 overflow-hidden">
                     <div className="relative mt-1">
-                        <div className={`absolute inset-0 ${isBw ? 'bg-gray-400' : 'bg-teal-400'} rounded-full transform translate-x-1 translate-y-1`}></div>
+                        <div className="absolute inset-0 bg-teal-400 rounded-full transform translate-x-1 translate-y-1"></div>
                         <div className="relative z-10">
                             {renderSantriPhotoOrQR({
                                 variant: 'ceria',
                                 shapeClass: 'rounded-full',
                                 widthClass: 'w-[2cm]',
                                 heightClass: 'h-[2cm]',
-                                borderClass: `border-2 border-white ${isBw ? 'bg-gray-200' : 'bg-teal-200'}`,
+                                borderClass: 'border-2 border-white bg-teal-200',
                                 qrSize: 18,
                                 qrOnlySize: 44,
                                 qrPositionClass: 'bottom-0 right-0'
@@ -810,57 +792,57 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
                     
                     <div className="flex-grow pl-2 z-10 relative">
                          {showNama && (
-                            <div className={`mb-2 border-b ${isBw ? 'border-gray-300' : 'border-orange-200'} pb-1`}>
-                                <div className={`text-[5pt] ${labelCls} uppercase tracking-wide`}>Nama Lengkap</div>
-                                <div className={`font-bold ${isBw ? 'text-gray-950' : 'text-teal-800'} leading-tight`} style={getSmartNamaStyle(nama, 8.8)}>{nama}</div>
+                            <div className="mb-2 border-b border-orange-200 pb-1">
+                                <div className="text-[5pt] text-orange-400 uppercase tracking-wide">Nama Lengkap</div>
+                                <div className="font-bold text-teal-800 leading-tight" style={getSmartNamaStyle(nama, 8.8)}>{nama}</div>
                             </div>
                         )}
                         
                         <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[6.5pt]">
                              {/* NIS */}
-                             {showNis && <div><div className={`text-[5pt] ${labelCls} uppercase`}>NIS</div><div className={`font-mono ${isBw ? 'text-gray-900 bg-gray-200' : 'text-orange-700 bg-white/50'} inline-block px-1 rounded font-bold`} style={getSmartNisStyle(nis, 6.8)}>{nis}</div></div>}
-                             {showNisn && Boolean(nisn) && <div><div className={`text-[5pt] ${labelCls} uppercase`}>NISN</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(nisn, 6.5)}>{nisn}</div></div>}
-                             {showNik && Boolean(nik) && <div><div className={`text-[5pt] ${labelCls} uppercase`}>NIK</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(nik, 6.5)}>{nik}</div></div>}
-                             {showNamaHijrah && Boolean(namaHijrah) && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Hijrah</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(namaHijrah, 6.5)}>{namaHijrah}</div></div>}
+                             {showNis && <div><div className="text-[5pt] text-orange-400 uppercase">NIS</div><div className="font-mono text-orange-700 bg-white/50 inline-block px-1 rounded font-bold" style={getSmartNisStyle(nis, 6.8)}>{nis}</div></div>}
+                             {showNisn && Boolean(nisn) && <div><div className="text-[5pt] text-orange-400 uppercase">NISN</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(nisn, 6.5)}>{nisn}</div></div>}
+                             {showNik && Boolean(nik) && <div><div className="text-[5pt] text-orange-400 uppercase">NIK</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(nik, 6.5)}>{nik}</div></div>}
+                             {showNamaHijrah && Boolean(namaHijrah) && <div><div className="text-[5pt] text-orange-400 uppercase">Hijrah</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(namaHijrah, 6.5)}>{namaHijrah}</div></div>}
                              
                              {/* Jenjang */}
-                             {showJenjang && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Jenjang</div><div className={`${valCls} font-bold leading-tight`} style={getSmartFieldStyle(jenjangDisplay, 6.5)}>{jenjangDisplay}</div></div>}
+                             {showJenjang && <div><div className="text-[5pt] text-orange-400 uppercase">Jenjang</div><div className="text-teal-700 font-bold leading-tight" style={getSmartFieldStyle(jenjangDisplay, 6.5)}>{jenjangDisplay}</div></div>}
                              
                              {/* Kelas */}
-                             {showKelas && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Kelas</div><div className={`${valCls} font-bold leading-tight`} style={getSmartFieldStyle(kelasNama, 6.5)}>{kelasNama}</div></div>}
+                             {showKelas && <div><div className="text-[5pt] text-orange-400 uppercase">Kelas</div><div className="text-teal-700 font-bold leading-tight" style={getSmartFieldStyle(kelasNama, 6.5)}>{kelasNama}</div></div>}
                              
                              {/* Rombel */}
-                             {showRombel && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Rombel</div><div className={`${valCls} font-bold leading-tight`} style={getSmartFieldStyle(rombelNama, 6.5)}>{rombelNama}</div></div>}
+                             {showRombel && <div><div className="text-[5pt] text-orange-400 uppercase">Rombel</div><div className="text-teal-700 font-bold leading-tight" style={getSmartFieldStyle(rombelNama, 6.5)}>{rombelNama}</div></div>}
                              
                              {/* Asrama */}
-                             {showAsrama && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Asrama</div><div className={`${valCls} font-bold leading-tight`} style={getSmartFieldStyle(asramaText, 6.2)}>{asramaText}</div></div>}
+                             {showAsrama && <div><div className="text-[5pt] text-orange-400 uppercase">Asrama</div><div className="text-teal-700 font-bold leading-tight" style={getSmartFieldStyle(asramaText, 6.2)}>{asramaText}</div></div>}
 
                              {/* TTL */}
-                             {showTtl && <div><div className={`text-[5pt] ${labelCls} uppercase`}>TTL</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(ttl, 6.2)}>{ttl}</div></div>}
+                             {showTtl && <div><div className="text-[5pt] text-orange-400 uppercase">TTL</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(ttl, 6.2)}>{ttl}</div></div>}
 
                              {/* Golongan Darah */}
-                             {showGolDarah && Boolean(santri.golonganDarah) && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Gol. Darah</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(golonganDarah, 6.5)}>{golonganDarah}</div></div>}
+                             {showGolDarah && Boolean(santri.golonganDarah) && <div><div className="text-[5pt] text-orange-400 uppercase">Gol. Darah</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(golonganDarah, 6.5)}>{golonganDarah}</div></div>}
 
                              {/* Status */}
-                             {showJenisSantri && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Status</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(jenisSantri, 6.2)}>{jenisSantri}</div></div>}
+                             {showJenisSantri && <div><div className="text-[5pt] text-orange-400 uppercase">Status</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(jenisSantri, 6.2)}>{jenisSantri}</div></div>}
                              
                              {/* Wali */}
-                             {showAyahWali && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Wali</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(ayahWali, 6.5)}>{ayahWali}</div></div>}
+                             {showAyahWali && <div><div className="text-[5pt] text-orange-400 uppercase">Wali</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(ayahWali, 6.5)}>{ayahWali}</div></div>}
 
                              {/* Kontak */}
-                             {showTeleponWali && Boolean(teleponWali !== '-') && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Kontak</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(teleponWali, 6.2)}>{teleponWali}</div></div>}
+                             {showTeleponWali && Boolean(teleponWali !== '-') && <div><div className="text-[5pt] text-orange-400 uppercase">Kontak</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(teleponWali, 6.2)}>{teleponWali}</div></div>}
 
                              {/* Angkatan */}
-                             {showTahunMasuk && <div><div className={`text-[5pt] ${labelCls} uppercase`}>Angkatan</div><div className={`${valCls} font-bold`} style={getSmartFieldStyle(tahunMasuk, 6.2)}>{tahunMasuk}</div></div>}
+                             {showTahunMasuk && <div><div className="text-[5pt] text-orange-400 uppercase">Angkatan</div><div className="text-teal-700 font-bold" style={getSmartFieldStyle(tahunMasuk, 6.2)}>{tahunMasuk}</div></div>}
 
                              {/* Alamat */}
-                             {showAlamat && <div className="col-span-2"><div className={`text-[5pt] ${labelCls} uppercase`}>Alamat</div><div className={isBw ? 'text-gray-800' : 'text-teal-800'} style={getSmartAlamatStyle(alamat, 6.0)}>{alamat}</div></div>}
+                             {showAlamat && <div className="col-span-2"><div className="text-[5pt] text-orange-400 uppercase">Alamat</div><div className="text-teal-800" style={getSmartAlamatStyle(alamat, 6.0)}>{alamat}</div></div>}
                         </div>
                     </div>
                 </div>
 
                 {validityText && (
-                    <div className={`${isBw ? 'bg-gray-200 text-gray-900 border-gray-300' : 'bg-teal-50 text-teal-700 border-orange-100'} px-3 py-1 flex justify-center items-center text-[6pt] border-t`}>
+                    <div className="bg-teal-50 px-3 py-1 flex justify-center items-center text-[6pt] text-teal-700 border-t border-orange-100">
                         <div>{validityText}</div>
                     </div>
                 )}
@@ -869,24 +851,19 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
     }
     
     // Fallback to Classic
-    const fbBgMain = isBw ? '#1f2937' : '#1B4D3E';
-    const fbBorder = isBw ? '#d1d5db' : '#D4AF37';
-    const fbAccent = isBw ? 'text-gray-200' : 'text-[#D4AF37]';
-    const fbHeaderBorder = isBw ? 'border-gray-400/40' : 'border-[#D4AF37]/30';
-    const fbImgBw = isBw ? 'grayscale print-bw-grayscale' : '';
     return (
-        <div className={`rounded-xl overflow-hidden relative flex flex-col text-white border-4 border-double ${isBw ? 'print-bw-mode' : ''}`}
-                style={{ ...cardStyle, backgroundColor: fbBgMain, borderColor: fbBorder }}>
-            <div className={`flex justify-between items-center px-2 py-1.5 border-b ${fbHeaderBorder} bg-black/20 h-1/4`}>
+        <div className="rounded-xl overflow-hidden relative flex flex-col text-white border-4 border-double"
+                style={{ ...cardStyle, backgroundColor: '#1B4D3E', borderColor: '#D4AF37' }}>
+            <div className="flex justify-between items-center px-2 py-1.5 border-b border-[#D4AF37]/30 bg-black/20 h-1/4">
                 <div className="w-10 h-full flex items-center justify-center">
-                    {settings.logoYayasanUrl && <img src={settings.logoYayasanUrl} alt="Logo" className={`max-h-full max-w-full object-contain ${fbImgBw}`} />}
+                    {settings.logoYayasanUrl && <img src={settings.logoYayasanUrl} alt="Logo" className="max-h-full max-w-full object-contain" />}
                 </div>
                 <div className="text-center flex-grow">
-                    <div className={`${classicYayasanSize} font-bold uppercase tracking-wider ${fbAccent} leading-tight break-words`}>{settings.namaYayasan}</div>
+                    <div className={`${classicYayasanSize} font-bold uppercase tracking-wider text-[#D4AF37] leading-tight break-words`}>{settings.namaYayasan}</div>
                     <div className={`${classicPonpesSize} font-bold leading-tight break-words`}>{settings.namaPonpes}</div>
                 </div>
                 <div className="w-10 h-full flex items-center justify-center">
-                    {settings.logoPonpesUrl && <img src={settings.logoPonpesUrl} alt="Logo" className={`max-h-full max-w-full object-contain ${fbImgBw}`} />}
+                    {settings.logoPonpesUrl && <img src={settings.logoPonpesUrl} alt="Logo" className="max-h-full max-w-full object-contain" />}
                 </div>
             </div>
             <div className="flex p-2 gap-2 flex-grow relative overflow-hidden">
@@ -896,14 +873,14 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
                         shapeClass: 'rounded-sm',
                         widthClass: 'w-[2cm]',
                         heightClass: 'h-[2.5cm]',
-                        borderClass: isBw ? 'border-2 border-gray-300 shadow-lg bg-gray-100' : 'border-2 border-[#D4AF37] shadow-lg bg-[#f0fdf4]',
+                        borderClass: 'border-2 border-[#D4AF37] shadow-lg bg-[#f0fdf4]',
                         qrSize: 20,
                         qrOnlySize: 48,
                         qrPositionClass: 'bottom-0.5 right-0.5'
                     })}
                 </div>
                 <div className="flex-grow text-[7pt] space-y-0.5 z-10 flex flex-col justify-center">
-                    {showNama && <div className={`font-bold ${fbAccent} border-b ${fbHeaderBorder} pb-0.5 mb-1`} style={getSmartNamaStyle(nama, 9.8)}>{nama}</div>}
+                    {showNama && <div className="font-bold text-[#D4AF37] border-b border-[#D4AF37]/30 pb-0.5 mb-1" style={getSmartNamaStyle(nama, 9.8)}>{nama}</div>}
                     {showNis && <div className="grid grid-cols-[35px_1fr]" style={getSmartFieldStyle(nis, 6.8)}><span>NIS</span><span style={getSmartNisStyle(nis, 6.8)}>: {nis}</span></div>}
                     {showJenjang && <div className="grid grid-cols-[35px_1fr]" style={getSmartFieldStyle(jenjangDisplay, 6.8)}><span>Jenjang</span><span>: {jenjangDisplay}</span></div>}
                     {showRombel && <div className="grid grid-cols-[35px_1fr]" style={getSmartFieldStyle(rombelNama, 6.8)}><span>Rombel</span><span>: {rombelNama}</span></div>}
@@ -912,7 +889,7 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
                 </div>
             </div>
             {validityText && (
-                <div className={`${isBw ? 'bg-gray-200 text-gray-900' : 'bg-[#D4AF37] text-[#1B4D3E]'} text-[5pt] text-center py-0.5 font-bold h-[12px]`}>
+                <div className="bg-[#D4AF37] text-[#1B4D3E] text-[5pt] text-center py-0.5 font-bold h-[12px]">
                     {validityText}
                 </div>
             )}
@@ -923,26 +900,19 @@ const KartuSantriTemplate: React.FC<{ santri: Santri; settings: PondokSettings; 
 const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSettings; options: any }> = ({ settings, options }) => {
     const { 
         cardDesign = 'classic', 
-        cardColorMode = 'color',
         cardWidth = 8.56, 
         cardHeight = 5.4, 
-        cardRulesTitle = '',
         cardRules, 
         cardRulesFontSize = 'auto',
         cardRulesCustomColor = '',
-        cardPrintPlace = '',
-        cardPrintDate = '',
+        cardShowBackSignature = true,
         cardSignatoryTitle, 
         cardSignatoryId,
         cardShowQuote = true,
         cardCustomQuote = '',
     } = options || {};
 
-    const isBw = cardColorMode === 'bw';
-    const resolvedRulesTitle = (cardRulesTitle || '').trim() || 'Tata Tertib dan Ketentuan Kartu Santri';
-    const displayPrintDate = formatDate(cardPrintDate || new Date().toISOString()) || formatDate(new Date().toISOString());
-    const cleanPrintPlace = String(cardPrintPlace || '').trim();
-    const titimangsa = cleanPrintPlace ? `${cleanPrintPlace}, ${displayPrintDate}` : displayPrintDate;
+    const resolvedRulesTitle = 'Tata Tertib dan Ketentuan Kartu Santri';
 
     // Default quotes per card design
     const defaultDesignQuotes: Record<string, string> = {
@@ -1001,7 +971,7 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
         }
     }
 
-    const customTextColorStyle = !isBw && cardRulesCustomColor ? { color: cardRulesCustomColor } : undefined;
+    const customTextColorStyle = cardRulesCustomColor ? { color: cardRulesCustomColor } : undefined;
 
     const signatoryName = cardSignatoryId 
         ? (settings.tenagaPengajar || []).find((p: any) => p.id.toString() === cardSignatoryId)?.nama || 'Pengasuh / Pimpinan' 
@@ -1014,21 +984,16 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
         boxSizing: 'border-box',
         printColorAdjust: 'exact',
         WebkitPrintColorAdjust: 'exact',
-        ...(isBw ? { filter: 'grayscale(100%)' } : {}),
     } as any;
 
     // ==========================================
     // DESIGN 1: CLASSIC TRADITIONAL (Hijau & Emas)
     // ==========================================
     if (cardDesign === 'classic') {
-        const bgMain = isBw ? '#1f2937' : '#1B4D3E';
-        const borderHex = isBw ? '#d1d5db' : '#D4AF37';
-        const accentText = isBw ? 'text-gray-200' : 'text-[#D4AF37]';
-        const borderAccent = isBw ? 'border-gray-400/40' : 'border-[#D4AF37]/30';
         return (
             <div 
-                className={`rounded-xl overflow-hidden relative flex flex-col text-white border-4 border-double ${isBw ? 'print-bw-mode' : ''}`}
-                style={{ ...cardStyle, backgroundColor: bgMain, borderColor: borderHex }}
+                className="rounded-xl overflow-hidden relative flex flex-col text-white border-4 border-double"
+                style={{ ...cardStyle, backgroundColor: '#1B4D3E', borderColor: '#D4AF37' }}
             >
                 {/* Background Watermark Logo */}
                 {(settings.logoYayasanUrl || settings.logoPonpesUrl) && (
@@ -1036,15 +1001,15 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
                         <img 
                             src={settings.logoYayasanUrl || settings.logoPonpesUrl} 
                             alt="Watermark Logo" 
-                            className={`max-w-full max-h-full object-contain filter brightness-200 ${isBw ? 'grayscale print-bw-grayscale' : ''}`}
+                            className="max-w-full max-h-full object-contain filter brightness-200"
                             referrerPolicy="no-referrer"
                         />
                     </div>
                 )}
 
                 {/* Header (Centered) */}
-                <div className={`flex justify-center items-center px-2.5 py-1 border-b ${borderAccent} bg-black/25 shrink-0 z-10 text-center`}>
-                    <div className={`${headerTextSize} font-bold uppercase tracking-wider ${accentText}`}>
+                <div className="flex justify-center items-center px-2.5 py-1 border-b border-[#D4AF37]/30 bg-black/25 shrink-0 z-10 text-center">
+                    <div className={`${headerTextSize} font-bold uppercase tracking-wider text-[#D4AF37]`}>
                         {resolvedRulesTitle}
                     </div>
                 </div>
@@ -1061,8 +1026,8 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
                     </ol>
 
                     {cardShowQuote && displayQuote && (
-                        <div className={`mt-1 pt-0.5 border-t ${isBw ? 'border-gray-500/30' : 'border-[#D4AF37]/20'} flex items-center justify-center`}>
-                            <div className={`italic ${isBw ? 'text-gray-300' : 'text-[#D4AF37]/90'} font-serif text-[4.8pt] text-center leading-tight`}>
+                        <div className="mt-1 pt-0.5 border-t border-[#D4AF37]/20 flex items-center justify-center">
+                            <div className="italic text-[#D4AF37]/90 font-serif text-[4.8pt] text-center leading-tight">
                                 {displayQuote}
                             </div>
                         </div>
@@ -1070,23 +1035,22 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
                 </div>
 
                 {/* Signatory & Footer */}
-                <div className={`py-1 px-2.5 border-t ${borderAccent} flex justify-between items-end bg-black/25 shrink-0 z-10 ${footerTextSize}`}>
-                    <div className="text-white/75 pb-0.5 leading-tight text-[4pt] max-w-[56%]">
-                        <div className={`${accentText} font-semibold truncate`}>{settings.namaPonpes}</div>
-                        <div className="text-white/70 text-[3.5pt] mt-0.5 tracking-tight font-sans">dicetak dari eSantri Web by AI Projek | aiprojek01.my.id</div>
-                        <div className="text-white/85 text-[3.8pt]">Tanggal Cetak: {displayPrintDate}</div>
+                <div className={`py-1 px-2.5 border-t border-[#D4AF37]/30 flex justify-between items-end bg-black/25 shrink-0 z-10 ${footerTextSize}`}>
+                    <div className={`text-white/75 pb-0.5 leading-tight text-[4pt] ${cardShowBackSignature ? 'max-w-[56%]' : 'w-full text-center'}`}>
+                        <div className="text-[#D4AF37] font-semibold truncate">{settings.namaPonpes}</div>
                     </div>
-                    <div className="text-center min-w-[2.6cm]">
-                        <div className="text-[3.8pt] text-white/80 leading-none mb-0.5">{titimangsa}</div>
-                        <div className={`text-[4.3pt] ${accentText} mb-0.5 leading-none`}>{cardSignatoryTitle || 'Mengetahui,'}</div>
-                        <div className="h-2"></div>
-                        <div className={`border-b ${isBw ? 'border-gray-400' : 'border-[#D4AF37]/70'} w-full mb-0.5`}></div>
-                        <div className="font-bold text-[5pt] text-white leading-none truncate">{signatoryName}</div>
-                    </div>
+                    {cardShowBackSignature && (
+                        <div className="text-center min-w-[2.6cm]">
+                            <div className="text-[4.3pt] text-[#D4AF37] mb-0.5 leading-none">{cardSignatoryTitle || 'Mengetahui,'}</div>
+                            <div className="h-3"></div>
+                            <div className="border-b border-[#D4AF37]/70 w-full mb-0.5"></div>
+                            <div className="font-bold text-[5pt] text-white leading-none truncate">{signatoryName}</div>
+                        </div>
+                    )}
                 </div>
 
                 {/* Bottom Gold Strip */}
-                <div className={`${isBw ? 'bg-gray-200 text-gray-900' : 'bg-[#D4AF37] text-[#1B4D3E]'} text-[3.8pt] text-center py-0.2 font-bold tracking-wider uppercase shrink-0`}>
+                <div className="bg-[#D4AF37] text-[#1B4D3E] text-[3.8pt] text-center py-0.2 font-bold tracking-wider uppercase shrink-0">
                     Kartu Tanda Santri Resmi
                 </div>
             </div>
@@ -1097,20 +1061,18 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
     // DESIGN 2: MODERN TECH (Biru & Putih Geometris)
     // ==========================================
     else if (cardDesign === 'modern') {
-        const stripe1 = isBw ? 'linear-gradient(110deg, #374151 0%, #374151 8%, transparent 8.2%)' : 'linear-gradient(110deg, #2563eb 0%, #2563eb 8%, transparent 8.2%)';
-        const stripe2 = isBw ? 'linear-gradient(110deg, rgba(107, 114, 128, 0.1) 0%, rgba(107, 114, 128, 0.1) 35%, transparent 35.2%)' : 'linear-gradient(110deg, rgba(59, 130, 246, 0.08) 0%, rgba(59, 130, 246, 0.08) 35%, transparent 35.2%)';
         return (
             <div 
-                className={`rounded-lg overflow-hidden relative flex flex-col bg-white text-gray-800 border ${isBw ? 'border-gray-400 print-bw-mode' : 'border-blue-200'} shadow-sm`}
+                className="rounded-lg overflow-hidden relative flex flex-col bg-white text-gray-800 border border-blue-200 shadow-sm"
                 style={cardStyle}
             >
                 {/* Background Decor matching Modern front */}
-                <div className="absolute inset-0 z-0 pointer-events-none" style={{ background: stripe1 }}></div>
-                <div className="absolute inset-0 z-0 pointer-events-none" style={{ background: stripe2 }}></div>
+                <div className="absolute inset-0 z-0 pointer-events-none" style={{ background: 'linear-gradient(110deg, #2563eb 0%, #2563eb 8%, transparent 8.2%)' }}></div>
+                <div className="absolute inset-0 z-0 pointer-events-none" style={{ background: 'linear-gradient(110deg, rgba(59, 130, 246, 0.08) 0%, rgba(59, 130, 246, 0.08) 35%, transparent 35.2%)' }}></div>
 
                 {/* Header (Centered) */}
-                <div className={`${isBw ? 'bg-gray-100 border-gray-300' : 'bg-blue-600/10 border-blue-100'} px-2.5 py-1 border-b flex justify-center items-center z-10 relative shrink-0 text-center`}>
-                    <div className={`${headerTextSize} font-bold ${isBw ? 'text-gray-900' : 'text-blue-900'} uppercase tracking-wider`}>
+                <div className="bg-blue-600/10 border-blue-100 px-2.5 py-1 border-b flex justify-center items-center z-10 relative shrink-0 text-center">
+                    <div className={`${headerTextSize} font-bold text-blue-900 uppercase tracking-wider`}>
                         {resolvedRulesTitle}
                     </div>
                 </div>
@@ -1127,8 +1089,8 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
                     </ol>
 
                     {cardShowQuote && displayQuote && (
-                        <div className={`mt-1 pt-0.5 border-t ${isBw ? 'border-gray-200' : 'border-blue-100'} flex items-center justify-center`}>
-                            <div className={`italic ${isBw ? 'text-gray-700' : 'text-blue-700/80'} text-[4.8pt] text-center leading-tight`}>
+                        <div className="mt-1 pt-0.5 border-t border-blue-100 flex items-center justify-center">
+                            <div className="italic text-blue-700/80 text-[4.8pt] text-center leading-tight">
                                 {displayQuote}
                             </div>
                         </div>
@@ -1136,19 +1098,18 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
                 </div>
 
                 {/* Signatory & Footer */}
-                <div className={`py-1 px-3 border-t ${isBw ? 'border-gray-300 bg-gray-50' : 'border-blue-100 bg-blue-50/80'} flex justify-between items-end shrink-0 z-10 ${footerTextSize}`}>
-                    <div className="text-gray-600 pb-0.5 leading-tight text-[4pt] max-w-[56%]">
-                        <div className={`${isBw ? 'text-gray-900' : 'text-blue-900'} font-semibold truncate`}>{settings.namaPonpes}</div>
-                        <div className="text-gray-500 text-[3.5pt] mt-0.5 tracking-tight font-sans">dicetak dari eSantri Web by AI Projek | aiprojek01.my.id</div>
-                        <div className="text-gray-700 text-[3.8pt]">Tanggal Cetak: {displayPrintDate}</div>
+                <div className={`py-1 px-3 border-t border-blue-100 bg-blue-50/80 flex justify-between items-end shrink-0 z-10 ${footerTextSize}`}>
+                    <div className={`text-gray-600 pb-0.5 leading-tight text-[4pt] ${cardShowBackSignature ? 'max-w-[56%]' : 'w-full text-center'}`}>
+                        <div className="text-blue-900 font-semibold truncate">{settings.namaPonpes}</div>
                     </div>
-                    <div className="text-center min-w-[2.6cm]">
-                        <div className="text-[3.8pt] text-gray-600 leading-none mb-0.5">{titimangsa}</div>
-                        <div className={`text-[4.3pt] ${isBw ? 'text-gray-800' : 'text-blue-800'} mb-0.5 leading-none`}>{cardSignatoryTitle || 'Mengetahui,'}</div>
-                        <div className="h-2"></div>
-                        <div className={`border-b ${isBw ? 'border-gray-400' : 'border-blue-300'} w-full mb-0.5`}></div>
-                        <div className={`font-bold text-[5pt] ${isBw ? 'text-gray-950' : 'text-blue-950'} leading-none truncate`}>{signatoryName}</div>
-                    </div>
+                    {cardShowBackSignature && (
+                        <div className="text-center min-w-[2.6cm]">
+                            <div className="text-[4.3pt] text-blue-800 mb-0.5 leading-none">{cardSignatoryTitle || 'Mengetahui,'}</div>
+                            <div className="h-3"></div>
+                            <div className="border-b border-blue-300 w-full mb-0.5"></div>
+                            <div className="font-bold text-[5pt] text-blue-950 leading-none truncate">{signatoryName}</div>
+                        </div>
+                    )}
                 </div>
             </div>
         );
@@ -1160,11 +1121,11 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
     else if (cardDesign === 'vertical') {
         return (
             <div 
-                className={`rounded-lg overflow-hidden relative flex flex-col bg-white text-gray-800 border ${isBw ? 'border-gray-400 print-bw-mode' : 'border-gray-200'} shadow-sm items-center text-center`}
+                className="rounded-lg overflow-hidden relative flex flex-col bg-white text-gray-800 border border-gray-200 shadow-sm items-center text-center"
                 style={cardStyle}
             >
                 {/* Top curved red banner */}
-                <div className={`w-[140%] h-11 ${isBw ? 'bg-gray-800' : 'bg-red-700'} absolute top-0 left-[-20%] rounded-b-[45%] z-0 shadow-2xs`}></div>
+                <div className="w-[140%] h-11 bg-red-700 absolute top-0 left-[-20%] rounded-b-[45%] z-0 shadow-2xs"></div>
                 
                 {/* Header (Centered) */}
                 <div className="z-10 pt-1.5 px-2 text-white shrink-0 w-full text-center">
@@ -1186,26 +1147,26 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
 
                     {cardShowQuote && displayQuote && (
                         <div className="mt-1 pt-1 border-t border-gray-100 flex flex-col items-center shrink-0">
-                            <div className={`italic ${isBw ? 'text-gray-700' : 'text-red-700/80'} text-[4.5pt] text-center mb-0.5 leading-tight`}>
+                            <div className="italic text-red-700/80 text-[4.5pt] text-center mb-0.5 leading-tight">
                                 {displayQuote}
                             </div>
                         </div>
                     )}
                 </div>
 
-                {/* Signatory and date */}
-                <div className="w-full px-3 py-1 z-10 shrink-0 text-center border-t border-gray-100 bg-gray-50/90">
-                    <div className="text-[3.8pt] text-gray-500 leading-none mb-0.5">{titimangsa}</div>
-                    <div className="text-[4.3pt] text-gray-700 mb-0.5 leading-none">{cardSignatoryTitle || 'Mengetahui,'}</div>
-                    <div className="h-1.5"></div>
-                    <div className="border-b border-gray-300 w-24 mx-auto my-0.5"></div>
-                    <div className="font-bold text-[5pt] text-gray-900 leading-none truncate">{signatoryName}</div>
-                </div>
+                {/* Signatory */}
+                {cardShowBackSignature && (
+                    <div className="w-full px-3 py-1 z-10 shrink-0 text-center border-t border-gray-100 bg-gray-50/90">
+                        <div className="text-[4.3pt] text-gray-700 mb-0.5 leading-none">{cardSignatoryTitle || 'Mengetahui,'}</div>
+                        <div className="h-2.5"></div>
+                        <div className="border-b border-gray-300 w-24 mx-auto my-0.5"></div>
+                        <div className="font-bold text-[5pt] text-gray-900 leading-none truncate">{signatoryName}</div>
+                    </div>
+                )}
 
-                {/* Bottom dark strip with app credit first, print date second */}
-                <div className="w-full bg-gray-800 text-gray-200 text-[3.4pt] py-0.5 px-1 shrink-0 tracking-tight text-center leading-tight">
-                    <div>dicetak dari eSantri Web by AI Projek | aiprojek01.my.id</div>
-                    <div className="text-gray-400">Tanggal Cetak: {displayPrintDate}</div>
+                {/* Bottom dark strip */}
+                <div className="w-full bg-gray-800 text-gray-200 text-[3.8pt] py-0.5 px-1 shrink-0 tracking-wider uppercase font-bold text-center">
+                    Kartu Tanda Santri Resmi
                 </div>
             </div>
         );
@@ -1217,16 +1178,16 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
     else if (cardDesign === 'dark') {
         return (
             <div 
-                className={`rounded-xl overflow-hidden relative flex flex-col ${isBw ? 'bg-gray-900 border-gray-700 print-bw-mode' : 'bg-slate-900 border-slate-700'} text-white border`}
+                className="rounded-xl overflow-hidden relative flex flex-col bg-slate-900 border-slate-700 text-white border"
                 style={cardStyle}
             >
                 {/* Ambient glow effects matching Dark front */}
-                <div className={`absolute top-0 right-0 w-28 h-28 ${isBw ? 'bg-gray-400' : 'bg-teal-500'} rounded-full blur-[35px] opacity-20 -mr-8 -mt-8 pointer-events-none`}></div>
-                <div className={`absolute bottom-0 left-0 w-24 h-24 ${isBw ? 'bg-gray-500' : 'bg-purple-500'} rounded-full blur-[30px] opacity-20 -ml-8 -mb-8 pointer-events-none`}></div>
+                <div className="absolute top-0 right-0 w-28 h-28 bg-teal-500 rounded-full blur-[35px] opacity-20 -mr-8 -mt-8 pointer-events-none"></div>
+                <div className="absolute bottom-0 left-0 w-24 h-24 bg-purple-500 rounded-full blur-[30px] opacity-20 -ml-8 -mb-8 pointer-events-none"></div>
 
                 {/* Header (Centered) */}
                 <div className="flex items-center justify-center px-3 py-1 border-b border-slate-800 z-10 shrink-0 bg-slate-950/40 text-center">
-                    <div className={`${headerTextSize} font-bold ${isBw ? 'text-gray-200' : 'text-teal-400'} uppercase tracking-wide`}>
+                    <div className={`${headerTextSize} font-bold text-teal-400 uppercase tracking-wide`}>
                         {resolvedRulesTitle}
                     </div>
                 </div>
@@ -1244,7 +1205,7 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
 
                     {cardShowQuote && displayQuote && (
                         <div className="mt-1 pt-0.5 border-t border-slate-800 flex items-center justify-center">
-                            <div className={`italic ${isBw ? 'text-gray-300' : 'text-teal-300/80'} font-serif text-[4.8pt] text-center leading-tight`}>
+                            <div className="italic text-teal-300/80 font-serif text-[4.8pt] text-center leading-tight">
                                 {displayQuote}
                             </div>
                         </div>
@@ -1253,18 +1214,17 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
 
                 {/* Signatory & Footer */}
                 <div className={`py-1 px-3 border-t border-slate-800 flex justify-between items-end bg-slate-950/80 shrink-0 z-10 ${footerTextSize}`}>
-                    <div className="text-slate-300 pb-0.5 leading-tight text-[4pt] max-w-[56%]">
-                        <div className={`${isBw ? 'text-gray-200' : 'text-teal-400'} font-semibold truncate`}>{settings.namaPonpes}</div>
-                        <div className="text-slate-400 text-[3.5pt] mt-0.5 tracking-tight font-sans">dicetak dari eSantri Web by AI Projek | aiprojek01.my.id</div>
-                        <div className="text-slate-300 text-[3.8pt]">Tanggal Cetak: {displayPrintDate}</div>
+                    <div className={`text-slate-300 pb-0.5 leading-tight text-[4pt] ${cardShowBackSignature ? 'max-w-[56%]' : 'w-full text-center'}`}>
+                        <div className="text-teal-400 font-semibold truncate">{settings.namaPonpes}</div>
                     </div>
-                    <div className="text-center min-w-[2.6cm]">
-                        <div className="text-[3.8pt] text-slate-400 leading-none mb-0.5">{titimangsa}</div>
-                        <div className="text-[4.3pt] text-slate-300 mb-0.5 leading-none">{cardSignatoryTitle || 'Mengetahui,'}</div>
-                        <div className="h-2"></div>
-                        <div className="border-b border-slate-600 w-full mb-0.5"></div>
-                        <div className={`font-bold text-[5pt] ${isBw ? 'text-white' : 'text-teal-300'} leading-none truncate`}>{signatoryName}</div>
-                    </div>
+                    {cardShowBackSignature && (
+                        <div className="text-center min-w-[2.6cm]">
+                            <div className="text-[4.3pt] text-slate-300 mb-0.5 leading-none">{cardSignatoryTitle || 'Mengetahui,'}</div>
+                            <div className="h-3"></div>
+                            <div className="border-b border-slate-600 w-full mb-0.5"></div>
+                            <div className="font-bold text-[5pt] text-teal-300 leading-none truncate">{signatoryName}</div>
+                        </div>
+                    )}
                 </div>
             </div>
         );
@@ -1276,11 +1236,11 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
     else if (cardDesign === 'ceria') {
         return (
             <div 
-                className={`rounded-2xl overflow-hidden relative flex flex-col ${isBw ? 'bg-gray-50 text-gray-950 border-gray-400 print-bw-mode' : 'bg-orange-50 text-orange-950 border-orange-200'} border-2`}
+                className="rounded-2xl overflow-hidden relative flex flex-col bg-orange-50 text-orange-950 border-orange-200 border-2"
                 style={cardStyle}
             >
                 {/* Header (Centered, clean) */}
-                <div className={`${isBw ? 'bg-gray-800' : 'bg-orange-400'} px-2.5 py-1 flex justify-center items-center text-white relative overflow-hidden shrink-0 text-center`}>
+                <div className="bg-orange-400 px-2.5 py-1 flex justify-center items-center text-white relative overflow-hidden shrink-0 text-center">
                     <div className="absolute w-3 h-3 bg-white rounded-full opacity-20 top-0.5 left-2"></div>
                     <div className="absolute w-5 h-5 bg-white rounded-full opacity-20 bottom-[-6px] right-3"></div>
                     <div className={`${headerTextSize} font-bold leading-tight uppercase tracking-wider relative z-10`}>
@@ -1290,7 +1250,7 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
 
                 {/* Content: Rules */}
                 <div 
-                    className={`p-2 flex-grow ${contentTextSize} leading-snug relative z-10 flex flex-col justify-between overflow-hidden ${isBw ? 'text-gray-800' : 'text-teal-900'}`}
+                    className={`p-2 flex-grow ${contentTextSize} leading-snug relative z-10 flex flex-col justify-between overflow-hidden text-teal-900`}
                     style={customTextColorStyle}
                 >
                     <ol className="list-decimal pl-3 space-y-0.5">
@@ -1300,8 +1260,8 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
                     </ol>
 
                     {cardShowQuote && displayQuote && (
-                        <div className={`mt-1 pt-0.5 border-t ${isBw ? 'border-gray-300' : 'border-orange-200'} flex items-center justify-center`}>
-                            <div className={`italic ${isBw ? 'text-gray-700' : 'text-teal-700'} font-medium text-[4.8pt] text-center leading-tight`}>
+                        <div className="mt-1 pt-0.5 border-t border-orange-200 flex items-center justify-center">
+                            <div className="italic text-teal-700 font-medium text-[4.8pt] text-center leading-tight">
                                 {displayQuote}
                             </div>
                         </div>
@@ -1309,36 +1269,31 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
                 </div>
 
                 {/* Signatory & Footer */}
-                <div className={`py-1 px-3 border-t ${isBw ? 'border-gray-300 bg-gray-100' : 'border-orange-200 bg-teal-50'} flex justify-between items-end shrink-0 z-10 ${footerTextSize}`}>
-                    <div className={`${isBw ? 'text-gray-700' : 'text-teal-700/80'} pb-0.5 leading-tight text-[4pt] max-w-[56%]`}>
-                        <div className={`${isBw ? 'text-gray-950' : 'text-teal-950'} font-bold truncate`}>{settings.namaPonpes}</div>
-                        <div className={`${isBw ? 'text-gray-600' : 'text-teal-700/80'} text-[3.5pt] mt-0.5 tracking-tight font-sans`}>dicetak dari eSantri Web by AI Projek | aiprojek01.my.id</div>
-                        <div className={`${isBw ? 'text-gray-800' : 'text-teal-900'} text-[3.8pt]`}>Tanggal Cetak: {displayPrintDate}</div>
+                <div className={`py-1 px-3 border-t border-orange-200 bg-teal-50 flex justify-between items-end shrink-0 z-10 ${footerTextSize}`}>
+                    <div className={`text-teal-700/80 pb-0.5 leading-tight text-[4pt] ${cardShowBackSignature ? 'max-w-[56%]' : 'w-full text-center'}`}>
+                        <div className="text-teal-950 font-bold truncate">{settings.namaPonpes}</div>
                     </div>
-                    <div className="text-center min-w-[2.6cm]">
-                        <div className={`text-[3.8pt] ${isBw ? 'text-gray-600' : 'text-teal-700'} leading-none mb-0.5`}>{titimangsa}</div>
-                        <div className={`text-[4.3pt] ${isBw ? 'text-gray-800' : 'text-teal-800'} mb-0.5 leading-none`}>{cardSignatoryTitle || 'Mengetahui,'}</div>
-                        <div className="h-2"></div>
-                        <div className={`border-b ${isBw ? 'border-gray-400' : 'border-teal-300'} w-full mb-0.5`}></div>
-                        <div className={`font-bold text-[5pt] ${isBw ? 'text-gray-950' : 'text-teal-950'} leading-none truncate`}>{signatoryName}</div>
-                    </div>
+                    {cardShowBackSignature && (
+                        <div className="text-center min-w-[2.6cm]">
+                            <div className="text-[4.3pt] text-teal-800 mb-0.5 leading-none">{cardSignatoryTitle || 'Mengetahui,'}</div>
+                            <div className="h-3"></div>
+                            <div className="border-b border-teal-300 w-full mb-0.5"></div>
+                            <div className="font-bold text-[5pt] text-teal-950 leading-none truncate">{signatoryName}</div>
+                        </div>
+                    )}
                 </div>
             </div>
         );
     }
 
     // Default Fallback to Classic
-    const fbBgMain = isBw ? '#1f2937' : '#1B4D3E';
-    const fbBorderHex = isBw ? '#d1d5db' : '#D4AF37';
-    const fbAccent = isBw ? 'text-gray-200' : 'text-[#D4AF37]';
-    const fbBorderAccent = isBw ? 'border-gray-400/40' : 'border-[#D4AF37]/30';
     return (
         <div 
-            className={`rounded-xl overflow-hidden relative flex flex-col text-white border-4 border-double ${isBw ? 'print-bw-mode' : ''}`}
-            style={{ ...cardStyle, backgroundColor: fbBgMain, borderColor: fbBorderHex }}
+            className="rounded-xl overflow-hidden relative flex flex-col text-white border-4 border-double"
+            style={{ ...cardStyle, backgroundColor: '#1B4D3E', borderColor: '#D4AF37' }}
         >
-            <div className={`text-center px-2 py-1 border-b ${fbBorderAccent} bg-black/25`}>
-                <div className={`${headerTextSize} font-bold uppercase tracking-wider ${fbAccent}`}>{resolvedRulesTitle}</div>
+            <div className="text-center px-2 py-1 border-b border-[#D4AF37]/30 bg-black/25">
+                <div className={`${headerTextSize} font-bold uppercase tracking-wider text-[#D4AF37]`}>{resolvedRulesTitle}</div>
             </div>
             <div className={`p-2 flex-grow ${contentTextSize} leading-snug text-white/90 flex flex-col justify-between`} style={customTextColorStyle}>
                 <ol className="list-decimal pl-3 space-y-0.5">
@@ -1347,23 +1302,23 @@ const KartuSantriBackTemplate: React.FC<{ santri?: Santri; settings: PondokSetti
                     ))}
                 </ol>
                 {cardShowQuote && displayQuote && (
-                    <div className={`flex justify-center items-center mt-1 pt-0.5 border-t ${isBw ? 'border-gray-500/30' : 'border-[#D4AF37]/20'}`}>
-                        <div className={`text-[4.5pt] italic ${fbAccent} text-center`}>{displayQuote}</div>
+                    <div className="flex justify-center items-center mt-1 pt-0.5 border-t border-[#D4AF37]/20">
+                        <div className="text-[4.5pt] italic text-[#D4AF37] text-center">{displayQuote}</div>
                     </div>
                 )}
             </div>
-            <div className={`py-1 px-2.5 border-t ${fbBorderAccent} flex justify-between items-end bg-black/25`}>
-                <div className="text-white/75 text-[4pt] max-w-[56%] leading-tight">
-                    <div className={`${fbAccent} font-semibold truncate`}>{settings.namaPonpes}</div>
-                    <div className="text-white/70 text-[3.5pt] mt-0.5 tracking-tight font-sans">dicetak dari eSantri Web by AI Projek | aiprojek01.my.id</div>
-                    <div className="text-white/85 text-[3.8pt]">Tanggal Cetak: {displayPrintDate}</div>
+            <div className="py-1 px-2.5 border-t border-[#D4AF37]/30 flex justify-between items-end bg-black/25">
+                <div className={`text-white/75 text-[4pt] leading-tight ${cardShowBackSignature ? 'max-w-[56%]' : 'w-full text-center'}`}>
+                    <div className="text-[#D4AF37] font-semibold truncate">{settings.namaPonpes}</div>
                 </div>
-                <div className="text-center min-w-[2.5cm]">
-                    <div className="text-[3.8pt] text-white/80 leading-none mb-0.5">{titimangsa}</div>
-                    <div className={`text-[4.3pt] ${fbAccent} leading-none mb-0.5`}>{cardSignatoryTitle || 'Mengetahui,'}</div>
-                    <div className={`border-b ${isBw ? 'border-gray-400' : 'border-[#D4AF37]/70'} w-full my-0.5`}></div>
-                    <div className="font-bold text-[5pt] text-white">{signatoryName}</div>
-                </div>
+                {cardShowBackSignature && (
+                    <div className="text-center min-w-[2.5cm]">
+                        <div className="text-[4.3pt] text-[#D4AF37] leading-none mb-0.5">{cardSignatoryTitle || 'Mengetahui,'}</div>
+                        <div className="h-3"></div>
+                        <div className="border-b border-[#D4AF37]/70 w-full my-0.5"></div>
+                        <div className="font-bold text-[5pt] text-white">{signatoryName}</div>
+                    </div>
+                )}
             </div>
         </div>
     );

@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { PondokSettings } from '../types';
+import {
+    DEFAULT_PSB_EXAM_CARD_RULES,
+    PSB_EXAM_CARD_FOOTER_CREDIT,
+    formatIndonesianDateSafe,
+    formatPsbExamCardFooterText,
+    formatPsbExamCardTitimangsa,
+    getPsbExamCardDefaults,
+    getTodayIsoDateLocal,
+    parsePsbExamCardRules,
+} from '../components/psb/utils/psbExamCardUtils';
+
+const createBaseSettings = (overrides: Partial<PondokSettings> = {}): PondokSettings =>
+    ({
+        namaYayasan: 'Yayasan Darussalam',
+        namaPonpes: 'Pesantren Darussalam',
+        alamat: 'Jl. Raya Pesantren No. 1, Banyumas',
+        jenjang: [],
+        kelas: [],
+        rombel: [],
+        biaya: [],
+        ...overrides,
+    }) as unknown as PondokSettings;
+
+describe('psbExamCardUtils', () => {
+    it('resolves saved exam card defaults when configured in psbConfig', () => {
+        const settings = createBaseSettings({
+            kabupatenKota: 'Purwokerto',
+            psbConfig: {
+                tahunAjaranAktif: '2026/2027',
+                printTempatTtdDefault: 'Sokaraja',
+                examCardTempatDefault: 'Banyumas',
+                examCardTanggalDefault: '2026-07-15',
+                examCardColorModeDefault: 'bw',
+                examCardTataTertibDefault: 'Datang tepat waktu\nBawa alat tulis',
+            } as unknown as PondokSettings['psbConfig'],
+        });
+
+        const defaults = getPsbExamCardDefaults(settings, new Date(2026, 5, 1));
+        expect(defaults.tempat).toBe('Banyumas');
+        expect(defaults.tanggal).toBe('2026-07-15');
+        expect(defaults.colorMode).toBe('bw');
+        expect(defaults.tataTertib).toBe('Datang tepat waktu\nBawa alat tulis');
+    });
+
+    it('falls back gracefully for tempat, tanggal, colorMode, and tataTertib when defaults are unset', () => {
+        const now = new Date(2026, 3, 9);
+        const settingsWithTtdPlace = createBaseSettings({
+            kabupatenKota: 'Kab. Jombang',
+            psbConfig: {
+                tahunAjaranAktif: '2026/2027',
+                printTempatTtdDefault: 'Diwek, Jombang',
+            } as unknown as PondokSettings['psbConfig'],
+        });
+
+        const defaults1 = getPsbExamCardDefaults(settingsWithTtdPlace, now);
+        expect(defaults1.tempat).toBe('Diwek, Jombang');
+        expect(defaults1.tanggal).toBe(getTodayIsoDateLocal(now));
+        expect(defaults1.colorMode).toBe('color');
+        expect(defaults1.tataTertib).toBe(DEFAULT_PSB_EXAM_CARD_RULES);
+
+        const minimalSettings = createBaseSettings({ alamat: '' });
+        const defaults2 = getPsbExamCardDefaults(minimalSettings, now);
+        expect(defaults2.tempat).toBe('Posko Panitia');
+    });
+
+    it('parses editable exam card rules line by line and ignores blank lines', () => {
+        const rules = parsePsbExamCardRules('  Poin pertama \n\n  Poin kedua  \n   \nPoin ketiga');
+        expect(rules).toEqual(['Poin pertama', 'Poin kedua', 'Poin ketiga']);
+        expect(parsePsbExamCardRules('   \n  ')).toEqual([]);
+    });
+
+    it('formats Indonesian dates and titimangsa accurately without timezone drift', () => {
+        expect(formatIndonesianDateSafe('2026-08-17', false)).toBe('17 Agustus 2026');
+        expect(formatIndonesianDateSafe('', false)).toBe('-');
+        expect(formatPsbExamCardTitimangsa('Banyumas', '2026-08-17')).toBe('Banyumas, 17 Agustus 2026');
+        expect(formatPsbExamCardTitimangsa('', '2026-08-17')).toBe('17 Agustus 2026');
+    });
+
+    it('formats exam card footer with eSantri Web credit followed by Tanggal Cetak', () => {
+        const printedAt = new Date(2026, 6, 20, 9, 30, 0);
+        const footer = formatPsbExamCardFooterText(printedAt);
+        expect(footer.startsWith(PSB_EXAM_CARD_FOOTER_CREDIT)).toBe(true);
+        expect(footer).toContain('dicetak dari eSantri Web by AI Projek | aiprojek01.my.id');
+        expect(footer).toContain('Tanggal Cetak:');
+        expect(footer.indexOf(PSB_EXAM_CARD_FOOTER_CREDIT)).toBeLessThan(footer.indexOf('Tanggal Cetak:'));
+    });
+});

@@ -302,24 +302,6 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                 </button>
                             </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                            {!isBulk && (
-                                <button
-                                    type="button"
-                                    onClick={() => handleSendWa(firstPendaftar)}
-                                    className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium flex items-center gap-1.5 transition-colors shadow-xs"
-                                >
-                                    <i className="bi bi-whatsapp"></i> Kirim ke Wali
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                onClick={handlePrint}
-                                className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs"
-                            >
-                                <i className="bi bi-printer-fill"></i> {isBulk ? `Cetak Semua Kartu (${items.length})` : 'Cetak Kartu'}
-                            </button>
-                        </div>
                     </div>
 
                     {/* Baris 2: Pengaturan Tempat, Tanggal Kartu, Edit Tata Tertib & Simpan Default */}

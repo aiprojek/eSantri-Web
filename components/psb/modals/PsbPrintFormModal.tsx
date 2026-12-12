@@ -850,19 +850,25 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
         [settings]
     );
     const defaultColorMode: PsbPrintColorMode = settings.psbConfig?.printColorModeDefault === 'bw' ? 'bw' : 'color';
+    const defaultPaperSize: 'A4' | 'F4' = settings.psbConfig?.printPaperSizeDefault === 'F4' ? 'F4' : 'A4';
+    const defaultScaleMode: PsbPrintScaleMode = ['fit_1_page', 'auto', '95', '90', '85', '80', '75'].includes(settings.psbConfig?.printScaleModeDefault as any)
+        ? (settings.psbConfig!.printScaleModeDefault as PsbPrintScaleMode)
+        : 'fit_1_page';
 
-    const [paperSize, setPaperSize] = useState<'A4' | 'F4'>('A4');
-    const [scaleMode, setScaleMode] = useState<PsbPrintScaleMode>('fit_1_page');
+    const [paperSize, setPaperSize] = useState<'A4' | 'F4'>(defaultPaperSize);
+    const [scaleMode, setScaleMode] = useState<PsbPrintScaleMode>(defaultScaleMode);
     const [tempatTtd, setTempatTtd] = useState<string>(defaultTempatTtd);
     const [colorMode, setColorMode] = useState<PsbPrintColorMode>(defaultColorMode);
     const [isSavingDefault, setIsSavingDefault] = useState(false);
 
     useEffect(() => {
         if (isOpen) {
+            setPaperSize(defaultPaperSize);
+            setScaleMode(defaultScaleMode);
             setTempatTtd(defaultTempatTtd);
             setColorMode(defaultColorMode);
         }
-    }, [isOpen, defaultTempatTtd, defaultColorMode]);
+    }, [isOpen, defaultPaperSize, defaultScaleMode, defaultTempatTtd, defaultColorMode]);
 
     useEffect(() => {
         if (isOpen) {
@@ -890,11 +896,13 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                 ...settings,
                 psbConfig: {
                     ...settings.psbConfig,
+                    printPaperSizeDefault: paperSize,
+                    printScaleModeDefault: scaleMode,
                     printTempatTtdDefault: tempatTtd.trim(),
                     printColorModeDefault: colorMode,
                 },
             });
-            showToast('Pengaturan Tempat TTD & Mode Warna disimpan sebagai default.', 'success');
+            showToast('Pengaturan ukuran kertas, zoom/skala, tempat TTD & mode warna disimpan sebagai default.', 'success');
         } catch (err: any) {
             showToast(err?.message || 'Gagal menyimpan pengaturan default cetak formulir.', 'error');
         } finally {
@@ -1005,10 +1013,13 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                                 </span>
                             </div>
                         )}
+                    </div>
 
+                    {/* Baris Pengaturan Tempat TTD, Ukuran Kertas, Zoom, Mode Warna & Simpan Default */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-teal-200/70">
                         <div className="flex flex-wrap items-center gap-2">
-                            {/* Ukuran Kertas & Skala Vektor (seperti Rapor) */}
-                            <div className="flex items-center gap-1.5 bg-white border border-teal-200 rounded-lg px-2.5 py-1.5 shadow-sm">
+                            {/* Ukuran Kertas & Skala Vektor */}
+                            <div className="flex items-center gap-1.5 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs">
                                 <i className="bi bi-file-earmark-medical text-teal-700"></i>
                                 <select
                                     value={paperSize}
@@ -1016,8 +1027,8 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                                     className="font-bold text-xs text-slate-800 bg-transparent outline-none cursor-pointer"
                                     title="Ukuran Kertas Cetak"
                                 >
-                                    <option value="A4">Kertas A4</option>
-                                    <option value="F4">Kertas F4</option>
+                                    <option value="A4">A4</option>
+                                    <option value="F4">F4</option>
                                 </select>
                                 <span className="text-slate-300">|</span>
                                 <i className="bi bi-aspect-ratio text-indigo-600"></i>
@@ -1025,41 +1036,18 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                                     value={scaleMode}
                                     onChange={e => setScaleMode(e.target.value as PsbPrintScaleMode)}
                                     className="font-bold text-xs text-indigo-950 bg-transparent outline-none cursor-pointer"
-                                    title="Mode Penyesuaian Skala Cetak Vektor (Tetap tajam seperti Rapor)"
+                                    title="Mode Skala / Zoom Vektor Cetak"
                                 >
-                                    <option value="fit_1_page">Fit 1 Halaman</option>
-                                    <option value="auto">100% (Otomatis / Oper Hal.)</option>
-                                    <option value="95">Skala Manual 95%</option>
-                                    <option value="90">Skala Manual 90%</option>
-                                    <option value="85">Skala Manual 85%</option>
-                                    <option value="80">Skala Manual 80%</option>
-                                    <option value="75">Skala Manual 75%</option>
+                                    <option value="fit_1_page">Fit 1 Hal.</option>
+                                    <option value="auto">100%</option>
+                                    <option value="95">95%</option>
+                                    <option value="90">90%</option>
+                                    <option value="85">85%</option>
+                                    <option value="80">80%</option>
+                                    <option value="75">75%</option>
                                 </select>
                             </div>
 
-                            {!isBulk && (
-                                <button
-                                    onClick={() => handleSendWa(firstPendaftar)}
-                                    className="px-3.5 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
-                                    title="Kirim Bukti Pendaftaran via WA"
-                                >
-                                    <i className="bi bi-whatsapp"></i> Kirim Bukti WA
-                                </button>
-                            )}
-                            <button
-                                onClick={handlePrint}
-                                className="px-4 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-sm"
-                                title={`Cetak Formulir ke Kertas ${paperSize} (Vektor Tajam)`}
-                            >
-                                <i className="bi bi-printer-fill"></i>{' '}
-                                {isBulk ? `Cetak Semua (${items.length})` : `Cetak Formulir (${paperSize})`}
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Baris Pengaturan Tempat TTD, Mode Warna & Simpan Default */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-teal-200/70">
-                        <div className="flex flex-wrap items-center gap-2">
                             <label className="flex items-center gap-1.5 bg-white border border-teal-200 rounded-lg px-2.5 py-1 shadow-2xs">
                                 <i className="bi bi-geo-alt-fill text-teal-700"></i>
                                 <span className="font-semibold text-slate-600">Tempat TTD:</span>
@@ -1067,8 +1055,8 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                                     type="text"
                                     value={tempatTtd}
                                     onChange={e => setTempatTtd(e.target.value)}
-                                    placeholder="Contoh: Posko Panitia / Banyumas"
-                                    className="font-semibold text-slate-900 bg-transparent outline-none w-40 sm:w-48"
+                                    placeholder="Contoh: Posko Panitia"
+                                    className="font-semibold text-slate-900 bg-transparent outline-none w-32 sm:w-40"
                                 />
                             </label>
 
@@ -1076,26 +1064,24 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                                 <button
                                     type="button"
                                     onClick={() => setColorMode('color')}
-                                    className={`px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors ${
+                                    className={`px-2 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors ${
                                         colorMode === 'color'
                                             ? 'bg-teal-700 text-white'
                                             : 'text-slate-600 hover:bg-slate-100'
                                     }`}
                                 >
-                                    <i className="bi bi-palette-fill"></i>
-                                    Warna
+                                    <i className="bi bi-palette-fill"></i> Warna
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setColorMode('bw')}
-                                    className={`px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors ${
+                                    className={`px-2 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors ${
                                         colorMode === 'bw'
                                             ? 'bg-slate-900 text-white'
                                             : 'text-slate-600 hover:bg-slate-100'
                                     }`}
                                 >
-                                    <i className="bi bi-circle-half"></i>
-                                    Hitam Putih
+                                    <i className="bi bi-circle-half"></i> B&amp;W
                                 </button>
                             </div>
                         </div>
@@ -1105,7 +1091,7 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                             onClick={handleSavePrintDefaults}
                             disabled={isSavingDefault}
                             className="px-3 py-1 bg-white hover:bg-teal-100 text-teal-900 border border-teal-300 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50"
-                            title="Simpan Tempat TTD dan Mode Warna ini sebagai bawaan otomatis"
+                            title="Simpan Ukuran Kertas, Zoom, Tempat TTD dan Mode Warna ini sebagai bawaan otomatis"
                         >
                             <i className={`bi ${isSavingDefault ? 'bi-arrow-repeat animate-spin' : 'bi-bookmark-check-fill'}`}></i>
                             Set sebagai Default

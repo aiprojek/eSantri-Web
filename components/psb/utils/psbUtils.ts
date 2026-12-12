@@ -1058,8 +1058,9 @@ ${options?.catatan ? `_Catatan Tambahan:_ ${options.catatan}\n\n` : ''}Mohon had
 
 Wassalamu'alaikum Warahmatullahi Wabarakatuh.
 _Panitia Penerimaan Santri Baru (PSB)_
-*${settings.namaPonpes}*
-${settings.telepon ? `📞 Kontak: ${settings.telepon}` : ''}`;
+
+--------------------------------------------------
+di kirim dari eSantri Web by AI Projek | aiprojek01.my.id`;
 };
 
 export const generatePsbAcceptanceMessage = (

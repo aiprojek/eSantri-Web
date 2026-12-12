@@ -896,12 +896,25 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                              <div><strong>Langkah 3 (Opsional):</strong> Jika ada dokumen berkas persyaratan (KK, Akta Kelahiran, dll), Anda bisa langsung melampirkan fotonya di chat WhatsApp tersebut.</div>
                          </div>
                      </div>
-                     <div class="mt-6 flex flex-col gap-2">
-                         <button type="button" id="waProceedBtn" onclick="proceedWaSubmit()" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-md transition-all text-sm">
-                             <i class="bi bi-whatsapp text-lg"></i> Buka WhatsApp Sekarang
+                     <div class="space-y-2.5 my-3">
+                         <div class="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-xs space-y-1">
+                             <div class="font-bold flex items-center gap-1.5"><i class="bi bi-info-circle-fill text-amber-600"></i> Mengatasi Blokir Browser / Gagal Buka Otomatis:</div>
+                             <p class="leading-relaxed">Jika browser Anda mencegah pembukaan WhatsApp otomatis, silakan <strong>Salin Pesan</strong> terlebih dahulu, lalu klik <strong>Kirim Pesan ke Admin</strong> (atau tempel manual di WhatsApp).</p>
+                         </div>
+                         <div>
+                             <label class="block font-bold text-gray-700 text-[11px] mb-1">Teks / Pesan Konfirmasi Pendaftaran:</label>
+                             <textarea id="waModalMessage" rows="4" readonly class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 font-mono text-[11px] text-gray-800 select-all outline-none" placeholder="Menyiapkan pesan..."></textarea>
+                         </div>
+                     </div>
+                     <div class="mt-4 flex flex-col gap-2">
+                         <button type="button" id="waCopyBtn" onclick="copyWaMessage()" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all text-xs">
+                             <i class="bi bi-clipboard-fill"></i> Salin Pesan Konfirmasi
                          </button>
-                         <button type="button" onclick="closeWaModal()" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 rounded-xl text-xs transition">
-                             Periksa Formulir Kembali
+                         <button type="button" id="waProceedBtn" onclick="proceedWaSubmit()" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-md transition-all text-sm">
+                             <i class="bi bi-whatsapp text-lg"></i> Kirim Pesan ke Admin (Buka WA)
+                         </button>
+                         <button type="button" onclick="closeWaModal()" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-1.5 rounded-xl text-xs transition">
+                             Tutup / Periksa Kembali
                          </button>
                      </div>
                  </div>
@@ -909,7 +922,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
              submitScript = `<script>
 ${waE2eeHelperJs}
-function submitForm(){
+async function submitForm(){
     const form=document.getElementById('psbForm');
     if(!form.checkValidity()){
         form.reportValidity();
@@ -922,20 +935,7 @@ function submitForm(){
             return;
         }
     }
-    const modal=document.getElementById('waModal');
-    if(modal){
-        modal.classList.remove('hidden');
-        modal.classList.add('flex');
-    }
-}
-function closeWaModal(){
-    const modal=document.getElementById('waModal');
-    if(modal){
-        modal.classList.add('hidden');
-        modal.classList.remove('flex');
-    }
-}
-async function proceedWaSubmit(){
+
     const FIELD_LABEL_MAP=${fieldLabelMapJson};
     function resolveCustomKey(rawKey){
         if(FIELD_LABEL_MAP[rawKey]) return FIELD_LABEL_MAP[rawKey];
@@ -943,11 +943,6 @@ async function proceedWaSubmit(){
         if(FIELD_LABEL_MAP[noBracket]) return FIELD_LABEL_MAP[noBracket];
         return rawKey.replace(/^custom_/,'').replace(/\\[\\]$/,'');
     }
-    const form=document.getElementById('psbForm');
-    const btn=document.getElementById('waProceedBtn');
-    const originalText=btn.innerHTML;
-    btn.disabled=true;
-    btn.innerHTML='<span class="inline-block animate-spin mr-2">↻</span> Membuka WhatsApp...';
 
     try {
         const formData=new FormData(form);
@@ -980,24 +975,80 @@ async function proceedWaSubmit(){
 
         const displayNama=isE2ee?'[TERENKRIPSI E2EE]':data.namaLengkap;
         const displayWali=isE2ee?'[TERENKRIPSI E2EE]':(data.namaWali||data.namaAyah||'-');
+        const noReg = data.nomorRegistrasi || 'PSB-' + new Date().getFullYear() + '-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+        const tglDaftarStr = new Date(data.tanggalDaftar || Date.now()).toLocaleDateString('id-ID');
 
-        let message="*Pendaftaran Santri Baru*\\n*${settings.namaPonpes}*\\n\\n";
-        message+="Nama: "+displayNama+"\\n";
-        message+="Jenjang: "+"${jenjangName}"+"\\n";
-        message+="Wali: "+displayWali+"\\n";
-        message+="\\n--------------------------------\\n";
-        message+="PSB_START\\n"+JSON.stringify(payloadBlock)+"\\nPSB_END";
-        message+="\\n--------------------------------\\n";
-        message+="\\n_Harap lampirkan foto/dokumen pendukung secara manual di chat ini._";
+        let message="*BUKTI PENDAFTARAN SANTRI BARU*\n*${settings.namaPonpes || 'Pondok Pesantren'}*\n\n";
+        message+="Assalamu'alaikum Warahmatullahi Wabarakatuh,\n";
+        message+="Berikut bukti data pendaftaran PSB untuk:\n\n";
+        message+="• No. Registrasi: *"+noReg+"*\n";
+        message+="• Nama Lengkap: *"+displayNama+"*\n";
+        message+="• Jenjang: *"+"${jenjangName}"+"* ("+(data.jalurPendaftaran||'Reguler')+")\n";
+        message+="• Status: *Baru*\n";
+        message+="• Tanggal Daftar: "+tglDaftarStr+"\n\n";
+        message+="Lembar formulir fisik telah tercatat di posko penerimaan. Mohon simpan bukti nomor registrasi ini.\n";
+        message+="Terima kasih.\n";
+        message+="_Panitia PSB ${settings.namaPonpes || ''}_\n\n";
+        message+="--------------------------------------------------\n";
+        message+="PSB_START\n"+JSON.stringify(payloadBlock)+"\nPSB_END\n\n";
+        message+="di kirim dari eSantri Web by AI Projek | aiprojek01.my.id";
 
+        window.__generatedPsbWaMessage = message;
+        const ta = document.getElementById('waModalMessage');
+        if(ta) ta.value = message;
+
+        const modal=document.getElementById('waModal');
+        if(modal){
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+    } catch (err) {
+        alert("Gagal menyiapkan pesan pendaftaran: " + (err && err.message ? err.message : "Error"));
+    }
+}
+function closeWaModal(){
+    const modal=document.getElementById('waModal');
+    if(modal){
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+}
+function copyWaMessage(){
+    const ta = document.getElementById('waModalMessage');
+    const btn = document.getElementById('waCopyBtn');
+    if(!ta) return;
+    ta.select();
+    ta.setSelectionRange(0, 99999);
+    try {
+        navigator.clipboard.writeText(ta.value).then(()=>{
+            const orig = btn.innerHTML;
+            btn.innerHTML = '<i class="bi bi-check2-all text-emerald-300"></i> Berhasil Disalin ke Clipboard!';
+            setTimeout(()=>{ btn.innerHTML = orig; }, 3000);
+        }).catch(()=>{
+            document.execCommand('copy');
+            alert('Pesan berhasil disalin!');
+        });
+    } catch(e) {
+        document.execCommand('copy');
+        alert('Pesan berhasil disalin!');
+    }
+}
+async function proceedWaSubmit(){
+    const btn=document.getElementById('waProceedBtn');
+    const originalText=btn.innerHTML;
+    btn.disabled=true;
+    btn.innerHTML='<span class="inline-block animate-spin mr-2">↻</span> Membuka WhatsApp...';
+
+    try {
+        const message = window.__generatedPsbWaMessage || document.getElementById('waModalMessage')?.value || '';
         setTimeout(()=>{
             window.open('https://wa.me/${adminPhone}?text='+encodeURIComponent(message),'_blank');
             btn.disabled=false;
             btn.innerHTML=originalText;
             closeWaModal();
-        },600);
+        },400);
     } catch (err) {
-        alert("Gagal mengenkripsi/menyiapkan pesan: " + (err && err.message ? err.message : "Error"));
+        alert("Gagal membuka WhatsApp: " + (err && err.message ? err.message : "Error"));
         btn.disabled=false;
         btn.innerHTML=originalText;
     }
@@ -1448,7 +1499,7 @@ function finishHybridSubmit(){
     </style>
 </head>
 <body class="${bodyClass}">
-<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Fitur Enkripsi E2EE Tidak Didukung di Konteks Ini</p><p class="mt-0.5 leading-relaxed">Browser memblokir enkripsi Web Crypto karena halaman tidak dibuka melalui koneksi aman (<strong>HTTPS</strong>) atau file lokal penuh. Pendaftaran Cloud/Hybrid akan gagal kecuali dibuka lewat tautan HTTPS resmi.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${jenjangName}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="${buttonIcon} text-xl"></i> ${buttonText}</button><p class="text-xs text-center text-gray-500 mt-2">${buttonSubtext}</p></div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${localConfig.tahunAjaranAktif || new Date().getFullYear()}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
+<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Fitur Enkripsi E2EE Tidak Didukung di Konteks Ini</p><p class="mt-0.5 leading-relaxed">Browser memblokir enkripsi Web Crypto karena halaman tidak dibuka melalui koneksi aman (<strong>HTTPS</strong>) atau file lokal penuh. Pendaftaran Cloud/Hybrid akan gagal kecuali dibuka lewat tautan HTTPS resmi.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${jenjangName}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="bi bi-send-fill text-xl"></i> Kirim Formulir</button><p class="text-xs text-center text-gray-500 mt-2">${buttonSubtext}</p></div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${localConfig.tahunAjaranAktif || new Date().getFullYear()}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
 function insertMd(elemId, before, after) {
     after = after || '';
     var el = document.getElementById(elemId);

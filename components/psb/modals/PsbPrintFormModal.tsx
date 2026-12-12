@@ -27,7 +27,7 @@ interface PsbPrintFormModalProps {
 interface PsbApplicantSheetProps {
     pendaftar: Pendaftar;
     settings: PondokSettings;
-    paperSize: 'A4' | 'F4';
+    paperSize: 'A4' | 'F4' | 'A5';
     scaleMode: PsbPrintScaleMode;
     tempatTtd: string;
     colorMode: PsbPrintColorMode;
@@ -695,13 +695,13 @@ const PsbApplicantVectorSheet: React.FC<PsbApplicantSheetProps> = ({
     const measureRef = useRef<HTMLDivElement>(null);
     const [naturalHeight, setNaturalHeight] = useState<number>(0);
 
-    // Exact printable geometry (matching Rapor vector architecture at 96 CSS px/inch)
     // A4 = 21cm × 29.7cm (safe 29.65cm), padding 0.8cm top/bottom & 1.0cm left/right => inner width 19cm (718px), inner height 28.05cm (~1055px)
     // F4 = 21.5cm × 33.0cm (safe 32.95cm), padding 0.8cm top/bottom & 1.0cm left/right => inner width 19.5cm (737px), inner height 31.35cm (~1180px)
-    const innerWidthPx = paperSize === 'F4' ? 737 : 718;
-    const availableHeightPx = paperSize === 'F4' ? 1172 : 1048;
-    const pageWidthCm = paperSize === 'F4' ? 21.5 : 21;
-    const safePageHeightCm = paperSize === 'F4' ? 32.95 : 29.65;
+    // A5 = 14.8cm × 21.0cm (safe 20.95cm), padding 0.6cm top/bottom & 0.7cm left/right => inner width 13.4cm (506px), inner height 19.75cm (~746px)
+    const innerWidthPx = paperSize === 'A5' ? 506 : paperSize === 'F4' ? 737 : 718;
+    const availableHeightPx = paperSize === 'A5' ? 746 : paperSize === 'F4' ? 1172 : 1048;
+    const pageWidthCm = paperSize === 'A5' ? 14.8 : paperSize === 'F4' ? 21.5 : 21;
+    const safePageHeightCm = paperSize === 'A5' ? 20.95 : paperSize === 'F4' ? 32.95 : 29.65;
 
     useLayoutEffect(() => {
         if (scaleMode !== 'fit_1_page') return;
@@ -850,12 +850,14 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
         [settings]
     );
     const defaultColorMode: PsbPrintColorMode = settings.psbConfig?.printColorModeDefault === 'bw' ? 'bw' : 'color';
-    const defaultPaperSize: 'A4' | 'F4' = settings.psbConfig?.printPaperSizeDefault === 'F4' ? 'F4' : 'A4';
+    const defaultPaperSize: 'A4' | 'F4' | 'A5' = ['F4', 'A5'].includes(settings.psbConfig?.printPaperSizeDefault as any)
+        ? (settings.psbConfig!.printPaperSizeDefault as 'F4' | 'A5')
+        : 'A4';
     const defaultScaleMode: PsbPrintScaleMode = ['fit_1_page', 'auto', '95', '90', '85', '80', '75'].includes(settings.psbConfig?.printScaleModeDefault as any)
         ? (settings.psbConfig!.printScaleModeDefault as PsbPrintScaleMode)
         : 'fit_1_page';
 
-    const [paperSize, setPaperSize] = useState<'A4' | 'F4'>(defaultPaperSize);
+    const [paperSize, setPaperSize] = useState<'A4' | 'F4' | 'A5'>(defaultPaperSize);
     const [scaleMode, setScaleMode] = useState<PsbPrintScaleMode>(defaultScaleMode);
     const [tempatTtd, setTempatTtd] = useState<string>(defaultTempatTtd);
     const [colorMode, setColorMode] = useState<PsbPrintColorMode>(defaultColorMode);
@@ -1045,12 +1047,13 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                                 <i className="bi bi-file-earmark-medical text-teal-700"></i>
                                 <select
                                     value={paperSize}
-                                    onChange={e => setPaperSize(e.target.value as 'A4' | 'F4')}
+                                    onChange={e => setPaperSize(e.target.value as 'A4' | 'F4' | 'A5')}
                                     className="font-bold text-xs text-slate-800 bg-transparent outline-none cursor-pointer"
                                     title="Ukuran Kertas Cetak"
                                 >
                                     <option value="A4">A4</option>
                                     <option value="F4">F4</option>
+                                    <option value="A5">A5</option>
                                 </select>
                                 <span className="text-slate-300">|</span>
                                 <i className="bi bi-aspect-ratio text-indigo-600"></i>

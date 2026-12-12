@@ -755,9 +755,9 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                     className="font-bold text-xs text-slate-800 bg-transparent outline-none cursor-pointer"
                                     title="Ukuran Kertas Cetak Kartu Ujian"
                                 >
-                                    <option value="A4">A4</option>
-                                    <option value="F4">F4</option>
-                                    <option value="A5">A5</option>
+                                    <option value="A4">Kertas A4</option>
+                                    <option value="F4">Kertas F4</option>
+                                    <option value="A5">Kertas A5</option>
                                 </select>
                                 <span className="text-slate-300">|</span>
                                 <i className="bi bi-aspect-ratio text-indigo-600"></i>

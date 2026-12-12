@@ -2,7 +2,7 @@ import { PondokSettings } from '../../../types';
 
 export type PsbExamCardColorMode = 'color' | 'bw';
 export type PsbExamCardPaperSize = 'A4' | 'F4' | 'A5';
-export type PsbFormPaperSize = 'A4' | 'F4';
+export type PsbFormPaperSize = 'A4' | 'F4' | 'A5';
 export type PsbPrintScaleMode = 'fit_1_page' | 'auto' | '95' | '90' | '85' | '80' | '75';
 
 export const VALID_PSB_SCALE_MODES: readonly PsbPrintScaleMode[] = [
@@ -45,7 +45,8 @@ export const normalizePsbScaleMode = (value?: string): PsbPrintScaleMode => {
 };
 
 export const normalizeFormPaperSize = (value?: string): PsbFormPaperSize => {
-    return value === 'F4' ? 'F4' : 'A4';
+    if (value === 'F4' || value === 'A5') return value;
+    return 'A4';
 };
 
 export const normalizeExamCardPaperSize = (value?: string): PsbExamCardPaperSize => {

@@ -637,7 +637,7 @@ export interface PsbConfig {
     formatNomorSuratPsb?: 'hybrid' | 'panitia' | 'tu';
     printTempatTtdDefault?: string;
     printColorModeDefault?: 'color' | 'bw';
-    printPaperSizeDefault?: 'A4' | 'F4';
+    printPaperSizeDefault?: 'A4' | 'F4' | 'A5';
     printScaleModeDefault?: 'fit_1_page' | 'auto' | '95' | '90' | '85' | '80' | '75';
     examCardTempatDefault?: string;
     examCardTanggalDefault?: string;

@@ -88,14 +88,14 @@ describe('psbExamCardUtils', () => {
         const configured = createBaseSettings({
             psbConfig: {
                 tahunAjaranAktif: '2026/2027',
-                printPaperSizeDefault: 'F4',
+                printPaperSizeDefault: 'A5',
                 printScaleModeDefault: '85',
                 printTempatTtdDefault: 'Sumpiuh, Banyumas',
                 printColorModeDefault: 'bw',
             } as unknown as PondokSettings['psbConfig'],
         });
         expect(getPsbPrintFormDefaults(configured)).toEqual({
-            paperSize: 'F4',
+            paperSize: 'A5',
             scaleMode: '85',
             tempatTtd: 'Sumpiuh, Banyumas',
             colorMode: 'bw',

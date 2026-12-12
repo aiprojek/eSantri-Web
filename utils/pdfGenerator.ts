@@ -853,7 +853,7 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
             .psb-exam-card-sheet:not(.psb-exact-page-inner) {
                 display: block !important;
                 width: 100% !important;
-                max-width: 19cm !important;
+                max-width: ${paperSize === 'A5' ? '13.4cm' : '19cm'} !important;
                 height: auto !important;
                 min-height: 0 !important;
                 margin: 0.6cm auto !important;

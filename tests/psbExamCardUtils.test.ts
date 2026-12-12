@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { PondokSettings } from '../types';
 import {
     DEFAULT_PSB_EXAM_CARD_RULES,
+    DEFAULT_PSB_EXAM_CARD_VENUE,
     PSB_EXAM_CARD_FOOTER_CREDIT,
     formatIndonesianDateSafe,
     formatPsbExamCardFooterText,
     formatPsbExamCardTitimangsa,
     getPsbExamCardDefaults,
+    getPsbPrintFormDefaults,
     getTodayIsoDateLocal,
+    getTomorrowIsoDateLocal,
     parsePsbExamCardRules,
 } from '../components/psb/utils/psbExamCardUtils';
 
@@ -30,6 +33,10 @@ describe('psbExamCardUtils', () => {
             psbConfig: {
                 tahunAjaranAktif: '2026/2027',
                 printTempatTtdDefault: 'Sokaraja',
+                examCardPaperSizeDefault: 'A5',
+                examCardScaleModeDefault: '90',
+                examCardTanggalUjianDefault: '2026-07-18',
+                examCardRuangUjianDefault: 'Aula Utama Lt. 2',
                 examCardTempatDefault: 'Banyumas',
                 examCardTanggalDefault: '2026-07-15',
                 examCardColorModeDefault: 'bw',
@@ -38,13 +45,19 @@ describe('psbExamCardUtils', () => {
         });
 
         const defaults = getPsbExamCardDefaults(settings, new Date(2026, 5, 1));
+        expect(defaults.paperSize).toBe('A5');
+        expect(defaults.scaleMode).toBe('90');
+        expect(defaults.tanggalUjian).toBe('2026-07-18');
+        expect(defaults.ruangUjian).toBe('Aula Utama Lt. 2');
+        expect(defaults.hasSavedTanggalUjian).toBe(true);
+        expect(defaults.hasSavedRuangUjian).toBe(true);
         expect(defaults.tempat).toBe('Banyumas');
         expect(defaults.tanggal).toBe('2026-07-15');
         expect(defaults.colorMode).toBe('bw');
         expect(defaults.tataTertib).toBe('Datang tepat waktu\nBawa alat tulis');
     });
 
-    it('falls back gracefully for tempat, tanggal, colorMode, and tataTertib when defaults are unset', () => {
+    it('falls back gracefully for all exam card defaults when unset', () => {
         const now = new Date(2026, 3, 9);
         const settingsWithTtdPlace = createBaseSettings({
             kabupatenKota: 'Kab. Jombang',
@@ -55,6 +68,12 @@ describe('psbExamCardUtils', () => {
         });
 
         const defaults1 = getPsbExamCardDefaults(settingsWithTtdPlace, now);
+        expect(defaults1.paperSize).toBe('A4');
+        expect(defaults1.scaleMode).toBe('fit_1_page');
+        expect(defaults1.tanggalUjian).toBe(getTomorrowIsoDateLocal(now));
+        expect(defaults1.ruangUjian).toBe(DEFAULT_PSB_EXAM_CARD_VENUE);
+        expect(defaults1.hasSavedTanggalUjian).toBe(false);
+        expect(defaults1.hasSavedRuangUjian).toBe(false);
         expect(defaults1.tempat).toBe('Diwek, Jombang');
         expect(defaults1.tanggal).toBe(getTodayIsoDateLocal(now));
         expect(defaults1.colorMode).toBe('color');
@@ -63,6 +82,32 @@ describe('psbExamCardUtils', () => {
         const minimalSettings = createBaseSettings({ alamat: '' });
         const defaults2 = getPsbExamCardDefaults(minimalSettings, now);
         expect(defaults2.tempat).toBe('Posko Panitia');
+    });
+
+    it('resolves saved and fallback F-PSB print form defaults cleanly', () => {
+        const configured = createBaseSettings({
+            psbConfig: {
+                tahunAjaranAktif: '2026/2027',
+                printPaperSizeDefault: 'F4',
+                printScaleModeDefault: '85',
+                printTempatTtdDefault: 'Sumpiuh, Banyumas',
+                printColorModeDefault: 'bw',
+            } as unknown as PondokSettings['psbConfig'],
+        });
+        expect(getPsbPrintFormDefaults(configured)).toEqual({
+            paperSize: 'F4',
+            scaleMode: '85',
+            tempatTtd: 'Sumpiuh, Banyumas',
+            colorMode: 'bw',
+        });
+
+        const unconfigured = createBaseSettings({ kabupatenKota: 'Purwokerto' });
+        expect(getPsbPrintFormDefaults(unconfigured)).toEqual({
+            paperSize: 'A4',
+            scaleMode: 'fit_1_page',
+            tempatTtd: 'Purwokerto',
+            colorMode: 'color',
+        });
     });
 
     it('parses editable exam card rules line by line and ignores blank lines', () => {

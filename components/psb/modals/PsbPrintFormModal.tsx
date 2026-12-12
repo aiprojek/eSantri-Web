@@ -953,7 +953,9 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
             `• Status: *${pendaftar.status}*\n` +
             `• Tanggal Daftar: ${new Date(pendaftar.tanggalDaftar).toLocaleDateString('id-ID')}\n\n` +
             `Lembar formulir fisik telah tercatat di posko penerimaan. Mohon simpan bukti nomor registrasi ini.\n` +
-            `Terima kasih.\n_Panitia PSB ${settings.namaPonpes || ''}_`;
+            `Terima kasih.\n_Panitia PSB ${settings.namaPonpes || ''}_\n\n` +
+            `--------------------------------------------------\n` +
+            `di kirim dari eSantri Web by AI Projek | aiprojek01.my.id`;
         const ok = openWhatsappChat(phone, msg);
         if (!ok) {
             showToast(
@@ -1013,6 +1015,26 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                                 </span>
                             </div>
                         )}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            {!isBulk && (
+                                <button
+                                    type="button"
+                                    onClick={() => handleSendWa(firstPendaftar)}
+                                    className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs"
+                                >
+                                    <i className="bi bi-whatsapp"></i> Kirim Bukti WA
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={handlePrint}
+                                className="px-4 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs"
+                            >
+                                <i className="bi bi-printer-fill"></i>{' '}
+                                {isBulk ? `Cetak Semua (${items.length})` : `Cetak Formulir (${paperSize})`}
+                            </button>
+                        </div>
                     </div>
 
                     {/* Baris Pengaturan Tempat TTD, Ukuran Kertas, Zoom, Mode Warna & Simpan Default */}

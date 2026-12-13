@@ -1,0 +1,16 @@
+name = "esantri-telemetry-proxy"
+main = "telemetry-worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Set "true" when using Cloudflare Pages Function (Mode A - recommended)
+# Set "false" only if hosting static frontend without Pages Functions (Mode B)
+REQUIRE_WORKER_SECRET = "true"
+
+# Comma-separated frontend origins allowed for Mode B
+ALLOWED_ORIGINS = "https://esantri.pages.dev"
+
+# Required secrets (configure via Cloudflare Dashboard or `npx wrangler secret put`):
+# - GAS_WEBHOOK_URL
+# - GAS_SHARED_SECRET
+# - WORKER_SHARED_SECRET

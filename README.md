@@ -110,10 +110,12 @@ eSantri-Web/
 │   └── whatsapp/        # WhatsApp center pengumuman wali santri
 ├── contexts/            # React Context untuk state santri, keuangan, auth & UI
 ├── data/                # Data preset surat, piagam mutun, dan panduan SOP
-├── docs/                # Buku panduan pengguna (SOP) dan dokumentasi modul
+├── docs/                # Buku panduan pengguna (SOP), sinkronisasi, & telemetri (TELEMETRY_SETUP.md)
+├── functions/           # Cloudflare Pages Functions proxy (/api/register)
 ├── hooks/               # Custom React hooks (filter, filter periode, debounce)
 ├── public/              # Aset statis, ikon aplikasi PWA, dan manifest
-├── services/            # Logika bisnis, sinkronisasi cloud, enkripsi, dan ekspor
+├── services/            # Logika bisnis, sinkronisasi cloud, telemetri, & enkripsi
+├── workers/             # Cloudflare Worker proxy untuk telemetri & feedback Google Sheets
 ├── utils/               # Formatter penanggalan Hijriah/Masehi, formula rapor, PDF
 └── types.ts             # Definisi TypeScript model data seluruh aplikasi
 ```

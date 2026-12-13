@@ -48,6 +48,11 @@ self.addEventListener('fetch', event => {
     return;
   }
 
+  // Never intercept API endpoints (e.g., /api/register?deep=1)
+  if (url.pathname.startsWith('/api/')) {
+    return;
+  }
+
   // Never intercept or cache dev server resources or Vite dependencies
   if (
     SW_VERSION === '__BUILD_TIMESTAMP__' ||

@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { AppProvider, useAppContext, ToastData } from './AppContext';
 import { SantriProvider } from './contexts/SantriContext';
 import { FinanceProvider } from './contexts/FinanceContext';
@@ -17,10 +17,13 @@ import { LoginScreen } from './components/Login';
 import { Page, UserPermissions, SantriFilters } from './types';
 import { APP_VERSION } from './version';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { GlobalErrorReportViewport } from './components/common/ErrorReportModal';
 import { LoadingFallback } from './components/common/LoadingFallback';
 import { E2eeUnlockBanner } from './components/common/E2eeUnlockBanner';
 import { FirebaseRoleBanner } from './components/common/FirebaseRoleBanner';
 import { ensureDeviceVaultHydrated } from './services/e2eeService';
+import { setRecorderActivePage, setRecorderPondokSnapshot } from './services/errorRecorderService';
+import { initTelemetryLifecycle } from './services/telemetryService';
 import {
     getSyncProviderLabel,
     isDataSyncSupportedProvider,
@@ -820,6 +823,24 @@ const AppContent: React.FC = () => {
             hashStr.includes('portal=true')
         );
     }, []);
+    const latestSettingsRef = useRef(settings);
+
+    useEffect(() => {
+        latestSettingsRef.current = settings;
+        if (!isLoading) {
+            setRecorderPondokSnapshot(settings);
+        }
+    }, [settings, isLoading]);
+
+    useEffect(() => {
+        setRecorderActivePage(isPortal ? 'PublicPortal' : String(currentPage));
+    }, [currentPage, isPortal]);
+
+    useEffect(() => {
+        if (isLoading || isPortal) return;
+        return initTelemetryLifecycle(() => latestSettingsRef.current);
+    }, [isLoading, isPortal]);
+
     const syncSummary = getSyncSummary();
     const currentQuickHelpSlide = QUICK_HELP_SLIDES[quickHelpIndex];
 
@@ -1246,23 +1267,26 @@ const AppContent: React.FC = () => {
 
 const App: React.FC = () => {
   return (
-    <ErrorBoundary>
-        <UIProvider>
-            <SettingsProvider>
-                <FirebaseProvider>
-                    <AuthProvider>
-                        <SantriProvider>
-                            <FinanceProvider>
-                                <AppProvider>
-                                    <AppContent />
-                                </AppProvider>
-                            </FinanceProvider>
-                        </SantriProvider>
-                    </AuthProvider>
-                </FirebaseProvider>
-            </SettingsProvider>
-        </UIProvider>
-    </ErrorBoundary>
+    <>
+      <ErrorBoundary>
+          <UIProvider>
+              <SettingsProvider>
+                  <FirebaseProvider>
+                      <AuthProvider>
+                          <SantriProvider>
+                              <FinanceProvider>
+                                  <AppProvider>
+                                      <AppContent />
+                                  </AppProvider>
+                              </FinanceProvider>
+                          </SantriProvider>
+                      </AuthProvider>
+                  </FirebaseProvider>
+              </SettingsProvider>
+          </UIProvider>
+      </ErrorBoundary>
+      <GlobalErrorReportViewport />
+    </>
   );
 };
 

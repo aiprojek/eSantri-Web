@@ -88,6 +88,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_TELEMETRY_ENDPOINT: ${{ vars.VITE_TELEMETRY_ENDPOINT || secrets.VITE_TELEMETRY_ENDPOINT }}
+          VITE_TELEMETRY_WORKER_URL: ${{ vars.VITE_TELEMETRY_WORKER_URL || secrets.VITE_TELEMETRY_WORKER_URL }}
         with:
           tagName: ${{ github.event.inputs.release_tag || github.ref_name }}
           releaseName: 'eSantri App v__VERSION__'

@@ -1062,6 +1062,52 @@ async function proceedWaSubmit(){
                          Selesai &amp; Tutup
                      </button>
                  </div>
+             </div>
+             <div id="gsErrorModal" class="no-print print:hidden fixed inset-0 z-50 hidden items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
+                 <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl text-left border border-gray-100 my-8">
+                     <div class="text-center mb-3">
+                         <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-2xl mx-auto mb-2 shadow-inner">
+                             <i class="bi bi-exclamation-triangle-fill"></i>
+                         </div>
+                         <h4 class="text-base font-bold text-gray-900">Pendaftaran Belum Berhasil Terkirim</h4>
+                         <p class="text-xs text-rose-700 mt-1 font-medium leading-relaxed">
+                             Data formulir &amp; berkas lampiran <strong>belum tersimpan</strong> di server panitia.
+                         </p>
+                     </div>
+                     <div class="bg-amber-50 border border-amber-200 text-amber-950 text-xs p-3 rounded-xl mb-3 space-y-1.5 leading-relaxed">
+                         <div class="font-bold flex items-center gap-1.5 text-amber-900">
+                             <i class="bi bi-shield-check"></i> Isian Formulir Anda Aman
+                         </div>
+                         <p>Seluruh isian data yang telah Anda ketik tetap tersimpan dan tidak hilang. Jangan menutup halaman jika ingin mencoba kirim ulang.</p>
+                     </div>
+                     <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 space-y-1.5">
+                         <div class="font-bold text-slate-800">Saran Pemeriksaan:</div>
+                         <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-600">
+                             <li>Pastikan koneksi internet ponsel/laptop aktif dan stabil.</li>
+                             <li>Jika mengunggah foto berkas, sistem otomatis mengompresi gambar. Pastikan file tidak rusak.</li>
+                             <li>Server cloud mungkin sedang padat. Silakan klik tombol <strong>Coba Kirim Ulang Sekarang</strong>.</li>
+                         </ul>
+                     </div>
+                     <div class="mt-2.5">
+                         <label class="block font-bold text-slate-600 text-[11px] mb-1">Keterangan Kendala:</label>
+                         <div id="gsErrorDetail" class="w-full bg-rose-50/60 border border-rose-200 text-rose-800 rounded-lg p-2 font-mono text-[11px] break-words">
+                             -
+                         </div>
+                     </div>
+                     <div class="mt-4 space-y-2">
+                         <button type="button" id="gsRetryBtn" onclick="submitForm()" class="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-md transition text-sm">
+                             <i class="bi bi-arrow-clockwise text-base"></i> Coba Kirim Ulang Sekarang
+                         </button>
+                         <div class="grid grid-cols-2 gap-2">
+                             <button type="button" onclick="closeGsErrorModal()" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 px-3 rounded-xl text-xs transition text-center">
+                                 <i class="bi bi-pencil-square mr-1"></i> Periksa Berkas
+                             </button>
+                             <button type="button" onclick="openGsHelpWa()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 px-3 rounded-xl text-xs transition shadow-sm text-center">
+                                 <i class="bi bi-whatsapp mr-1"></i> Bantuan Panitia
+                             </button>
+                         </div>
+                     </div>
+                 </div>
              </div>`;
 
              const cloudHelperJs = buildPsbStandaloneCloudHelperJs({
@@ -1085,12 +1131,19 @@ ${cloudHelperJs}
 async function submitForm(){
     const form=document.getElementById('psbForm');
     if(!validatePsbForm(form)) return;
+    const errModal=document.getElementById('gsErrorModal');
+    if(errModal){
+        errModal.classList.add('hidden');
+        errModal.classList.remove('flex');
+    }
     const btn=document.getElementById('submit-btn');
     const originalContent=btn.innerHTML;
     btn.disabled=true;
-    btn.innerHTML='<span class="inline-block animate-spin mr-2">↻</span> Mengirim Formulir &amp; Berkas...';
+    btn.innerHTML='<span class="inline-block animate-spin mr-2">↻</span> Mengoptimalkan Berkas &amp; Mengirim...';
     try{
-        await dispatchPsbToCloud(form);
+        await dispatchPsbToCloud(form, null, function(msg){
+            btn.innerHTML='<span class="inline-block animate-spin mr-2">↻</span> ' + msg;
+        });
         const modal=document.getElementById('gsSuccessModal');
         if(modal){
             modal.classList.remove('hidden');
@@ -1100,9 +1153,16 @@ async function submitForm(){
             form.reset();
         }
     }catch(error){
-        console.error('Error!',error);
-        if(error && error.message!=='File too large'){
-            alert("Gagal mengirim formulir: " + (error.message || "Terjadi kesalahan koneksi. Silakan coba kembali."));
+        console.error('Gagal mengirim formulir PSB ke Cloud:', error);
+        const errMsg=(error && error.message) || "Terjadi kesalahan koneksi saat mengirim formulir.";
+        const gsErrModal=document.getElementById('gsErrorModal');
+        const gsErrDetail=document.getElementById('gsErrorDetail');
+        if(gsErrModal && gsErrDetail){
+            gsErrDetail.textContent=errMsg;
+            gsErrModal.classList.remove('hidden');
+            gsErrModal.classList.add('flex');
+        }else{
+            alert("Gagal mengirim formulir: " + errMsg);
         }
     }finally{
         btn.disabled=false;
@@ -1117,6 +1177,28 @@ function closeGsSuccessModal(){
     }
     const form=document.getElementById('psbForm');
     if(form) form.reset();
+}
+function closeGsErrorModal(){
+    const modal=document.getElementById('gsErrorModal');
+    if(modal){
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+}
+function openGsHelpWa(){
+    const form=document.getElementById('psbForm');
+    let santriName='';
+    if(form){
+        const nameInput=form.querySelector('[name="namaLengkap"]') || form.querySelector('[name="namaSantri"]') || form.querySelector('[name="nama_lengkap"]');
+        santriName=nameInput && nameInput.value ? nameInput.value.trim() : '';
+    }
+    const errText=document.getElementById('gsErrorDetail')?.textContent?.trim() || 'Koneksi / upload berkas terkendala';
+    const msg="Assalamu'alaikum Admin Panitia PSB " + ${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')} + ",\\n\\nSaya mengalami kendala teknis saat mengirim formulir pendaftaran santri baru secara online:\\n" +
+        (santriName ? ("• Calon Santri: *" + santriName + "*\\n") : "") +
+        "• Jenjang: " + ${JSON.stringify(jenjangName)} + "\\n" +
+        "• Keterangan Kendala: " + errText + "\\n\\n" +
+        "Data formulir dan berkas saya belum berhasil masuk ke server panitia. Mohon panduan teknis dari panitia. Terima kasih.";
+    window.open('https://wa.me/${adminPhone}?text=' + encodeURIComponent(msg), '_blank');
 }
 </script>`;
         } else {
@@ -1193,6 +1275,50 @@ function closeGsSuccessModal(){
                              Selesai &amp; Tutup
                          </button>
                      </div>
+                     <div id="hybridErrorContent" class="hidden text-left py-2">
+                         <div class="text-center mb-3">
+                             <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-2xl mx-auto mb-2 shadow-inner">
+                                 <i class="bi bi-exclamation-triangle-fill"></i>
+                             </div>
+                             <h4 class="text-base font-bold text-gray-900">Pendaftaran Belum Berhasil Terkirim</h4>
+                             <p class="text-xs text-rose-700 mt-1 font-medium leading-relaxed">
+                                 Data formulir &amp; berkas lampiran <strong>belum tersimpan</strong> di server panitia.
+                             </p>
+                         </div>
+                         <div class="bg-amber-50 border border-amber-200 text-amber-950 text-xs p-3 rounded-xl mb-3 space-y-1.5 leading-relaxed">
+                             <div class="font-bold flex items-center gap-1.5 text-amber-900">
+                                 <i class="bi bi-shield-check"></i> Isian Formulir Anda Aman
+                             </div>
+                             <p>Seluruh isian data yang telah Anda ketik tetap tersimpan di formulir ini dan tidak hilang. Jangan menutup halaman jika ingin mencoba kirim ulang.</p>
+                         </div>
+                         <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 space-y-1.5">
+                             <div class="font-bold text-slate-800">Saran Pemeriksaan:</div>
+                             <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-600">
+                                 <li>Pastikan koneksi internet ponsel/laptop aktif dan stabil (coba hubungkan ke Wi-Fi jika ada).</li>
+                                 <li>Jika mengunggah foto berkas dari kamera, pastikan file terbaca jelas (sistem otomatis mengompresi ukuran).</li>
+                                 <li>Server cloud mungkin sedang padat. Silakan klik tombol <strong>Coba Kirim Ulang Sekarang</strong> di bawah.</li>
+                             </ul>
+                         </div>
+                         <div class="mt-2.5">
+                             <label class="block font-bold text-slate-600 text-[11px] mb-1">Keterangan Teknis:</label>
+                             <div id="hybridErrorDetail" class="w-full bg-rose-50/60 border border-rose-200 text-rose-800 rounded-lg p-2 font-mono text-[11px] break-words">
+                                 -
+                             </div>
+                         </div>
+                         <div class="mt-4 space-y-2">
+                             <button type="button" id="hybridRetryBtn" onclick="proceedHybridSubmit()" class="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-md transition text-sm">
+                                 <i class="bi bi-arrow-clockwise text-base"></i> Coba Kirim Ulang Sekarang
+                             </button>
+                             <div class="grid grid-cols-2 gap-2">
+                                 <button type="button" onclick="closeHybridModal()" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 px-3 rounded-xl text-xs transition text-center">
+                                     <i class="bi bi-pencil-square mr-1"></i> Periksa Berkas
+                                 </button>
+                                 <button type="button" onclick="openHybridHelpWa()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 px-3 rounded-xl text-xs transition shadow-sm text-center">
+                                     <i class="bi bi-whatsapp mr-1"></i> Bantuan Panitia
+                                 </button>
+                             </div>
+                         </div>
+                     </div>
                  </div>
              </div>`;
 
@@ -1222,6 +1348,8 @@ function submitForm(){
         document.getElementById('hybridInitialContent').classList.remove('hidden');
         document.getElementById('hybridProgressContent').classList.add('hidden');
         document.getElementById('hybridDoneContent').classList.add('hidden');
+        const errBox=document.getElementById('hybridErrorContent');
+        if(errBox) errBox.classList.add('hidden');
         modal.classList.remove('hidden');
         modal.classList.add('flex');
     }
@@ -1238,20 +1366,38 @@ async function proceedHybridSubmit(){
     const initBox=document.getElementById('hybridInitialContent');
     const progBox=document.getElementById('hybridProgressContent');
     const doneBox=document.getElementById('hybridDoneContent');
+    const errorBox=document.getElementById('hybridErrorContent');
     const statusTitle=document.getElementById('hybridStatusTitle');
     const statusDesc=document.getElementById('hybridStatusDesc');
     const doneDesc=document.getElementById('hybridDoneDesc');
+    const errorDetail=document.getElementById('hybridErrorDetail');
 
     initBox.classList.add('hidden');
+    if(errorBox) errorBox.classList.add('hidden');
+    if(doneBox) doneBox.classList.add('hidden');
     progBox.classList.remove('hidden');
-    statusTitle.textContent="Langkah 1: Menyimpan ke Cloud...";
-    statusDesc.textContent="Sedang mengunggah data dan berkas persyaratan...";
+    statusTitle.textContent="Langkah 1: Mengoptimalkan & Menyimpan Data...";
+    statusDesc.textContent="Sedang memeriksa formulir dan berkas persyaratan...";
 
     try{
-        const collected=await collectPsbFormPayload(form);
+        const collected=await collectPsbFormPayload(form, function(msg){
+            if(statusDesc) statusDesc.textContent=msg;
+        });
+
+        statusTitle.textContent="Langkah 2: Mengunggah ke Server Panitia...";
+        statusDesc.textContent="Sedang mengirim data dan berkas ke penyimpanan Cloud...";
+
+        await dispatchPsbToCloud(form, collected, function(msg){
+            if(statusDesc) statusDesc.textContent=msg;
+        });
+
+        // HANYA JIKA CLOUD BERHASIL, siapkan pesan konfirmasi WhatsApp resmi
+        statusTitle.textContent="Langkah 3: Menyiapkan Konfirmasi WhatsApp...";
+        statusDesc.textContent="Data tersimpan! Menyiapkan konfirmasi otomatis ke Admin...";
+
         const textOnlyData={...collected.data};
         for(let i=0;i<collected.pendingFiles.length;i++){
-            textOnlyData[collected.pendingFiles[i].targetKey+'_status']="[File di Cloud/HP User]";
+            textOnlyData[collected.pendingFiles[i].targetKey+'_status']="[Tersimpan di Cloud]";
         }
         let waBackupObj=textOnlyData;
         if(typeof window.__esantriEncryptHybrid==='function'){
@@ -1260,30 +1406,28 @@ async function proceedHybridSubmit(){
         const jsonString=JSON.stringify(waBackupObj);
         const encodedBackup=btoa(unescape(encodeURIComponent(jsonString)));
 
-        let cloudSuccess=false;
-        let cloudErrMsg='';
-        try{
-            await dispatchPsbToCloud(form);
-            cloudSuccess=true;
-        }catch(err){
-            console.error("Cloud Upload Failed",err);
-            cloudErrMsg=err && err.message ? err.message : '';
-        }
-
-        statusTitle.textContent="Langkah 2: Membuka WhatsApp...";
-        statusDesc.textContent=cloudSuccess
-            ? "Data Cloud tersimpan! Menyiapkan pesan konfirmasi otomatis..."
-            : "Upload Cloud terkendala ("+(cloudErrMsg||"jaringan")+"). Membuka WA dengan kode backup lengkap...";
-
         if(doneDesc){
-            doneDesc.textContent=cloudSuccess
-                ? "Data berhasil disimpan ke sistem. Silakan salin pesan & kirim konfirmasi ke WhatsApp Admin."
-                : "Upload mengalami kendala ("+(cloudErrMsg||"cek koneksi")+"), namun pesan konfirmasi lengkap telah disiapkan untuk dikirim ke WhatsApp Admin.";
+            doneDesc.textContent="Alhamdulillah, data pendaftaran dan seluruh berkas persyaratan Anda telah berhasil diterima dan tersimpan di sistem server panitia. Silakan tekan tombol Kirim Pesan di bawah untuk konfirmasi otomatis ke WhatsApp Panitia PSB.";
         }
 
-        let displayNama=(typeof window.__esantriEncryptHybrid==='function') ? '[TERENKRIPSI E2EE]' : textOnlyData.namaLengkap;
-        let displayWali=(typeof window.__esantriEncryptHybrid==='function') ? '[TERENKRIPSI E2EE]' : (textOnlyData.namaWali||textOnlyData.namaAyah||'-');
-        let message="Assalamu'alaikum Admin,\\nSaya sudah mengisi formulir pendaftaran santri baru.\\n\\n*Data Santri*\\nNama: "+displayNama+"\\nJenjang: "+${JSON.stringify(jenjangName)}+"\\nWali: "+displayWali+"\\nStatus Upload: "+(cloudSuccess?"✅ Sukses ke Server":"⚠️ Gagal/Pending ("+(cloudErrMsg||"cek server")+")")+"\\n\\n*KODE BACKUP DATA (JANGAN DIHAPUS):*\\nPSB_BACKUP_START\\n"+encodedBackup+"\\nPSB_BACKUP_END\\n\\n_Jika server error, Admin dapat menyalin pesan ini ke menu 'Impor WA'._\\n\\n--------------------------------------------------\\ndi kirim dari eSantri Web by AI Projek | aiprojek01.my.id";
+        let displayNama=(typeof window.__esantriEncryptHybrid==='function') ? '[TERENKRIPSI E2EE]' : (textOnlyData.namaLengkap || textOnlyData.namaSantri || '-');
+        let displayWali=(typeof window.__esantriEncryptHybrid==='function') ? '[TERENKRIPSI E2EE]' : (textOnlyData.namaWali || textOnlyData.namaAyah || textOnlyData.namaIbu || '-');
+        let regNo=textOnlyData.nomorRegistrasi || '-';
+
+        let message="*BUKTI PENDAFTARAN SANTRI BARU (PSB ONLINE)*\\n*"+${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n\\n";
+        message+="Assalamu'alaikum Admin Panitia PSB,\\n";
+        message+="Saya telah berhasil mengisi dan mengirim formulir pendaftaran santri baru secara online.\\n\\n";
+        message+="*Detail Pendaftar:*\\n";
+        message+="• No. Registrasi: *"+regNo+"*\\n";
+        message+="• Nama Calon Santri: *"+displayNama+"*\\n";
+        message+="• Jenjang: *"+${JSON.stringify(jenjangName)}+"*\\n";
+        message+="• Nama Wali: "+displayWali+"\\n";
+        message+="• Status Berkas: *✅ Berhasil Terunggah ke Server*\\n\\n";
+        message+="*KODE VERIFIKASI RESMI (JANGAN DIHAPUS):*\\n";
+        message+="PSB_BACKUP_START\\n"+encodedBackup+"\\nPSB_BACKUP_END\\n\\n";
+        message+="Mohon konfirmasi tanda terima dari Panitia PSB. Terima kasih.\\n";
+        message+="--------------------------------------------------\\n";
+        message+="dikirim dari eSantri Web by AI Projek | aiprojek01.my.id";
 
         window.__generatedHybridWaMessage = message;
         const hta = document.getElementById('hybridWaMessage');
@@ -1295,12 +1439,18 @@ async function proceedHybridSubmit(){
         },400);
 
     }catch(error){
-        console.error('Error!',error);
-        initBox.classList.remove('hidden');
+        console.error("Gagal mengirim formulir PSB ke Cloud:", error);
         progBox.classList.add('hidden');
-        if(error && error.message!=='File too large'){
-            alert("Terjadi kesalahan: "+(error.message||"Pastikan koneksi internet stabil dan ukuran file tidak melebihi 5MB."));
-        }
+
+        // Pastikan tidak ada pesan sukses palsu
+        window.__generatedHybridWaMessage = '';
+        const hta = document.getElementById('hybridWaMessage');
+        if(hta) hta.value = '';
+        if(doneBox) doneBox.classList.add('hidden');
+
+        const errMsg=(error && error.message) || "Terjadi kendala jaringan saat menghubungi server panitia.";
+        if(errorDetail) errorDetail.textContent=errMsg;
+        if(errorBox) errorBox.classList.remove('hidden');
     }
 }
 function copyHybridWaMessage(){
@@ -1325,7 +1475,26 @@ function copyHybridWaMessage(){
 }
 function openHybridWaManual(){
     const message = window.__generatedHybridWaMessage || document.getElementById('hybridWaMessage')?.value || '';
+    if(!message){
+        alert('Pendaftaran belum berhasil dikirim ke server. Silakan coba kirim ulang terlebih dahulu.');
+        return;
+    }
     window.open('https://wa.me/${adminPhone}?text='+encodeURIComponent(message),'_blank');
+}
+function openHybridHelpWa(){
+    const form=document.getElementById('psbForm');
+    let santriName='';
+    if(form){
+        const nameInput=form.querySelector('[name="namaLengkap"]') || form.querySelector('[name="namaSantri"]') || form.querySelector('[name="nama_lengkap"]');
+        santriName=nameInput && nameInput.value ? nameInput.value.trim() : '';
+    }
+    const errText=document.getElementById('hybridErrorDetail')?.textContent?.trim() || 'Koneksi / upload berkas terkendala';
+    const msg="Assalamu'alaikum Admin Panitia PSB " + ${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')} + ",\\n\\nSaya mengalami kendala teknis saat mengirim formulir pendaftaran santri baru secara online:\\n" +
+        (santriName ? ("• Calon Santri: *" + santriName + "*\\n") : "") +
+        "• Jenjang: " + ${JSON.stringify(jenjangName)} + "\\n" +
+        "• Keterangan Kendala: " + errText + "\\n\\n" +
+        "Data formulir dan berkas saya belum berhasil masuk ke server panitia. Mohon panduan teknis dari panitia. Terima kasih.";
+    window.open('https://wa.me/${adminPhone}?text=' + encodeURIComponent(msg), '_blank');
 }
 function finishHybridSubmit(){
     closeHybridModal();

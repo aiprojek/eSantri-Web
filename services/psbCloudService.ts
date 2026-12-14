@@ -1739,7 +1739,91 @@ async function uploadFileToSupabaseStorage(baseUrl, bucketName, file, targetKey,
     return baseUrl + '/storage/v1/object/authenticated/' + encodeURIComponent(bucketName) + '/' + objectPath;
 }
 
-async function collectPsbFormPayload(form){
+async function compressPsbImageFileIfNeeded(file, maxDimension, quality){
+    if(!file || !(file instanceof File)) return file;
+    const type = String(file.type || '').toLowerCase();
+    if(!type.startsWith('image/') || type.indexOf('svg') !== -1 || type.indexOf('gif') !== -1){
+        return file;
+    }
+    if(file.size <= 250 * 1024){
+        return file;
+    }
+    const maxDim = typeof maxDimension === 'number' && maxDimension > 0 ? maxDimension : 1600;
+    const q = typeof quality === 'number' && quality > 0 && quality <= 1 ? quality : 0.82;
+    try {
+        let bmp = null;
+        if(typeof createImageBitmap === 'function'){
+            bmp = await createImageBitmap(file).catch(() => null);
+        }
+        let imgWidth = 0;
+        let imgHeight = 0;
+        let sourceElement = null;
+
+        if(bmp){
+            imgWidth = bmp.width;
+            imgHeight = bmp.height;
+            sourceElement = bmp;
+        }else if(typeof Image !== 'undefined'){
+            sourceElement = await new Promise((resolve, reject) => {
+                const img = new Image();
+                const url = URL.createObjectURL(file);
+                img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+                img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+                img.src = url;
+            });
+            imgWidth = sourceElement.naturalWidth || sourceElement.width;
+            imgHeight = sourceElement.naturalHeight || sourceElement.height;
+        }
+
+        if(!imgWidth || !imgHeight || !sourceElement){
+            if(bmp && typeof bmp.close === 'function') bmp.close();
+            return file;
+        }
+
+        let targetWidth = imgWidth;
+        let targetHeight = imgHeight;
+        if(targetWidth > maxDim || targetHeight > maxDim){
+            if(targetWidth >= targetHeight){
+                targetHeight = Math.round((targetHeight * maxDim) / targetWidth);
+                targetWidth = maxDim;
+            }else{
+                targetWidth = Math.round((targetWidth * maxDim) / targetHeight);
+                targetHeight = maxDim;
+            }
+        }
+
+        if(typeof document === 'undefined'){
+            if(bmp && typeof bmp.close === 'function') bmp.close();
+            return file;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext('2d');
+        if(!ctx){
+            if(bmp && typeof bmp.close === 'function') bmp.close();
+            return file;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetWidth, targetHeight);
+        ctx.drawImage(sourceElement, 0, 0, targetWidth, targetHeight);
+        if(bmp && typeof bmp.close === 'function') bmp.close();
+
+        const blob = await new Promise((resolve) => {
+            canvas.toBlob(resolve, 'image/jpeg', q);
+        });
+
+        if(blob && blob.size > 0 && blob.size < file.size){
+            const cleanName = (file.name || 'foto.jpg').replace(/\.[^.]+$/, '') + '.jpg';
+            return new File([blob], cleanName, { type: 'image/jpeg', lastModified: Date.now() });
+        }
+    } catch(err) {
+        console.warn('Gagal optimasi kompresi gambar, memakai berkas asli:', err);
+    }
+    return file;
+}
+
+async function collectPsbFormPayload(form, statusCallback){
     const formData = new FormData(form);
     const data = {};
     const pendingFiles = [];
@@ -1754,13 +1838,22 @@ async function collectPsbFormPayload(form){
         }
         if(value instanceof File){
             if(value.size > 0){
-                if(value.size > 5 * 1024 * 1024){
-                    alert('File "' + value.name + '" terlalu besar (Maksimal 5MB).');
-                    throw new Error('File too large');
-                }
                 const inputEl = form.querySelector('[name="' + key + '"]');
                 const fieldLabel = FIELD_LABEL_MAP[key] || inputEl?.closest('div')?.querySelector('label')?.textContent?.replace('*', '')?.trim() || targetKey;
-                pendingFiles.push({ targetKey: targetKey, file: value, fieldLabel: fieldLabel });
+
+                let processedFile = value;
+                if(String(value.type || '').toLowerCase().startsWith('image/')){
+                    if(typeof statusCallback === 'function'){
+                        statusCallback('Mengoptimalkan ukuran berkas: ' + (fieldLabel || value.name) + '...');
+                    }
+                    processedFile = await compressPsbImageFileIfNeeded(value, 1600, 0.82);
+                }
+
+                if(processedFile.size > 5 * 1024 * 1024){
+                    alert('Berkas "' + (fieldLabel || processedFile.name) + '" melebihi batas maksimal 5MB. Silakan gunakan berkas dokumen/foto yang lebih kecil.');
+                    throw new Error('Berkas "' + (fieldLabel || processedFile.name) + '" melebihi batas 5MB');
+                }
+                pendingFiles.push({ targetKey: targetKey, file: processedFile, fieldLabel: fieldLabel });
             }
         }else{
             if(data[targetKey]){
@@ -1809,11 +1902,11 @@ async function buildEncryptedPsbWirePayload(rawData, attachmentKeys) {
     return wirePayload;
 }
 
-async function dispatchPsbToCloud(form){
+async function dispatchPsbToCloud(form, existingPayload, statusCallback){
     if(!_SEC_TARGET_EP){
         throw new Error('Endpoint Cloud belum diatur oleh panitia di Desain Formulir.');
     }
-    const collected = await collectPsbFormPayload(form);
+    const collected = existingPayload || await collectPsbFormPayload(form, statusCallback);
     const data = collected.data;
     const pendingFiles = collected.pendingFiles;
     const attachmentKeys = pendingFiles.map(function(pf){ return pf.targetKey; });
@@ -1822,10 +1915,13 @@ async function dispatchPsbToCloud(form){
     if(PSB_CLOUD_PROVIDER === 'supabase'){
         const sbBase = getSupabaseBaseFromEndpoint(_SEC_TARGET_EP);
         if(!sbBase) throw new Error('URL Supabase tidak valid.');
-        const restUrl = /\\/rest\\/v1\\//i.test(_SEC_TARGET_EP) ? _SEC_TARGET_EP : (sbBase + '/rest/v1/psb_submissions');
+        const restUrl = /\/rest\/v1\//i.test(_SEC_TARGET_EP) ? _SEC_TARGET_EP : (sbBase + '/rest/v1/psb_submissions');
 
         for(let i = 0; i < pendingFiles.length; i++){
             const pf = pendingFiles[i];
+            if(typeof statusCallback === 'function'){
+                statusCallback('Mengunggah lampiran (' + (i + 1) + '/' + pendingFiles.length + '): ' + (pf.fieldLabel || pf.file.name) + '...');
+            }
             data[pf.targetKey] = await uploadFileToSupabaseStorage(
                 sbBase,
                 PSB_SUPABASE_BUCKET,
@@ -1837,6 +1933,9 @@ async function dispatchPsbToCloud(form){
             );
         }
 
+        if(typeof statusCallback === 'function'){
+            statusCallback('Menyimpan data pendaftaran ke Supabase...');
+        }
         const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
         const headers = buildStandaloneSupabaseHeaders({
             'Content-Type': 'application/json',
@@ -1869,12 +1968,18 @@ async function dispatchPsbToCloud(form){
         if(!_SEC_API_KEY){
             throw new Error('Kunci kirim formulir (PUBLIC_KEY) belum diatur. Silakan terbitkan ulang formulir dari aplikasi eSantri Web.');
         }
+        if(typeof statusCallback === 'function'){
+            statusCallback('Menyiapkan berkas lampiran...');
+        }
         // GAS menerima lampiran sebagai Base64 JSON di body text/plain
         await Promise.all(pendingFiles.map(function(pf){
             return readFileAsBase64Obj(pf.file, pf.fieldLabel).then(function(fileObj){
                 data[pf.targetKey] = fileObj;
             });
         }));
+        if(typeof statusCallback === 'function'){
+            statusCallback('Mengirim formulir ke Google Sheets...');
+        }
         const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
         wireData.action = 'submit';
         wireData.publicKey = _SEC_API_KEY;
@@ -1915,6 +2020,9 @@ async function dispatchPsbToCloud(form){
     }
 
     // Cloudflare D1+R2 & Cloudflare R2: kirim utama memakai multipart/form-data (biner langsung + JSON payload)
+    if(typeof statusCallback === 'function'){
+        statusCallback('Mengirim data formulir & berkas ke Cloud...');
+    }
     const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
     const multipart = new FormData();
     multipart.append('payload', JSON.stringify(wireData));

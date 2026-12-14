@@ -310,4 +310,39 @@ describe('psbPendaftarPrintUtils', () => {
         expect(getKopIdentityLines(settings)).toEqual(['NSPP: 510035170001', 'SK Kemenkumham: AHU-001']);
         expect(getKopContactItems(settings)).toEqual(['Telp: 081111222333', 'Website: https://ponpes.id']);
     });
+
+    it('groups pendaftar by per jenjang + jenis kelamin into separate putra and putri tables per jenjang', () => {
+        const settings = createMockSettings();
+        const p1 = createMockPendaftar({ id: 1, namaLengkap: 'Fauzan', jenjangId: 1, jenisKelamin: 'Laki-laki' });
+        const p2 = createMockPendaftar({ id: 2, namaLengkap: 'Fatimah', jenjangId: 1, jenisKelamin: 'Perempuan' });
+        const p3 = createMockPendaftar({ id: 3, namaLengkap: 'Ali', jenjangId: 2, jenisKelamin: 'Laki-laki' });
+        const p4 = createMockPendaftar({ id: 4, namaLengkap: 'Aisyah', jenjangId: 2, jenisKelamin: 'Perempuan' });
+
+        const groups = groupPendaftarList([p4, p1, p3, p2], 'jenjang_jenisKelamin', settings);
+
+        expect(groups).toHaveLength(4);
+        // MTs Putra
+        expect(groups[0].key).toBe('1_L');
+        expect(groups[0].title).toContain('Jenjang: MTs');
+        expect(groups[0].title).toContain('Putra');
+        expect(groups[0].items.map(p => p.namaLengkap)).toEqual(['Fauzan']);
+
+        // MTs Putri
+        expect(groups[1].key).toBe('1_P');
+        expect(groups[1].title).toContain('Jenjang: MTs');
+        expect(groups[1].title).toContain('Putri');
+        expect(groups[1].items.map(p => p.namaLengkap)).toEqual(['Fatimah']);
+
+        // MA Putra
+        expect(groups[2].key).toBe('2_L');
+        expect(groups[2].title).toContain('Jenjang: MA');
+        expect(groups[2].title).toContain('Putra');
+        expect(groups[2].items.map(p => p.namaLengkap)).toEqual(['Ali']);
+
+        // MA Putri
+        expect(groups[3].key).toBe('2_P');
+        expect(groups[3].title).toContain('Jenjang: MA');
+        expect(groups[3].title).toContain('Putri');
+        expect(groups[3].items.map(p => p.namaLengkap)).toEqual(['Aisyah']);
+    });
 });

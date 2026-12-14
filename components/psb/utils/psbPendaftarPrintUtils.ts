@@ -78,7 +78,7 @@ export interface PsbPendaftarFinanceSummary {
     rincianText: string;
 }
 
-export type PsbPrintGroupingMode = 'none' | 'jenjang' | 'jalur' | 'status' | 'jenisKelamin';
+export type PsbPrintGroupingMode = 'none' | 'jenjang' | 'jenjang_jenisKelamin' | 'jalur' | 'status' | 'jenisKelamin';
 
 export interface PsbPrintColumnPreset {
     id: string;
@@ -1001,6 +1001,15 @@ export const groupPendaftarList = (
             const jName = settings.jenjang.find(j => j.id === p.jenjangId)?.nama;
             key = p.jenjangId ? String(p.jenjangId) : 'unassigned';
             title = jName ? `Jenjang: ${jName}` : 'Jenjang Belum Ditentukan';
+        } else if (groupingMode === 'jenjang_jenisKelamin') {
+            const jName = settings.jenjang.find(j => j.id === p.jenjangId)?.nama;
+            const jenjangTitle = jName ? `Jenjang: ${jName}` : 'Jenjang Belum Ditentukan';
+            const jenjangKey = p.jenjangId ? String(p.jenjangId) : 'unassigned';
+            const isPerempuan = String(p.jenisKelamin || '').toLowerCase().startsWith('p') || p.jenisKelamin === 'Perempuan';
+            const genderKey = isPerempuan ? 'P' : 'L';
+            const genderLabel = isPerempuan ? 'Santri Putri (Perempuan)' : 'Santri Putra (Laki-laki)';
+            key = `${jenjangKey}_${genderKey}`;
+            title = `${jenjangTitle} — ${genderLabel}`;
         } else if (groupingMode === 'jalur') {
             const jalur = (p.jalurPendaftaran || 'Reguler').trim();
             key = jalur;
@@ -1010,9 +1019,9 @@ export const groupPendaftarList = (
             key = st;
             title = `Status Seleksi: ${st}`;
         } else if (groupingMode === 'jenisKelamin') {
-            const jk = p.jenisKelamin || 'Laki-laki';
-            key = jk;
-            title = jk === 'Laki-laki' ? 'Calon Santri Putra (L)' : 'Calon Santri Putri (P)';
+            const isPerempuan = String(p.jenisKelamin || '').toLowerCase().startsWith('p') || p.jenisKelamin === 'Perempuan';
+            key = isPerempuan ? 'Perempuan' : 'Laki-laki';
+            title = isPerempuan ? 'Calon Santri Putri (P)' : 'Calon Santri Putra (L)';
         }
 
         const bucket = map.get(key) || { title, items: [] };
@@ -1020,11 +1029,41 @@ export const groupPendaftarList = (
         map.set(key, bucket);
     }
 
-    return Array.from(map.entries()).map(([key, bucket]) => ({
+    const list = Array.from(map.entries()).map(([key, bucket]) => ({
         key,
         title: bucket.title,
         items: bucket.items,
     }));
+
+    if (groupingMode === 'jenjang_jenisKelamin') {
+        const jenjangIndexMap = new Map<number, number>();
+        settings.jenjang.forEach((j, idx) => {
+            if (typeof j.id === 'number') jenjangIndexMap.set(j.id, idx);
+        });
+
+        list.sort((a, b) => {
+            const [jIdA, genderA] = a.key.split('_');
+            const [jIdB, genderB] = b.key.split('_');
+            const orderA = jIdA === 'unassigned' ? 99999 : (jenjangIndexMap.get(Number(jIdA)) ?? 9999);
+            const orderB = jIdB === 'unassigned' ? 99999 : (jenjangIndexMap.get(Number(jIdB)) ?? 9999);
+            if (orderA !== orderB) return orderA - orderB;
+            if (genderA === 'L' && genderB === 'P') return -1;
+            if (genderA === 'P' && genderB === 'L') return 1;
+            return 0;
+        });
+    } else if (groupingMode === 'jenjang') {
+        const jenjangIndexMap = new Map<number, number>();
+        settings.jenjang.forEach((j, idx) => {
+            if (typeof j.id === 'number') jenjangIndexMap.set(j.id, idx);
+        });
+        list.sort((a, b) => {
+            const orderA = a.key === 'unassigned' ? 99999 : (jenjangIndexMap.get(Number(a.key)) ?? 9999);
+            const orderB = b.key === 'unassigned' ? 99999 : (jenjangIndexMap.get(Number(b.key)) ?? 9999);
+            return orderA - orderB;
+        });
+    }
+
+    return list;
 };
 
 export const CURRENCY_SUMMARY_COLUMNS = new Set([

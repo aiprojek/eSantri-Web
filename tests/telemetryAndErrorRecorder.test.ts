@@ -267,9 +267,11 @@ describe('telemetryService', () => {
 });
 
 describe('PWA /api bypass & Cloudflare proxy security', () => {
-  it('excludes /api/* paths in sw.js', () => {
+  it('excludes /api/* paths in sw.js and public/sw.js', () => {
     const swContent = fs.readFileSync(path.resolve(process.cwd(), 'sw.js'), 'utf8');
+    const publicSwContent = fs.readFileSync(path.resolve(process.cwd(), 'public', 'sw.js'), 'utf8');
     expect(swContent).toContain("url.pathname.startsWith('/api/')");
+    expect(publicSwContent).toContain("url.pathname.startsWith('/api/')");
   });
 
   it('forwards pesantren fields through Pages Function -> Worker -> GAS with secrets', async () => {

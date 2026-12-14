@@ -95,6 +95,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     const [showStatsSummary, setShowStatsSummary] = useState<boolean>(true);
     const [showSignatures, setShowSignatures] = useState<boolean>(true);
     const [zoomLevel, setZoomLevel] = useState<'fit' | '75' | '90' | '100'>('fit');
+    const [pageBreakPerTable, setPageBreakPerTable] = useState<boolean>(true);
     const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
 
     // Preview viewport & paper natural size measurements for accurate scrolling and fit scaling
@@ -1010,6 +1011,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                 className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800"
                                             >
                                                 <option value="jenjang">Per Jenjang (Pisah Tabel + Subtotal per Jenjang)</option>
+                                                <option value="jenjang_jenisKelamin">Per Jenjang + Jenis Kelamin (2 Tabel: Laki-laki &amp; Perempuan)</option>
                                                 <option value="jalur">Per Jalur Pendaftaran</option>
                                                 <option value="status">Per Status Seleksi</option>
                                                 <option value="jenisKelamin">Per Jenis Kelamin (Putra / Putri)</option>
@@ -1017,7 +1019,20 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                             </select>
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-2.5">
+                                        <div className="pt-1">
+                                            <label className="flex items-center gap-2 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={pageBreakPerTable}
+                                                    onChange={e => setPageBreakPerTable(e.target.checked)}
+                                                    className="w-4 h-4 rounded text-teal-600"
+                                                />
+                                                <span className="text-xs font-semibold text-slate-800">Pisah Halaman per Tabel (Page Break)</span>
+                                            </label>
+                                            <p className="text-[10px] text-slate-500 pl-6 mt-0.5">Setiap tabel kelompok (misal MI dan Aliyah) akan otomatis tercetak di halaman baru saat dicetak.</p>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2.5 pt-1">
                                             <div>
                                                 <label className="block text-[11px] font-bold text-slate-700 mb-1">Orientasi Kertas</label>
                                                 <select
@@ -1752,6 +1767,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                         #psb-pendaftar-list-print-sheet thead { display: table-header-group; }
                                         #psb-pendaftar-list-print-sheet tfoot { display: table-row-group; }
                                         #psb-pendaftar-list-print-sheet tr { page-break-inside: avoid; break-inside: avoid; }
+                                        #psb-pendaftar-list-print-sheet .page-break-after { page-break-after: always !important; break-after: page !important; }
                                     }
                                 `}</style>
 
@@ -1868,76 +1884,98 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                         Tidak ada data pendaftar yang cocok dengan sumber data dan filter yang dipilih.
                                     </div>
                                 ) : (
-                                    <div className="space-y-4">
-                                        {groups.map(grp => (
-                                            <div key={grp.key} className="space-y-1">
-                                                {grp.title && (
-                                                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-900 bg-slate-100 border border-slate-300 px-2.5 py-1 rounded-t">
-                                                        <span>{grp.title}</span>
-                                                        <span className="font-mono tabular-nums text-slate-700">{grp.items.length} Pendaftar</span>
-                                                    </div>
-                                                )}
-                                                <table className="w-full border-collapse table-fixed text-slate-900">
-                                                    <colgroup>
-                                                        {activeColumns.map(colId => (
-                                                            <col key={colId} style={{ width: `${getColumnPercent(colId)}%` }} />
-                                                        ))}
-                                                    </colgroup>
-                                                    <thead
-                                                        className="bg-slate-200 uppercase font-bold text-slate-900"
-                                                        style={{ fontSize: densityStyle.fontSize, lineHeight: densityStyle.lineHeight }}
+                                    <div className="space-y-4 print:space-y-0">
+                                        {groups.map((grp, gIdx) => {
+                                            const shouldBreak = pageBreakPerTable && gIdx < groups.length - 1;
+                                            return (
+                                                <React.Fragment key={grp.key}>
+                                                    <div
+                                                        className={`space-y-1 ${shouldBreak ? 'page-break-after' : ''}`}
+                                                        style={shouldBreak ? { pageBreakAfter: 'always', breakAfter: 'page' } : undefined}
                                                     >
-                                                        <tr>
-                                                            {activeColumns.map(colId => {
-                                                                const def = columnDefMap.get(colId);
-                                                                return (
-                                                                    <th
-                                                                        key={colId}
-                                                                        className={`border border-slate-500 ${densityStyle.cellPadding} text-center align-middle`}
-                                                                        style={{
-                                                                            width: `${getColumnPercent(colId)}%`,
-                                                                            wordBreak: 'break-word',
-                                                                            overflowWrap: 'anywhere',
-                                                                        }}
-                                                                    >
-                                                                        {def?.label || colId}
-                                                                    </th>
-                                                                );
-                                                            })}
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        {grp.items.map((p, idx) => {
-                                                            const fin = financeSummaryById.get(p.id) || computePendaftarFinanceSummary(p, settings, financeConfig, tagihanBySantriId);
-                                                            return (
-                                                                <tr
-                                                                    key={p.id}
-                                                                    className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}
-                                                                    style={{ fontSize: densityStyle.fontSize, lineHeight: densityStyle.lineHeight }}
-                                                                >
-                                                                    {activeColumns.map(colId => (
-                                                                        <td
-                                                                            key={colId}
-                                                                            className={getCellClass(colId)}
-                                                                            style={{
-                                                                                wordBreak: 'break-word',
-                                                                                overflowWrap: 'anywhere',
-                                                                            }}
-                                                                        >
-                                                                            {getPendaftarColumnValue(p, idx, colId, settings, fin, financeConfig)}
-                                                                        </td>
-                                                                    ))}
+                                                        {grp.title && (
+                                                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-900 bg-slate-100 border border-slate-300 px-2.5 py-1 rounded-t">
+                                                                <span>{grp.title}</span>
+                                                                <span className="font-mono tabular-nums text-slate-700">{grp.items.length} Pendaftar</span>
+                                                            </div>
+                                                        )}
+                                                        <table className="w-full border-collapse table-fixed text-slate-900">
+                                                            <colgroup>
+                                                                {activeColumns.map(colId => (
+                                                                    <col key={colId} style={{ width: `${getColumnPercent(colId)}%` }} />
+                                                                ))}
+                                                            </colgroup>
+                                                            <thead
+                                                                className="bg-slate-200 uppercase font-bold text-slate-900"
+                                                                style={{ fontSize: densityStyle.fontSize, lineHeight: densityStyle.lineHeight }}
+                                                            >
+                                                                <tr>
+                                                                    {activeColumns.map(colId => {
+                                                                        const def = columnDefMap.get(colId);
+                                                                        return (
+                                                                            <th
+                                                                                key={colId}
+                                                                                className={`border border-slate-500 ${densityStyle.cellPadding} text-center align-middle`}
+                                                                                style={{
+                                                                                    width: `${getColumnPercent(colId)}%`,
+                                                                                    wordBreak: 'break-word',
+                                                                                    overflowWrap: 'anywhere',
+                                                                                }}
+                                                                            >
+                                                                                {def?.label || colId}
+                                                                            </th>
+                                                                        );
+                                                                    })}
                                                                 </tr>
-                                                            );
-                                                        })}
-                                                    </tbody>
-                                                    {renderSummaryFooterRow(
-                                                        grp.items,
-                                                        grp.title ? `Subtotal ${grp.title}` : 'Total Keseluruhan'
+                                                            </thead>
+                                                            <tbody>
+                                                                {grp.items.map((p, idx) => {
+                                                                    const fin = financeSummaryById.get(p.id) || computePendaftarFinanceSummary(p, settings, financeConfig, tagihanBySantriId);
+                                                                    return (
+                                                                        <tr
+                                                                            key={p.id}
+                                                                            className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}
+                                                                            style={{ fontSize: densityStyle.fontSize, lineHeight: densityStyle.lineHeight }}
+                                                                        >
+                                                                            {activeColumns.map(colId => (
+                                                                                <td
+                                                                                    key={colId}
+                                                                                    className={getCellClass(colId)}
+                                                                                    style={{
+                                                                                        wordBreak: 'break-word',
+                                                                                        overflowWrap: 'anywhere',
+                                                                                    }}
+                                                                                >
+                                                                                    {getPendaftarColumnValue(p, idx, colId, settings, fin, financeConfig)}
+                                                                                </td>
+                                                                            ))}
+                                                                        </tr>
+                                                                    );
+                                                                })}
+                                                            </tbody>
+                                                            {renderSummaryFooterRow(
+                                                                grp.items,
+                                                                grp.title ? `Subtotal ${grp.title}` : 'Total Keseluruhan'
+                                                            )}
+                                                        </table>
+                                                    </div>
+                                                    {shouldBreak && (
+                                                        <div
+                                                            aria-hidden="true"
+                                                            className="no-print -mx-7 my-5 py-2.5 px-6 bg-slate-200/95 border-y-2 border-dashed border-slate-400 flex items-center justify-between text-[10px] font-bold text-slate-700 select-none shadow-inner"
+                                                        >
+                                                            <span className="flex items-center gap-1.5">
+                                                                <i className="bi bi-scissors text-teal-700"></i>
+                                                                <span>BATAS HALAMAN {gIdx + 1} (PAGE BREAK)</span>
+                                                            </span>
+                                                            <span className="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 shadow-2xs">
+                                                                Tabel berikutnya mulai di Halaman {gIdx + 2} ↓
+                                                            </span>
+                                                        </div>
                                                     )}
-                                                </table>
-                                            </div>
-                                        ))}
+                                                </React.Fragment>
+                                            );
+                                        })}
 
                                         {/* Grand Total Bar when multiple groups are active */}
                                         {groups.length > 1 && hasAnyCurrencyColumn && (

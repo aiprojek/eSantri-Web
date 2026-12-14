@@ -197,7 +197,8 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                 adminJabatan,
                 pimpinanName,
                 pimpinanJabatan,
-                tempatCetak
+                tempatCetak,
+                showSignatures
             });
         } catch (error) {
             console.error('Gagal export PDF laporan PSB:', error);

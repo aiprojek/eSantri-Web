@@ -1893,6 +1893,25 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                         className={`space-y-1 ${shouldBreak ? 'page-break-after' : ''}`}
                                                         style={shouldBreak ? { pageBreakAfter: 'always', breakAfter: 'page' } : undefined}
                                                     >
+                                                        {pageBreakPerTable && gIdx > 0 && (
+                                                            <div className="mb-2.5 pb-1.5 border-b border-slate-300 flex items-end justify-between gap-2">
+                                                                <div>
+                                                                    <div className="text-[9px] font-bold uppercase tracking-wider text-teal-800">
+                                                                        {settings.namaPonpes || 'PONDOK PESANTREN'} · PSB {activeTahunAjaranLabel || config.tahunAjaranAktif || ''}
+                                                                    </div>
+                                                                    <h4 className="font-bold text-xs uppercase tracking-tight text-slate-950">
+                                                                        {reportTitle.trim() || 'DAFTAR PENDAFTAR SANTRI BARU'}
+                                                                    </h4>
+                                                                    {reportSubtitle.trim() && (
+                                                                        <p className="text-[10px] text-slate-600">{reportSubtitle}</p>
+                                                                    )}
+                                                                </div>
+                                                                <div className="text-[9px] text-slate-600 text-right shrink-0">
+                                                                    <div>Halaman {gIdx + 1} dari {groups.length}</div>
+                                                                    <div>Dicetak: {todayFormatted}</div>
+                                                                </div>
+                                                            </div>
+                                                        )}
                                                         {grp.title && (
                                                             <div className="flex items-center justify-between text-[11px] font-bold text-slate-900 bg-slate-100 border border-slate-300 px-2.5 py-1 rounded-t">
                                                                 <span>{grp.title}</span>
@@ -1958,6 +1977,12 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                                 grp.title ? `Subtotal ${grp.title}` : 'Total Keseluruhan'
                                                             )}
                                                         </table>
+                                                        {shouldBreak && (
+                                                            <div className="mt-3 pt-1.5 border-t border-dashed border-slate-300 text-[9px] text-slate-500 flex justify-between items-center">
+                                                                <span>dibuat dengan eSantri Web by AI Projek | aiprojek01.my.id</span>
+                                                                <span>{grp.items.length} Baris · Halaman {gIdx + 1} / {groups.length}</span>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                     {shouldBreak && (
                                                         <div
@@ -2050,8 +2075,12 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
 
                                 {/* FOOTER */}
                                 <div className="mt-4 pt-1.5 border-t border-dashed border-slate-300 text-[9px] text-slate-500 flex justify-between">
-                                    <span>eSantri Web · by AI Projek | aiprojek01.my.id</span>
-                                    <span>{scopedRows.length} Baris · {activeColumns.length} Kolom</span>
+                                    <span>dibuat dengan eSantri Web by AI Projek | aiprojek01.my.id</span>
+                                    <span>
+                                        {pageBreakPerTable && groups.length > 1
+                                            ? `${scopedRows.length} Total Baris · Halaman ${groups.length} / ${groups.length}`
+                                            : `${scopedRows.length} Baris · ${activeColumns.length} Kolom`}
+                                    </span>
                                 </div>
                                         </div>
                                     </div>

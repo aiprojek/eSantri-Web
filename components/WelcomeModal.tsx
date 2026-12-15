@@ -141,27 +141,42 @@ const WelcomeModal: React.FC<WelcomeModalProps> = ({ isOpen, onClose, onGoToGuid
                 </div>
 
                 {/* Footer Modal: Compact & Non-wrapping */}
-                <div className="px-4 py-3 sm:px-6 sm:py-3 bg-slate-50 border-t border-slate-200 flex flex-row items-center justify-end gap-2 shrink-0">
-                    <button
-                        onClick={onClose}
-                        type="button"
-                        className="px-3.5 py-2 inline-flex items-center justify-center rounded-xl border border-slate-300 shadow-2xs bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+                <div className="px-4 py-3 sm:px-6 sm:py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                    <a
+                        href="/landing"
+                        onClick={(e) => {
+                            e.preventDefault();
+                            window.history.pushState({}, '', '/landing');
+                            window.dispatchEvent(new PopStateEvent('popstate'));
+                        }}
+                        className="px-3 py-2 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white text-xs font-semibold text-teal-800 hover:bg-teal-50 hover:border-teal-200 transition-colors whitespace-nowrap shrink-0 gap-1.5"
+                        title="Lihat profil & informasi fitur eSantri Web"
                     >
-                        <i className="bi bi-arrow-right-circle mr-1 text-slate-400"></i>
-                        <span>Gunakan Langsung</span>
-                    </button>
-                    <button
-                        onClick={onGoToGuide}
-                        type="button"
-                        className="px-3.5 sm:px-4 py-2 inline-flex items-center justify-center rounded-xl border border-teal-600 bg-teal-700 hover:bg-teal-800 text-xs font-bold text-white transition-all shadow-sm animate-slow-pulse-glow whitespace-nowrap shrink-0 gap-1.5"
-                        title="Sangat disarankan membaca panduan agar dapat mengoperasikan sistem secara optimal"
-                    >
-                        <i className="bi bi-book-half text-teal-200 text-xs"></i>
-                        <span>Baca Panduan Pengguna</span>
-                        <span className="px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-amber-400 text-teal-950 rounded leading-none">
-                            Penting
-                        </span>
-                    </button>
+                        <i className="bi bi-window-sidebar text-teal-700"></i>
+                        <span>Landing Page</span>
+                    </a>
+                    <div className="flex flex-row items-center justify-end gap-2 ml-auto">
+                        <button
+                            onClick={onClose}
+                            type="button"
+                            className="px-3.5 py-2 inline-flex items-center justify-center rounded-xl border border-slate-300 shadow-2xs bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+                        >
+                            <i className="bi bi-arrow-right-circle mr-1 text-slate-400"></i>
+                            <span>Gunakan Langsung</span>
+                        </button>
+                        <button
+                            onClick={onGoToGuide}
+                            type="button"
+                            className="px-3.5 sm:px-4 py-2 inline-flex items-center justify-center rounded-xl border border-teal-600 bg-teal-700 hover:bg-teal-800 text-xs font-bold text-white transition-all shadow-sm animate-slow-pulse-glow whitespace-nowrap shrink-0 gap-1.5"
+                            title="Sangat disarankan membaca panduan agar dapat mengoperasikan sistem secara optimal"
+                        >
+                            <i className="bi bi-book-half text-teal-200 text-xs"></i>
+                            <span>Baca Panduan Pengguna</span>
+                            <span className="px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-amber-400 text-teal-950 rounded leading-none">
+                                Penting
+                            </span>
+                        </button>
+                    </div>
                 </div>
 
                 {/* Modal Konfirmasi Hapus Data Sampel (Ditampilkan di Atas Modal Selamat Datang) */}

@@ -63,8 +63,8 @@ export const FEATURE_DATA: FeatureCategory[] = [
         icon: 'bi-cpu-fill',
         items: [
             { icon: 'bi-speedometer2', title: 'Dashboard Operasional', desc: 'Ringkasan cepat kondisi pondok: statistik santri, aktivitas harian, dan indikator utama operasional.' },
-            { icon: 'bi-cloud-check-fill', title: 'Firebase Cloud Database', desc: 'Penyimpanan data aman di cloud dengan sinkronisasi real-time.' },
-            { icon: 'bi-cloud-arrow-up-fill', title: 'Cloud Sync (Hub & Spoke)', desc: 'Sinkronisasi data antar Admin dan Staff menggunakan Dropbox/WebDAV dengan sistem Pairing Code.' },
+            { icon: 'bi-cloud-check-fill', title: 'Sinkronisasi Real-Time Cloud', desc: 'Penyimpanan dan sinkronisasi data serentak secara real-time melalui Firebase, Supabase, atau Cloudflare D1.' },
+            { icon: 'bi-cloud-arrow-up-fill', title: 'Cloud Sync (Hub & Spoke)', desc: 'Sinkronisasi data offline-first antar Admin dan Staff via Cloudflare R2, Dropbox, atau WebDAV dengan Pairing Code.' },
             { icon: 'bi-whatsapp', title: 'WhatsApp Center', desc: 'Kirim pesan tagihan, pengumuman, dan laporan ke wali santri secara massal dengan template cerdas.' },
             { icon: 'bi-file-earmark-person-fill', title: 'PSB Online', desc: 'Formulir pendaftaran custom, integrasi WhatsApp, dan Google Sheet.' },
             { icon: 'bi-envelope-paper-fill', title: 'Surat Menyurat', desc: 'Buat surat massal dengan placeholder otomatis dan arsip digital.' },

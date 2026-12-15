@@ -697,6 +697,18 @@ export const LoginScreen: React.FC = () => {
                             <button onClick={handleUpdateFromCloud} disabled={isLoading} className="text-sm text-blue-600 hover:underline flex items-center justify-center gap-1">
                                 <i className="bi bi-cloud-arrow-down-fill"></i> Update Data Akun dari Cloud
                             </button>
+                            <a
+                                href="/landing"
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    window.history.pushState({}, '', '/landing');
+                                    window.dispatchEvent(new PopStateEvent('popstate'));
+                                }}
+                                className="mt-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-teal-700 transition-colors hover:bg-teal-50 hover:border-teal-200"
+                            >
+                                <i className="bi bi-window-sidebar"></i>
+                                <span>Lihat Landing Page eSantri Web</span>
+                            </a>
                         </div>
                     </div>
                 </div>

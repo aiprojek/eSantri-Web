@@ -31,6 +31,7 @@ import {
     isRealtimeProvider,
 } from './services/syncProviderRegistry';
 import { lazyWithRetry } from './utils/lazyWithRetry';
+import { resolveAppRouteMode } from './utils/appRoutes';
 
 // --- Lazy Load Pages with Retry ---
 const Dashboard = lazyWithRetry(() => import('./components/Dashboard'));
@@ -59,6 +60,7 @@ const BK = lazyWithRetry(() => import('./components/BK'));
 const BukuTamu = lazyWithRetry(() => import('./components/BukuTamu')); 
 const Koperasi = lazyWithRetry(() => import('./components/Koperasi')); 
 const PublicPortal = lazyWithRetry(() => import('./components/portal/PublicPortal').then(module => ({ default: module.PublicPortal })));
+const LandingPage = lazyWithRetry(() => import('./components/landing/LandingPage').then(module => ({ default: module.LandingPage })));
 
 const AuditLogView = lazyWithRetry(() => import('./components/AuditLogView').then(module => ({ default: module.AuditLogView })));
 const WhatsAppCenter = lazyWithRetry(() => import('./components/WhatsAppCenter').then(module => ({ default: module.WhatsAppCenter })));
@@ -808,20 +810,7 @@ const AppContent: React.FC = () => {
         );
     };
     const isPortal = useMemo(() => {
-        const searchParams = new URLSearchParams(window.location.search);
-        const hashStr = window.location.hash || '';
-        return (
-            window.location.pathname.startsWith('/portal/') ||
-            window.location.pathname.startsWith('/psb/') ||
-            searchParams.get('portal') === 'true' ||
-            searchParams.has('portal') ||
-            searchParams.get('psb') === 'true' ||
-            searchParams.has('psb') ||
-            hashStr.startsWith('#/portal/') ||
-            hashStr.startsWith('#/psb/') ||
-            hashStr.includes('psb=true') ||
-            hashStr.includes('portal=true')
-        );
+        return resolveAppRouteMode(window.location) === 'portal';
     }, []);
     const latestSettingsRef = useRef(settings);
 
@@ -948,6 +937,20 @@ const AppContent: React.FC = () => {
                             </div>
                         </div>
                         <div className="flex items-center gap-2">
+                            <a
+                                href="/landing"
+                                onClick={(event) => {
+                                    event.preventDefault();
+                                    window.history.pushState({}, '', '/landing');
+                                    window.dispatchEvent(new PopStateEvent('popstate'));
+                                }}
+                                className="hidden h-11 items-center gap-2 rounded-full border border-app-border bg-white px-3 text-sm font-semibold text-app-text shadow-soft transition-colors hover:border-teal-200 hover:bg-teal-50/60 xl:flex"
+                                aria-label="Buka Landing Page eSantri Web"
+                                title="Landing Page"
+                            >
+                                <i className="bi bi-window-sidebar text-teal-700"></i>
+                                <span>Landing Page</span>
+                            </a>
                             <button
                                 type="button"
                                 onClick={openQuickHelp}
@@ -1057,6 +1060,23 @@ const AppContent: React.FC = () => {
                                                     <div className="text-xs font-normal app-text-muted">Ubah username dan password</div>
                                                 </div>
                                             </button>
+                                            <a
+                                                href="/landing"
+                                                onClick={(event) => {
+                                                    event.preventDefault();
+                                                    setShowUserMenu(false);
+                                                    window.history.pushState({}, '', '/landing');
+                                                    window.dispatchEvent(new PopStateEvent('popstate'));
+                                                }}
+                                                className="flex w-full items-center gap-3 rounded-[16px] px-3 py-3 text-left text-sm font-medium text-app-text transition-colors hover:bg-teal-50"
+                                                role="menuitem"
+                                            >
+                                                <i className="bi bi-window-sidebar text-base text-teal-700"></i>
+                                                <div>
+                                                    <div>Landing Page</div>
+                                                    <div className="text-xs font-normal app-text-muted">Buka halaman profil eSantri Web</div>
+                                                </div>
+                                            </a>
                                             <button
                                                 type="button"
                                                 onClick={handleLogout}
@@ -1229,7 +1249,19 @@ const AppContent: React.FC = () => {
                                         />
                                     ))}
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <a
+                                        href="/landing"
+                                        onClick={(event) => {
+                                            event.preventDefault();
+                                            closeQuickHelp();
+                                            window.history.pushState({}, '', '/landing');
+                                            window.dispatchEvent(new PopStateEvent('popstate'));
+                                        }}
+                                        className="app-button-secondary px-3 py-2 text-xs"
+                                    >
+                                        <i className="bi bi-window-sidebar mr-1"></i> Landing Page
+                                    </a>
                                     {currentQuickHelpSlide.ctaLabel && (
                                         <button
                                             onClick={() => {
@@ -1266,6 +1298,42 @@ const AppContent: React.FC = () => {
 };
 
 const App: React.FC = () => {
+  const [routeMode, setRouteMode] = useState(() => resolveAppRouteMode(window.location));
+
+  useEffect(() => {
+    const syncRoute = () => {
+      setRouteMode(resolveAppRouteMode(window.location));
+    };
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  useEffect(() => {
+    setRecorderActivePage(routeMode === 'landing' ? 'LandingPage' : 'AppRoot');
+  }, [routeMode]);
+
+  const handleOpenAppFromLanding = () => {
+    if (window.location.pathname !== '/' || window.location.search || window.location.hash) {
+      window.history.pushState({}, '', '/');
+    }
+    setRouteMode('app');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  if (routeMode === 'landing') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={<LoadingFallback />}>
+          <LandingPage onOpenApp={handleOpenAppFromLanding} />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <>
       <ErrorBoundary>

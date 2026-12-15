@@ -239,63 +239,62 @@ type QuickHelpSlide = {
 const QUICK_HELP_SLIDES: QuickHelpSlide[] = [
   {
     icon: 'bi-compass',
-    title: 'Pondasi eSantri Web',
-    body: 'eSantri Web dibangun sebagai aplikasi operasional pondok berbasis client-first: cepat dipakai, fleksibel, dan tetap produktif di kondisi koneksi beragam.',
+    title: 'Pondasi eSantri Web (22+ Modul)',
+    body: 'eSantri Web dibangun sebagai sistem operasional pondok berbasis offline-first: cepat dipakai langsung dari browser, ringan, dan tetap produktif di kondisi koneksi beragam.',
     points: [
-      'Fokus utama: kebutuhan nyata operasional harian pondok.',
-      'Struktur fitur dibuat modular agar mudah ditingkatkan bertahap.',
-      'Pengalaman desktop dan mobile diupayakan konsisten.'
+      'Mencakup Kesiswaan, Tahfizh (dengan Mushaf Al-Qur’an & penilaian setoran), Rapor Digital Desentralisasi, Keuangan/Kas, Asrama, Koperasi, & PSB Online.',
+      'Mendukung tampilan desktop, tablet, dan mobile secara konsisten.',
+      'Tersedia juga opsi Installer Desktop (Windows/Linux/macOS) dan PWA.'
     ]
   },
   {
     icon: 'bi-database-check',
-    title: 'Penyimpanan Data',
-    body: 'Data inti berjalan dari perangkat pengguna (lokal) lalu dapat dicadangkan ke cloud sesuai konfigurasi pondok.',
+    title: 'Penyimpanan Mandiri & Keamanan Data',
+    body: 'Database utama berjalan langsung di perangkat pengurus (IndexedDB lokal) tanpa penguncian vendor, lengkap dengan cadangan dan proteksi enkripsi.',
     points: [
-      'Mode lokal memberikan performa cepat untuk penggunaan rutin.',
-      'Backup/restore dipakai untuk ketahanan data.',
-      'Portal publik dapat memakai jalur terpisah (mis. Sheets + GAS).'
+      'Mode lokal memberi akses instan untuk input harian tanpa menunggu internet.',
+      'Tersedia Backup/Restore JSON terenkripsi (E2EE Vault) serta ekspor Excel/PDF.',
+      'Portal Wali Santri & formulir PSB Online dapat dibagikan langsung lewat tautan khusus.'
     ]
   },
   {
     icon: 'bi-cloud-arrow-up',
-    title: 'Sinkronisasi Cloud',
-    body: 'eSantri tetap berpondasi client-first, lalu berevolusi mendukung multi-user melalui cloud sync. Setiap pondok bisa memilih model paling cocok dengan kesiapan tim.',
+    title: 'Sinkronisasi Multi-User (6 Jalur Cloud)',
+    body: 'Tim sekretariat, bendahara, pengampu tahfizh, dan panitia PSB dapat berkolaborasi memakai dua arsitektur sinkronisasi sesuai kesiapan infrastruktur pondok.',
     points: [
-      'Pondasi utama tetap lokal, sinkronisasi adalah lapisan kolaborasi.',
-      'Dropbox/WebDAV: model hub-spoke (publish/ambil master).',
-      'Firebase: sinkron real-time otomatis.',
-      'Pantau status sinkron lewat ikon/loading di header.'
+      'Mode Real-Time Live Sync: mendukung Firebase, Supabase, dan Cloudflare D1.',
+      'Mode Hub & Spoke (Offline-First / Pairing Code): mendukung Cloudflare R2, Dropbox, dan WebDAV.',
+      'Status sinkron & log audit aktivitas pengguna dapat dipantau langsung di aplikasi.'
     ]
   },
   {
     icon: 'bi-printer',
-    title: 'Catatan Cetak & Export',
-    body: 'Perilaku jendela cetak bisa berbeda karena ukuran layar, zoom, browser, dan OS. Ini normal untuk web rendering lintas perangkat.',
+    title: 'Pusat Cetak, Rapor & Laporan PSB',
+    body: 'Seluruh dokumen pondok—mulai dari kartu santri, syahadah, rapor custom, kuitansi SPP, hingga laporan PSB—siap dicetak ke PDF dan Excel.',
     points: [
-      'Gunakan preview aplikasi sebagai acuan utama.',
-      'Data panjang bisa memecah halaman berbeda di print dialog.',
-      'Atur orientation/scale/margin sesuai jenis laporan.'
+      'Gunakan preview di dalam modal aplikasi sebagai acuan utama sebelum mencetak.',
+      'Laporan PSB mendukung pemisahan halaman per jenjang serta opsi tanda tangan.',
+      'Sesuaikan ukuran kertas, orientasi, dan margin di dialog print browser bila perlu.'
     ]
   },
   {
     icon: 'bi-people',
-    title: 'FOSS & Gotong Royong',
-    body: 'eSantri Web adalah proyek FOSS: tumbuh dari kolaborasi, umpan balik, dan semangat gotong royong pengguna.',
+    title: 'Gratis, Open Source (GNU GPLv3) & Komunitas',
+    body: 'eSantri Web bebas digunakan selamanya tanpa batas jumlah santri dan tumbuh bersama masukan pengurus pondok pesantren di Indonesia.',
     points: [
-      'Gunakan aplikasi dengan sadar: laporkan bug dan konteksnya.',
-      'Berbagi praktik baik operasional agar pengguna lain terbantu.',
-      'FOSS berarti kita sama-sama menjaga, memperbaiki, dan mengembangkan.'
+      'Kirim laporan kendala atau usulan fitur langsung melalui menu Tentang / Kirim Feedback.',
+      'Tersedia grup komunitas Telegram serta konsultasi langsung dengan tim pengembang.',
+      'Layanan opsional (Installer, eSantri Cloud, Migrasi Data) tersedia bila pondok membutuhkan pendampingan.'
     ]
   },
   {
     icon: 'bi-info-circle',
-    title: 'Eksplorasi Lebih Lanjut',
-    body: 'Untuk panduan yang lebih kaya, studi kasus operasional, FAQ, rilis fitur, dan informasi detail lainnya, buka halaman Tentang Aplikasi.',
+    title: 'Panduan Lengkap & Landing Page',
+    body: 'Untuk mempelajari alur kerja harian per divisi, SOP pembagian akun multi-admin, serta FAQ lengkap, buka menu Tentang Aplikasi atau kunjungi Landing Page.',
     points: [
-      'Baca Panduan lengkap per modul dan alur kerja.',
-      'Cek FAQ, catatan rilis, serta informasi layanan.',
-      'Gunakan sebagai referensi onboarding tim operator baru.'
+      'Baca Panduan interaktif per modul untuk onboarding operator baru.',
+      'Cek menu Tentang untuk catatan rilis versi terbaru, uji sinkronisasi, dan dukungan proyek.',
+      'Gunakan tombol Landing Page di atas untuk melihat profil ringkas eSantri Web.'
     ],
     ctaLabel: 'Buka Halaman Tentang'
   }
@@ -1209,86 +1208,95 @@ const AppContent: React.FC = () => {
             )}
 
             {showQuickHelp && (
-                <div className="app-overlay fixed inset-0 z-[110] flex items-center justify-center p-4" onClick={closeQuickHelp}>
-                    <div className="app-modal w-full max-w-2xl overflow-hidden rounded-panel" onClick={(event) => event.stopPropagation()}>
-                        <div className="flex items-center justify-between border-b border-app-border bg-slate-50/80 px-5 py-4">
-                            <div>
-                                <h3 className="text-lg font-bold text-app-text">Quick Help eSantri Web</h3>
-                                <p className="text-xs app-text-muted">Ringkasan singkat untuk pengunjung dan pengguna</p>
+                <div className="app-overlay fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4" onClick={closeQuickHelp}>
+                    <div className="app-modal flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-panel" onClick={(event) => event.stopPropagation()}>
+                        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-app-border bg-slate-50/80 px-4 py-3.5 sm:px-5 sm:py-4">
+                            <div className="min-w-0">
+                                <h3 className="truncate text-base font-bold text-app-text sm:text-lg">Quick Help eSantri Web</h3>
+                                <p className="truncate text-xs app-text-muted">Ringkasan fitur &amp; arsitektur terbaru aplikasi</p>
                             </div>
-                            <button onClick={closeQuickHelp} className="flex h-10 w-10 items-center justify-center rounded-full border border-app-border bg-white text-app-textMuted hover:bg-teal-50 hover:text-app-text">
-                                <i className="bi bi-x-lg"></i>
-                            </button>
+                            <div className="flex shrink-0 items-center gap-2">
+                                <a
+                                    href="/landing"
+                                    onClick={(event) => {
+                                        event.preventDefault();
+                                        closeQuickHelp();
+                                        window.history.pushState({}, '', '/landing');
+                                        window.dispatchEvent(new PopStateEvent('popstate'));
+                                    }}
+                                    className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-app-border bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 shadow-2xs transition-colors hover:border-teal-200 hover:bg-teal-50"
+                                >
+                                    <i className="bi bi-window-sidebar text-teal-700"></i>
+                                    <span>Landing Page</span>
+                                </a>
+                                <button onClick={closeQuickHelp} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-app-border bg-white text-app-textMuted hover:bg-teal-50 hover:text-app-text" aria-label="Tutup Quick Help">
+                                    <i className="bi bi-x-lg"></i>
+                                </button>
+                            </div>
                         </div>
-                        <div className="space-y-4 p-5 md:p-6">
-                            <div className="flex items-start gap-4 rounded-xl border border-app-border bg-app-surface p-4">
+                        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5 md:p-6">
+                            <div className="flex items-start gap-3.5 rounded-xl border border-app-border bg-app-surface p-4 sm:gap-4">
                                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-teal-200 bg-teal-50 text-teal-700">
                                     <i className={`bi ${currentQuickHelpSlide.icon} text-xl`}></i>
                                 </div>
-                                <div className="min-w-0">
+                                <div className="min-w-0 flex-1">
                                     <h4 className="text-base font-bold text-app-text">{currentQuickHelpSlide.title}</h4>
                                     <p className="mt-1 text-sm app-text-secondary">{currentQuickHelpSlide.body}</p>
-                                </div>
-                            </div>
-                            <ul className="space-y-2">
-                                {currentQuickHelpSlide.points.map((point, idx) => (
-                                    <li key={idx} className="flex items-start gap-2 text-sm app-text-secondary">
-                                        <i className="bi bi-dot mt-[2px] text-base text-teal-700"></i>
-                                        <span>{point}</span>
-                                    </li>
-                                ))}
-                            </ul>
-                            <div className="flex flex-col gap-3 border-t border-app-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-                                <div className="flex items-center gap-1.5">
-                                    {QUICK_HELP_SLIDES.map((_, idx) => (
-                                        <button
-                                            key={idx}
-                                            type="button"
-                                            onClick={() => setQuickHelpIndex(idx)}
-                                            className={`h-2.5 rounded-full transition-all ${idx === quickHelpIndex ? 'w-6 bg-teal-600' : 'w-2.5 bg-slate-300 hover:bg-slate-400'}`}
-                                            aria-label={`Ke slide ${idx + 1}`}
-                                        />
-                                    ))}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <a
-                                        href="/landing"
-                                        onClick={(event) => {
-                                            event.preventDefault();
-                                            closeQuickHelp();
-                                            window.history.pushState({}, '', '/landing');
-                                            window.dispatchEvent(new PopStateEvent('popstate'));
-                                        }}
-                                        className="app-button-secondary px-3 py-2 text-xs"
-                                    >
-                                        <i className="bi bi-window-sidebar mr-1"></i> Landing Page
-                                    </a>
                                     {currentQuickHelpSlide.ctaLabel && (
                                         <button
+                                            type="button"
                                             onClick={() => {
                                                 setCurrentPage(Page.Tentang);
                                                 setTentangTab('panduan');
                                                 setPanduanSection(null);
                                                 closeQuickHelp();
                                             }}
-                                            className="app-button-secondary px-3 py-2 text-xs"
+                                            className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
                                         >
-                                            <i className="bi bi-box-arrow-up-right mr-1"></i> {currentQuickHelpSlide.ctaLabel}
+                                            <i className="bi bi-box-arrow-up-right"></i>
+                                            <span>{currentQuickHelpSlide.ctaLabel}</span>
                                         </button>
                                     )}
-                                    <button
-                                        onClick={() => setQuickHelpIndex((prev) => (prev - 1 + QUICK_HELP_SLIDES.length) % QUICK_HELP_SLIDES.length)}
-                                        className="app-button-secondary px-3 py-2 text-xs"
-                                    >
-                                        <i className="bi bi-arrow-left mr-1"></i> Sebelumnya
-                                    </button>
-                                    <button
-                                        onClick={() => setQuickHelpIndex((prev) => (prev + 1) % QUICK_HELP_SLIDES.length)}
-                                        className="app-button-primary px-3 py-2 text-xs"
-                                    >
-                                        Berikutnya <i className="bi bi-arrow-right ml-1"></i>
-                                    </button>
                                 </div>
+                            </div>
+                            <ul className="space-y-2">
+                                {currentQuickHelpSlide.points.map((point, idx) => (
+                                    <li key={idx} className="flex items-start gap-2 text-sm app-text-secondary">
+                                        <i className="bi bi-dot mt-[2px] shrink-0 text-base text-teal-700"></i>
+                                        <span>{point}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-app-border bg-slate-50/70 px-4 py-3.5 sm:px-6">
+                            <div className="flex items-center gap-1.5">
+                                {QUICK_HELP_SLIDES.map((_, idx) => (
+                                    <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => setQuickHelpIndex(idx)}
+                                        className={`h-2.5 rounded-full transition-all ${idx === quickHelpIndex ? 'w-6 bg-teal-600' : 'w-2.5 bg-slate-300 hover:bg-slate-400'}`}
+                                        aria-label={`Ke slide ${idx + 1}`}
+                                    />
+                                ))}
+                            </div>
+                            <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setQuickHelpIndex((prev) => (prev - 1 + QUICK_HELP_SLIDES.length) % QUICK_HELP_SLIDES.length)}
+                                    className="app-button-secondary min-h-[40px] whitespace-nowrap px-3 py-2 text-xs"
+                                >
+                                    <i className="bi bi-arrow-left"></i>
+                                    <span>Sebelumnya</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setQuickHelpIndex((prev) => (prev + 1) % QUICK_HELP_SLIDES.length)}
+                                    className="app-button-primary min-h-[40px] whitespace-nowrap px-3.5 py-2 text-xs"
+                                >
+                                    <span>Berikutnya</span>
+                                    <i className="bi bi-arrow-right"></i>
+                                </button>
                             </div>
                         </div>
                     </div>

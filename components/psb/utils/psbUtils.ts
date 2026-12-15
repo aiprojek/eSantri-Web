@@ -21,6 +21,32 @@ export {
     withPsbCloudSubmissionId,
 };
 
+export {
+    extractLocalIsoDate,
+    formatIndonesianDateSafe,
+    getTodayIsoDateLocal,
+} from './psbExamCardUtils';
+
+export const parsePsbCustomDataSafe = (raw: unknown): Record<string, any> => {
+    if (!raw) return {};
+    if (typeof raw === 'object' && !Array.isArray(raw)) {
+        return raw as Record<string, any>;
+    }
+    if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) return {};
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                return parsed as Record<string, any>;
+            }
+        } catch {
+            return {};
+        }
+    }
+    return {};
+};
+
 /**
  * Collects all configured PSB custom fields from active psbConfig and saved templates
  * (prioritizing templates matching the applicant's jenjangId if provided).

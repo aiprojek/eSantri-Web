@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Pendaftar, PondokSettings, PsbConfig } from '../../../types';
-import { calculatePsbAverageScore, getPsbRegistrationNumber, extractPonpesInitials, matchesPsbTahunAjaran } from '../utils/psbUtils';
+import { calculatePsbAverageScore, getPsbRegistrationNumber, extractPonpesInitials, matchesPsbTahunAjaran, getTodayIsoDateLocal } from '../utils/psbUtils';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { exportPsbAnnouncementPdf } from '../../../utils/psbPdfExport';
 import { useAppContext } from '../../../AppContext';
@@ -197,14 +197,16 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                 const scoreB = calculatePsbAverageScore(b.nilaiUjian) || 0;
                 return scoreB - scoreA;
             } else if (sortOrder === 'noreg') {
-                return (a.nomorRegistrasi || '').localeCompare(b.nomorRegistrasi || '');
+                const regA = getPsbRegistrationNumber(a, settings.jenjang.find(j => j.id === a.jenjangId)?.nama);
+                const regB = getPsbRegistrationNumber(b, settings.jenjang.find(j => j.id === b.jenjangId)?.nama);
+                return regA.localeCompare(regB);
             } else {
                 return a.namaLengkap.localeCompare(b.namaLengkap);
             }
         });
 
         return list;
-    }, [pendaftarList, selectedJenjang, selectedGelombang, sortOrder]);
+    }, [pendaftarList, yearLabel, selectedJenjang, selectedGelombang, sortOrder, settings.jenjang]);
 
     const acceptedList = useMemo(() => processedList.filter(p => p.status === 'Diterima'), [processedList]);
     const rejectedList = useMemo(() => processedList.filter(p => p.status === 'Ditolak'), [processedList]);
@@ -331,7 +333,7 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
         if (isArchiving) return;
         setIsArchiving(true);
         try {
-            const todayIso = new Date().toISOString().split('T')[0];
+            const todayIso = getTodayIsoDateLocal();
             
             // 1. Simpan ke Arsip Surat Keluar (Modul Surat) jika dicentang
             if (autoSyncToSuratKeluar) {
@@ -431,7 +433,8 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                 adminJabatan,
                 pimpinanName,
                 pimpinanJabatan,
-                tempatCetak
+                tempatCetak,
+                showSignatures
             });
         } catch (error) {
             console.error('Gagal export PDF pengumuman PSB:', error);
@@ -1159,7 +1162,7 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                                                     return (
                                                         <tr key={santri.id || realIdx} className={`border-t border-gray-300 ${rowBg}`}>
                                                             <td className="border border-gray-400 p-1 text-center font-mono">{realIdx + 1}</td>
-                                                            <td className="border border-gray-400 p-1 font-mono text-center">{getPsbRegistrationNumber(santri)}</td>
+                                                            <td className="border border-gray-400 p-1 font-mono text-center">{getPsbRegistrationNumber(santri, getJenjangName(santri.jenjangId))}</td>
                                                             <td className="border border-gray-400 p-1 px-2 font-medium">{santri.namaLengkap}</td>
                                                             <td className="border border-gray-400 p-1 text-center">{santri.jenisKelamin === 'Laki-laki' ? 'L' : 'P'}</td>
                                                             <td className="border border-gray-400 p-1 text-center">{getJenjangName(santri.jenjangId)}</td>
@@ -1243,32 +1246,34 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                                             </div>
 
                                             {/* TANDA TANGAN & PENGESAHAN DOKUMEN */}
-                                            <div className="pt-2 border-t border-gray-300 break-inside-avoid">
-                                                <div className="text-right text-gray-700 mb-2 text-[10.5px]">
-                                                    Ditetapkan di: <strong>{tempatCetak || 'Posko PSB Pesantren'}</strong><br />
-                                                    Pada tanggal: {todayFormatted}
-                                                </div>
-                                                <div className="grid grid-cols-2 gap-6 text-center text-xs">
-                                                    <div>
-                                                        <p className="font-semibold text-gray-700 mb-11">
-                                                            {adminJabatan || 'Ketua Panitia PSB'},
-                                                        </p>
-                                                        <p className="font-bold text-gray-900 underline uppercase tracking-wide">
-                                                            {adminName ? adminName : '( ............................................ )'}
-                                                        </p>
-                                                        <p className="text-[10px] text-gray-500 mt-0.5">Admin / Panitia PSB</p>
+                                            {showSignatures && (
+                                                <div className="pt-2 border-t border-gray-300 break-inside-avoid">
+                                                    <div className="text-right text-gray-700 mb-2 text-[10.5px]">
+                                                        Ditetapkan di: <strong>{tempatCetak || 'Posko PSB Pesantren'}</strong><br />
+                                                        Pada tanggal: {todayFormatted}
                                                     </div>
-                                                    <div>
-                                                        <p className="font-semibold text-gray-700 mb-11">
-                                                            Mengetahui,<br />{pimpinanJabatan || 'Pimpinan Pondok Pesantren'}
-                                                        </p>
-                                                        <p className="font-bold text-gray-900 underline uppercase tracking-wide">
-                                                            {pimpinanName ? pimpinanName : '( ............................................ )'}
-                                                        </p>
-                                                        <p className="text-[10px] text-gray-500 mt-0.5">Pengasuh / Mudir 'Aam</p>
+                                                    <div className="grid grid-cols-2 gap-6 text-center text-xs">
+                                                        <div>
+                                                            <p className="font-semibold text-gray-700 mb-11">
+                                                                {adminJabatan || 'Ketua Panitia PSB'},
+                                                            </p>
+                                                            <p className="font-bold text-gray-900 underline uppercase tracking-wide">
+                                                                {adminName ? adminName : '( ............................................ )'}
+                                                            </p>
+                                                            <p className="text-[10px] text-gray-500 mt-0.5">Admin / Panitia PSB</p>
+                                                        </div>
+                                                        <div>
+                                                            <p className="font-semibold text-gray-700 mb-11">
+                                                                Mengetahui,<br />{pimpinanJabatan || 'Pimpinan Pondok Pesantren'}
+                                                            </p>
+                                                            <p className="font-bold text-gray-900 underline uppercase tracking-wide">
+                                                                {pimpinanName ? pimpinanName : '( ............................................ )'}
+                                                            </p>
+                                                            <p className="text-[10px] text-gray-500 mt-0.5">Pengasuh / Mudir 'Aam</p>
+                                                        </div>
                                                     </div>
                                                 </div>
-                                            </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>

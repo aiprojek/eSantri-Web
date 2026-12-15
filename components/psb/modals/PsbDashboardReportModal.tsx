@@ -5,7 +5,7 @@ import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { exportPsbDashboardReportPdf } from '../../../utils/psbPdfExport';
 import { useAppContext } from '../../../AppContext';
 import { savePsbArchive } from '../utils/psbArchiveService';
-import { matchesPsbTahunAjaran } from '../utils/psbUtils';
+import { extractLocalIsoDate, getTodayIsoDateLocal, matchesPsbTahunAjaran } from '../utils/psbUtils';
 import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
 
 interface PsbDashboardReportModalProps {
@@ -100,8 +100,8 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
     }, [pendaftarList, yearStr]);
 
     const totalPendaftar = scopedPendaftarList.length;
-    const todayStr = new Date().toISOString().split('T')[0];
-    const pendaftarHariIni = scopedPendaftarList.filter(p => p.tanggalDaftar && p.tanggalDaftar.startsWith(todayStr)).length;
+    const todayStr = getTodayIsoDateLocal();
+    const pendaftarHariIni = scopedPendaftarList.filter(p => extractLocalIsoDate(p.tanggalDaftar) === todayStr).length;
 
     // Per Jenjang Stats
     const statsByJenjang = useMemo(() => {
@@ -161,8 +161,8 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
         for (let i = 6; i >= 0; i--) {
             const d = new Date(today);
             d.setDate(today.getDate() - i);
-            const dateIso = d.toISOString().split('T')[0];
-            const count = scopedPendaftarList.filter(p => p.tanggalDaftar && p.tanggalDaftar.startsWith(dateIso)).length;
+            const dateIso = getTodayIsoDateLocal(d);
+            const count = scopedPendaftarList.filter(p => extractLocalIsoDate(p.tanggalDaftar) === dateIso).length;
             days.push({
                 dateFormatted: d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' }),
                 count
@@ -212,7 +212,7 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
         const taStr = (config.tahunAjaranAktif || 'Aktif').replace(/[\/\\:*?"<>|]/g, '-');
         printToPdfNative(
             'psb-dashboard-report-sheet',
-            `Laporan_Rekapitulasi_Dashboard_PSB_TA_${taStr}_${new Date().toISOString().slice(0, 10)}`,
+            `Laporan_Rekapitulasi_Dashboard_PSB_TA_${taStr}_${getTodayIsoDateLocal()}`,
             {
                 paperSize: 'A4',
                 orientation: 'portrait',

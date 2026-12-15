@@ -1,5 +1,10 @@
 import { PondokSettings, PsbConfig, Pendaftar, PendaftarStatus } from '../types';
-import { calculatePsbAverageScore, getPsbRegistrationNumber } from '../components/psb/utils/psbUtils';
+import {
+    calculatePsbAverageScore,
+    extractLocalIsoDate,
+    getPsbRegistrationNumber,
+    getTodayIsoDateLocal,
+} from '../components/psb/utils/psbUtils';
 import { loadJsPdf, loadJsPdfAutoTable } from './lazyClientLibs';
 import { getKopContactItems, getKopIdentityLines } from '../components/common/PrintHeader';
 
@@ -106,8 +111,8 @@ export const exportPsbDashboardReportPdf = async ({
     let currentY = 12;
 
     const totalPendaftar = pendaftarList.length;
-    const todayStr = new Date().toISOString().split('T')[0];
-    const pendaftarHariIni = pendaftarList.filter(p => p.tanggalDaftar && p.tanggalDaftar.startsWith(todayStr)).length;
+    const todayStr = getTodayIsoDateLocal();
+    const pendaftarHariIni = pendaftarList.filter(p => extractLocalIsoDate(p.tanggalDaftar) === todayStr).length;
     const totalLaki = pendaftarList.filter(p => p.jenisKelamin === 'Laki-laki').length;
     const totalPerempuan = pendaftarList.filter(p => p.jenisKelamin === 'Perempuan').length;
     const percentLaki = totalPendaftar > 0 ? ((totalLaki / totalPendaftar) * 100).toFixed(1) : '0';
@@ -620,6 +625,7 @@ export interface PsbAnnouncementPdfOptions {
     pimpinanName: string;
     pimpinanJabatan: string;
     tempatCetak: string;
+    showSignatures?: boolean;
     fileName?: string;
 }
 
@@ -645,6 +651,7 @@ export const exportPsbAnnouncementPdf = async ({
     pimpinanName,
     pimpinanJabatan,
     tempatCetak,
+    showSignatures = true,
     fileName,
 }: PsbAnnouncementPdfOptions): Promise<void> => {
     const [{ jsPDF }, autoTableModule] = await Promise.all([
@@ -788,11 +795,11 @@ export const exportPsbAnnouncementPdf = async ({
     };
 
     const tableRows = candidates.map((p, idx) => {
-        const noReg = p.nomorRegistrasi || getPsbRegistrationNumber(p, config.tahunAjaranAktif);
+        const jenjang = getJenjangLabel(p.jenjangId);
+        const noReg = p.nomorRegistrasi || getPsbRegistrationNumber(p, jenjang);
         const score = calculatePsbAverageScore(p.nilaiUjian);
         const scoreStr = score !== null && score > 0 ? score.toFixed(1) : '-';
         const gender = p.jenisKelamin === 'Laki-laki' ? 'L' : p.jenisKelamin === 'Perempuan' ? 'P' : '-';
-        const jenjang = getJenjangLabel(p.jenjangId);
 
         return [
             { content: String(idx + 1), styles: { halign: 'center' } },
@@ -972,72 +979,74 @@ export const exportPsbAnnouncementPdf = async ({
     }
 
     // --- TANDA TANGAN & PENGESAHAN DOKUMEN ---
-    if (currentY > pageHeight - 42) {
-        doc.addPage();
-        currentY = 12;
+    if (showSignatures) {
+        if (currentY > pageHeight - 42) {
+            doc.addPage();
+            currentY = 12;
+        }
+
+        const kotaDanTanggal = `Ditetapkan di: ${tempatCetak || 'Posko PSB Pesantren'}\nPada tanggal: ${todayFormatted}`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(71, 85, 105);
+        doc.text(kotaDanTanggal, pageWidth - marginX - 5, currentY, { align: 'right' });
+        currentY += 7;
+
+        const colSigWidth = 70;
+        const leftSigX = marginX + 10;
+        const rightSigX = pageWidth - marginX - colSigWidth - 10;
+
+        // Sisi Kiri: Ketua Panitia PSB
+        const cleanAdminJabatan = adminJabatan || 'Ketua Panitia PSB';
+        const cleanAdminName = adminName ? adminName.toUpperCase() : '( ............................................ )';
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(`${cleanAdminJabatan},`, leftSigX + (colSigWidth / 2), currentY, { align: 'center' });
+        doc.setFont('helvetica', 'bold');
+        doc.text(cleanAdminName, leftSigX + (colSigWidth / 2), currentY + 14, { align: 'center' });
+        
+        // Draw underline under name
+        if (adminName) {
+            const textW = doc.getTextWidth(cleanAdminName);
+            const startLineX = leftSigX + (colSigWidth / 2) - (textW / 2);
+            doc.setLineWidth(0.3);
+            doc.setDrawColor(30, 41, 59);
+            doc.line(startLineX, currentY + 14.8, startLineX + textW, currentY + 14.8);
+        }
+        
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Admin / Panitia PSB', leftSigX + (colSigWidth / 2), currentY + 18, { align: 'center' });
+
+        // Sisi Kanan: Pimpinan Pesantren
+        const cleanPimpinanJabatan = pimpinanJabatan || 'Pimpinan Pondok Pesantren';
+        const cleanPimpinanName = pimpinanName ? pimpinanName.toUpperCase() : '( ............................................ )';
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text('Mengetahui,', rightSigX + (colSigWidth / 2), currentY, { align: 'center' });
+        doc.text(cleanPimpinanJabatan, rightSigX + (colSigWidth / 2), currentY + 3.5, { align: 'center' });
+        doc.setFont('helvetica', 'bold');
+        doc.text(cleanPimpinanName, rightSigX + (colSigWidth / 2), currentY + 14, { align: 'center' });
+
+        // Draw underline under pimpinan name
+        if (pimpinanName) {
+            const textW2 = doc.getTextWidth(cleanPimpinanName);
+            const startLineX2 = rightSigX + (colSigWidth / 2) - (textW2 / 2);
+            doc.setLineWidth(0.3);
+            doc.setDrawColor(30, 41, 59);
+            doc.line(startLineX2, currentY + 14.8, startLineX2 + textW2, currentY + 14.8);
+        }
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        doc.setTextColor(100, 116, 139);
+        doc.text("Pengasuh / Mudir 'Aam", rightSigX + (colSigWidth / 2), currentY + 18, { align: 'center' });
     }
-
-    const kotaDanTanggal = `Ditetapkan di: ${tempatCetak || 'Posko PSB Pesantren'}\nPada tanggal: ${todayFormatted}`;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
-    doc.setTextColor(71, 85, 105);
-    doc.text(kotaDanTanggal, pageWidth - marginX - 5, currentY, { align: 'right' });
-    currentY += 7;
-
-    const colSigWidth = 70;
-    const leftSigX = marginX + 10;
-    const rightSigX = pageWidth - marginX - colSigWidth - 10;
-
-    // Sisi Kiri: Ketua Panitia PSB
-    const cleanAdminJabatan = adminJabatan || 'Ketua Panitia PSB';
-    const cleanAdminName = adminName ? adminName.toUpperCase() : '( ............................................ )';
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(30, 41, 59);
-    doc.text(`${cleanAdminJabatan},`, leftSigX + (colSigWidth / 2), currentY, { align: 'center' });
-    doc.setFont('helvetica', 'bold');
-    doc.text(cleanAdminName, leftSigX + (colSigWidth / 2), currentY + 14, { align: 'center' });
-    
-    // Draw underline under name
-    if (adminName) {
-        const textW = doc.getTextWidth(cleanAdminName);
-        const startLineX = leftSigX + (colSigWidth / 2) - (textW / 2);
-        doc.setLineWidth(0.3);
-        doc.setDrawColor(30, 41, 59);
-        doc.line(startLineX, currentY + 14.8, startLineX + textW, currentY + 14.8);
-    }
-    
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.8);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Admin / Panitia PSB', leftSigX + (colSigWidth / 2), currentY + 18, { align: 'center' });
-
-    // Sisi Kanan: Pimpinan Pesantren
-    const cleanPimpinanJabatan = pimpinanJabatan || 'Pimpinan Pondok Pesantren';
-    const cleanPimpinanName = pimpinanName ? pimpinanName.toUpperCase() : '( ............................................ )';
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(30, 41, 59);
-    doc.text('Mengetahui,', rightSigX + (colSigWidth / 2), currentY, { align: 'center' });
-    doc.text(cleanPimpinanJabatan, rightSigX + (colSigWidth / 2), currentY + 3.5, { align: 'center' });
-    doc.setFont('helvetica', 'bold');
-    doc.text(cleanPimpinanName, rightSigX + (colSigWidth / 2), currentY + 14, { align: 'center' });
-
-    // Draw underline under pimpinan name
-    if (pimpinanName) {
-        const textW2 = doc.getTextWidth(cleanPimpinanName);
-        const startLineX2 = rightSigX + (colSigWidth / 2) - (textW2 / 2);
-        doc.setLineWidth(0.3);
-        doc.setDrawColor(30, 41, 59);
-        doc.line(startLineX2, currentY + 14.8, startLineX2 + textW2, currentY + 14.8);
-    }
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.8);
-    doc.setTextColor(100, 116, 139);
-    doc.text("Pengasuh / Mudir 'Aam", rightSigX + (colSigWidth / 2), currentY + 18, { align: 'center' });
 
     // --- FOOTER ON ALL PAGES ---
     const totalPages = (doc as any).getNumberOfPages();

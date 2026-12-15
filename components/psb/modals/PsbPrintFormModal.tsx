@@ -7,11 +7,14 @@ import {
     openWhatsappChat,
     healPendaftarRecord,
     getPendaftarPhone,
-    resolveCustomFieldLabel
+    resolveCustomFieldLabel,
+    formatIndonesianDateSafe,
+    getTodayIsoDateLocal
 } from '../utils/psbUtils';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { useAppContext } from '../../../AppContext';
 import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
+import { isAttachmentRefValue } from '../../../services/santriBerkasService';
 
 type PsbPrintScaleMode = 'fit_1_page' | 'auto' | '95' | '90' | '85' | '80' | '75';
 type PsbPrintColorMode = 'color' | 'bw';
@@ -72,7 +75,7 @@ const PsbApplicantFormContent: React.FC<{
 
     const isFileValue = (val: any): boolean => {
         if (typeof val !== 'string') return false;
-        return val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:');
+        return val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:') || isAttachmentRefValue(val);
     };
 
     const customDisplayEntries: Array<{
@@ -99,9 +102,9 @@ const PsbApplicantFormContent: React.FC<{
             customDisplayEntries.push({
                 key: rawKey,
                 label: resolvedLabel,
-                value: strVal.startsWith('http')
-                    ? '[ ✓ ] Terlampir (Dokumen Digital Cloud)'
-                    : '[ ✓ ] Terlampir (Dokumen Digital)',
+                value: strVal.startsWith('data:')
+                    ? '[ ✓ ] Terlampir (Dokumen Digital)'
+                    : '[ ✓ ] Terlampir (Dokumen Digital Cloud)',
                 isFile: true,
                 hasFile: true
             });
@@ -235,12 +238,7 @@ const PsbApplicantFormContent: React.FC<{
                     <div className="text-slate-800">
                         <span className="text-slate-600 font-medium">Tanggal Daftar: </span>
                         <span className="font-semibold text-slate-950">
-                            {new Date(pendaftar.tanggalDaftar).toLocaleDateString('id-ID', {
-                                weekday: 'long',
-                                year: 'numeric',
-                                month: 'long',
-                                day: 'numeric'
-                            })}
+                            {formatIndonesianDateSafe(pendaftar.tanggalDaftar, true)}
                         </span>
                     </div>
                     <div className="text-slate-800">
@@ -265,28 +263,42 @@ const PsbApplicantFormContent: React.FC<{
                         maxHeight: '120px'
                     }}
                 >
-                    {pasFotoUrl && !/drive\.google\.com|googleusercontent\.com/i.test(String(pasFotoUrl)) ? (
-                        <img
-                            src={pasFotoUrl}
-                            alt="Pas Foto"
-                            width={82}
-                            height={112}
-                            className={`w-full h-full object-cover rounded-sm ${isBw ? 'grayscale print-bw-grayscale' : ''}`}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        />
-                    ) : (
-                        <div className="text-slate-500 flex flex-col items-center">
-                            <i className="bi bi-person-bounding-box text-2xl mb-1"></i>
-                            <span className="text-[9px] font-bold uppercase leading-tight">
-                                {pasFotoUrl ? 'Pas Foto di Drive' : (
-                                    <>
-                                        Pas Foto
-                                        <br />3 x 4 cm
-                                    </>
-                                )}
-                            </span>
-                        </div>
-                    )}
+                    {(() => {
+                        const fotoStr = pasFotoUrl ? String(pasFotoUrl).trim() : '';
+                        const isDirectRenderableFoto =
+                            Boolean(fotoStr) &&
+                            (/^data:image\//i.test(fotoStr) ||
+                                (/^https?:\/\//i.test(fotoStr) && !/drive\.google\.com|googleusercontent\.com/i.test(fotoStr)));
+                        if (isDirectRenderableFoto) {
+                            return (
+                                <img
+                                    src={fotoStr}
+                                    alt="Pas Foto"
+                                    width={82}
+                                    height={112}
+                                    className={`w-full h-full object-cover rounded-sm ${isBw ? 'grayscale print-bw-grayscale' : ''}`}
+                                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                />
+                            );
+                        }
+                        return (
+                            <div className="text-slate-500 flex flex-col items-center">
+                                <i className="bi bi-person-bounding-box text-2xl mb-1"></i>
+                                <span className="text-[9px] font-bold uppercase leading-tight">
+                                    {fotoStr ? (
+                                        /drive\.google\.com|googleusercontent\.com/i.test(fotoStr)
+                                            ? 'Pas Foto di Drive'
+                                            : 'Pas Foto di Cloud'
+                                    ) : (
+                                        <>
+                                            Pas Foto
+                                            <br />3 x 4 cm
+                                        </>
+                                    )}
+                                </span>
+                            </div>
+                        );
+                    })()}
                 </div>
             </div>
 
@@ -317,9 +329,7 @@ const PsbApplicantFormContent: React.FC<{
                             </td>
                             <td className="py-1 px-3 text-slate-900">
                                 {pendaftar.tempatLahir || '-'},{' '}
-                                {pendaftar.tanggalLahir
-                                    ? new Date(pendaftar.tanggalLahir).toLocaleDateString('id-ID')
-                                    : '-'}
+                                {formatIndonesianDateSafe(pendaftar.tanggalLahir)}
                             </td>
                         </tr>
                         <tr className="border-b border-slate-300">
@@ -932,7 +942,7 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
         if (isBulk) {
             printToPdfNative(
                 'psb-print-form',
-                `Formulir_PSB_Massal_${items.length}_Pendaftar_${new Date().toISOString().slice(0, 10)}`,
+                `Formulir_PSB_Massal_${items.length}_Pendaftar_${getTodayIsoDateLocal()}`,
                 printOptions
             );
         } else {
@@ -953,7 +963,7 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
             `• Nama Lengkap: *${pendaftar.namaLengkap}*\n` +
             `• Jenjang: *${jenjang}* (${pendaftar.jalurPendaftaran || 'Reguler'})\n` +
             `• Status: *${pendaftar.status}*\n` +
-            `• Tanggal Daftar: ${new Date(pendaftar.tanggalDaftar).toLocaleDateString('id-ID')}\n\n` +
+            `• Tanggal Daftar: ${formatIndonesianDateSafe(pendaftar.tanggalDaftar)}\n\n` +
             `Lembar formulir fisik telah tercatat di posko penerimaan. Mohon simpan bukti nomor registrasi ini.\n` +
             `Terima kasih.\n_Panitia PSB ${settings.namaPonpes || ''}_\n\n` +
             `--------------------------------------------------\n` +

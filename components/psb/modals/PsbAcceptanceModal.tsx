@@ -6,7 +6,7 @@ import {
     canAccessSantriBerkas,
     isAttachmentBackendOfflineSupported,
 } from '../../../services/santriBerkasService';
-import { getPsbRegistrationNumber, openWhatsappChat, generatePsbAcceptanceMessage, healPendaftarRecord, getPendaftarPhone, getPendaftarWaliName } from '../utils/psbUtils';
+import { getPsbRegistrationNumber, openWhatsappChat, generatePsbAcceptanceMessage, healPendaftarRecord, getPendaftarPhone, getPendaftarWaliName, getTodayIsoDateLocal } from '../utils/psbUtils';
 
 export interface PsbPlacementOption {
     jenjangId: number;
@@ -40,7 +40,7 @@ interface PsbAcceptanceModalProps {
         billingOption?: PsbBillingOption,
         placementOption?: PsbPlacementOption,
         attachmentOption?: PsbAttachmentOption
-    ) => Promise<void>;
+    ) => Promise<'migrated' | 'duplicate' | 'needs_confirmation' | void>;
 }
 
 export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
@@ -61,8 +61,8 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
             : rawPendaftar
                 ? [rawPendaftar]
                 : [];
-        return list.map(p => healPendaftarRecord(p));
-    }, [rawPendaftar, rawPendaftarList]);
+        return list.map(p => healPendaftarRecord(p, settings));
+    }, [rawPendaftar, rawPendaftarList, settings]);
 
     const firstPendaftar = items[0] || null;
     const isBulk = items.length > 1;
@@ -162,7 +162,7 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
         // Set default deadline: 14 days from today
         const d = new Date();
         d.setDate(d.getDate() + 14);
-        setBatasDaftarUlang(d.toISOString().split('T')[0]);
+        setBatasDaftarUlang(getTodayIsoDateLocal(d));
 
         setRekeningTujuan(settings.telepon ? `Hubungi Bendahara / POSKO (${settings.telepon})` : 'Rekening Resmi Pesantren');
         setCreateBilling(true);
@@ -269,9 +269,14 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                 simpanAsliTanpaKompresi,
             };
 
-            await onConfirmed(isBulk ? items : firstPendaftar, billingOption, placementOption, attachmentOption);
+            const outcome = await onConfirmed(
+                isBulk ? items : firstPendaftar,
+                billingOption,
+                placementOption,
+                attachmentOption
+            );
 
-            if (!isBulk && sendWa && waliPhone) {
+            if (outcome !== 'duplicate' && outcome !== 'needs_confirmation' && !isBulk && sendWa && waliPhone) {
                 const msg = generatePsbAcceptanceMessage(firstPendaftar, settings, {
                     nominalDaftarUlang: createBilling ? nominal : undefined,
                     batasWaktu: batasDaftarUlang,

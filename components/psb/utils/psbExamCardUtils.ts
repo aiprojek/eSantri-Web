@@ -38,6 +38,24 @@ export const getTomorrowIsoDateLocal = (now: Date = new Date()): string => {
     return getTodayIsoDateLocal(tomorrow);
 };
 
+export const extractLocalIsoDate = (dateValue?: string | Date | null): string => {
+    if (!dateValue) return '';
+    if (dateValue instanceof Date) {
+        return Number.isNaN(dateValue.getTime()) ? '' : getTodayIsoDateLocal(dateValue);
+    }
+    const raw = String(dateValue).trim();
+    if (!raw) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        return raw;
+    }
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+        return getTodayIsoDateLocal(parsed);
+    }
+    const prefixMatch = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+    return prefixMatch ? prefixMatch[1] : '';
+};
+
 export const normalizePsbScaleMode = (value?: string): PsbPrintScaleMode => {
     return VALID_PSB_SCALE_MODES.includes(value as PsbPrintScaleMode)
         ? (value as PsbPrintScaleMode)

@@ -70,6 +70,9 @@ import {
     getPsbAcademicYearOptions,
     extractDriveFolderId,
     withPsbCloudSubmissionId,
+    parsePsbCustomDataSafe,
+    getTodayIsoDateLocal,
+    formatIndonesianDateSafe,
     PSB_ALL_STANDARD_FIELD_KEYS
 } from './utils/psbUtils';
 
@@ -145,8 +148,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const [zipProgress, setZipProgress] = useState<{ processedPendaftar: number; totalPendaftar: number; currentName: string; fileCount: number } | null>(null);
 
     // Submission method from settings
-    const method = settings.psbConfig.submissionMethod === 'portal' ? 'hybrid' : settings.psbConfig.submissionMethod;
-    const scriptUrl = settings.psbConfig.googleScriptUrl;
+    const rawMethod = settings.psbConfig?.submissionMethod || 'whatsapp';
+    const method = rawMethod === 'portal' ? 'hybrid' : rawMethod;
+    const scriptUrl = settings.psbConfig?.googleScriptUrl || '';
 
     const lastAutoHealSignatureRef = useRef<string>('');
     const isAutoHealingRef = useRef<boolean>(false);
@@ -206,6 +210,15 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const healedPendaftarList = useMemo(() => {
         return pendaftarList.map(p => healPendaftarRecord(p, settings));
     }, [pendaftarList, settings]);
+
+    useEffect(() => {
+        if (selectedIds.length === 0) return;
+        const validIds = new Set(healedPendaftarList.map(p => p.id));
+        setSelectedIds(prev => {
+            const next = prev.filter(id => validIds.has(id));
+            return next.length === prev.length ? prev : next;
+        });
+    }, [healedPendaftarList, selectedIds.length]);
 
     const tahunAjaranOptions = useMemo(() => {
         const { options } = getPsbAcademicYearOptions(settings);
@@ -749,7 +762,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     tanggalMasuk: getVal('tanggalDaftar', 'Timestamp') || new Date().toISOString(),
                     status: 'Baru',
                     kewarganegaraan: getVal('kewarganegaraan') || 'WNI',
-                    gelombang: Number(getVal('gelombang')) || settings.psbConfig.activeGelombang,
+                    gelombang: Number(getVal('gelombang')) || settings.psbConfig?.activeGelombang || 1,
                     tahunAjaran: String(getVal('tahunAjaran', 'tahunAjaranAktif', 'Tahun Ajaran', 'psbTahunAjaran') || activePsbTa).trim(),
                     
                     catatan: getVal('catatan', 'Catatan') || '',
@@ -966,7 +979,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             'id', 'tanggalDaftar', 'tanggalMasuk', 'Timestamp', 'sheetName', 'driveFolderId', 'folderId', 'docs', 'status', 'customData', 'lastModified', 'gelombang', 'jenjangId', 'kelasId', 'rombelId', 'nis', 'nomorRegistrasi', 'berkasFisik', 'nilaiUjian'
         ];
         // Collect custom_ fields and non-standard question label fields into customDataObj
-        const customDataObj: Record<string, any> = data.customData ? (typeof data.customData === 'string' ? JSON.parse(data.customData) : data.customData) : {};
+        const customDataObj: Record<string, any> = { ...parsePsbCustomDataSafe(data.customData) };
         Object.keys(data).forEach(key => {
             if (key.startsWith('custom_')) {
                 const cleanKey = key.replace('custom_', '');
@@ -1001,7 +1014,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             tanggalMasuk: data.tanggalDaftar || new Date().toISOString(),
             status: 'Baru',
             kewarganegaraan: data.kewarganegaraan || 'WNI',
-            gelombang: Number(data.gelombang) || settings.psbConfig.activeGelombang,
+            gelombang: Number(data.gelombang) || settings.psbConfig?.activeGelombang || 1,
             tahunAjaran: data.tahunAjaran || data.tahunAjaranAktif || activePsbTa,
             customData: withPsbCloudSubmissionId(
                 Object.keys(customDataObj).length > 0 ? JSON.stringify(customDataObj) : (data.customData || '{}'),
@@ -1066,24 +1079,52 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
     const handleBulkDelete = () => {
         if (!canWrite || selectedIds.length === 0) return;
-        const count = selectedIds.length;
+        const targetIds = Array.from(new Set(selectedIds));
+        const count = targetIds.length;
         showConfirmation(
             `Hapus ${count} Pendaftar?`,
             `Apakah Anda yakin ingin menghapus ${count} data pendaftar yang dipilih?`,
             async () => {
                 try {
                     const now = Date.now();
-                    const existingItems = await db.pendaftar.bulkGet(selectedIds);
-                    const softDeleted = existingItems
-                        .filter((item): item is Pendaftar => Boolean(item))
-                        .map((item) => sanitizePendaftar({ ...item, deleted: true, lastModified: now }));
+                    const softDeleted: Pendaftar[] = [];
+                    const rawKeysToDelete: any[] = [];
+                    for (const rawKey of targetIds as unknown[]) {
+                        const numericCandidate = Number(rawKey);
+                        const existing =
+                            (await db.pendaftar.get(rawKey as any)) ||
+                            (Number.isFinite(numericCandidate) && numericCandidate > 0
+                                ? await db.pendaftar.get(Math.floor(numericCandidate))
+                                : undefined);
+                        if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                            rawKeysToDelete.push(rawKey);
+                        }
+                        if (existing) {
+                            const resolvedId =
+                                Number.isFinite(Number(existing.id)) && Number(existing.id) > 0
+                                    ? Math.floor(Number(existing.id))
+                                    : deriveDeterministicPsbId(existing, activePsbTa);
+                            softDeleted.push(sanitizePendaftar({ ...existing, id: resolvedId, deleted: true, lastModified: now }));
+                        }
+                    }
+                    await db.transaction('rw', db.pendaftar, async () => {
+                        for (const rk of rawKeysToDelete) {
+                            await db.pendaftar.delete(rk);
+                        }
+                        if (softDeleted.length > 0) {
+                            await db.pendaftar.bulkPut(softDeleted);
+                        }
+                    });
                     if (softDeleted.length > 0) {
-                        await db.pendaftar.bulkPut(softDeleted);
-                        await logActivity('DELETE', 'pendaftar', 'bulk', { count: softDeleted.length, ids: selectedIds }, null, currentUser?.username || 'Admin');
+                        await logActivity('DELETE', 'pendaftar', 'bulk', { count: softDeleted.length, ids: targetIds }, null, currentUser?.username || 'Admin');
                     }
                     setSelectedIds([]);
                     onUpdateList();
-                    showToast(`${count} data pendaftar berhasil dihapus`, 'success');
+                    if (softDeleted.length > 0) {
+                        showToast(`${softDeleted.length} data pendaftar berhasil dihapus`, 'success');
+                    } else {
+                        showToast('Data pendaftar sudah terhapus sebelumnya.', 'info');
+                    }
                 } catch (e: any) {
                     showAlert('Gagal Menghapus Data', e.message || 'Terjadi kesalahan saat menghapus data.');
                 }
@@ -1126,7 +1167,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         santriId: number,
         placementOption?: PsbPlacementOption
     ): Santri => {
-        const customData = pendaftar.customData ? (typeof pendaftar.customData === 'string' ? JSON.parse(pendaftar.customData) : pendaftar.customData) : {};
+        const customData = parsePsbCustomDataSafe(pendaftar.customData);
         const pendaftarAny = pendaftar as any;
 
         const targetJenjangId = placementOption?.perPendaftar?.[pendaftar.id]?.jenjangId ?? placementOption?.jenjangId ?? pendaftar.jenjangId;
@@ -1140,7 +1181,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         const firstRiwayat: RiwayatStatus = {
             id: santriId,
             status: 'Masuk',
-            tanggal: new Date().toISOString().split('T')[0],
+            tanggal: getTodayIsoDateLocal(),
             keterangan: `Diterima melalui Penerimaan Santri Baru (PSB)${kelasNama ? ` — Penempatan: ${kelasNama}${rombelNama ? ` (${rombelNama})` : ''}` : ''}`
         };
 
@@ -1218,7 +1259,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             kelasId: targetKelasId,
             rombelId: targetRombelId,
             status: 'Aktif',
-            tanggalMasuk: new Date().toISOString().split('T')[0],
+            tanggalMasuk: getTodayIsoDateLocal(),
             sekolahAsal: pendaftar.asalSekolah,
             asalSekolah: pendaftar.asalSekolah,
             alamatSekolahAsal: pendaftar.alamatSekolahAsal,
@@ -1274,7 +1315,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         placementOption?: PsbPlacementOption,
         attachmentOption?: PsbAttachmentOption,
         behaviorOption?: { ignoreIdentifierConflict?: boolean }
-    ) => {
+    ): Promise<'migrated' | 'duplicate' | 'needs_confirmation' | void> => {
         if (!canWrite) return;
         const rawList = Array.isArray(pendaftarOrList) ? pendaftarOrList : [pendaftarOrList];
         if (rawList.length === 0) return;
@@ -1368,7 +1409,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         },
                         { confirmText: 'Tetap Terima Sebagai Santri Baru', confirmColor: 'blue' }
                     );
-                    return;
+                    return 'needs_confirmation';
                 }
 
                 if (canManageBerkas && attachmentOption?.saveAttachments && linkedDuplicatePendaftarForPull.length > 0) {
@@ -1401,7 +1442,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     'Santri Sudah Terdaftar di Data Santri',
                     `Calon santri berikut sudah ada di Data Santri sehingga tidak digandakan:\n\n${details}${extraNote}${berkasNote}\n\nFilter pencarian di menu Data Santri telah direset agar data langsung terlihat.`
                 );
-                return;
+                return 'duplicate';
             }
 
             // Deduplikasi internal jika dalam satu batch ada dua baris pendaftar yang sama persis
@@ -1604,6 +1645,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     }
                 }
             }
+            return newSantriList.length > 0 ? 'migrated' : 'duplicate';
         } catch (e: any) {
             console.error(e);
             showAlert('Gagal Menerima Santri', e.message || 'Terjadi kesalahan saat memproses penerimaan.');
@@ -1937,7 +1979,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 id: d.id || 1,
                 status: d.status || 'Baru',
                 tahunAjaran: d.tahunAjaran || activePsbTa,
-                gelombang: d.gelombang || settings.psbConfig.activeGelombang,
+                gelombang: d.gelombang || settings.psbConfig?.activeGelombang || 1,
                 tanggalDaftar: d.tanggalDaftar || new Date().toISOString(),
                 tanggalMasuk: d.tanggalDaftar || new Date().toISOString(),
                 jalurPendaftaran: d.jalurPendaftaran || 'Reguler',
@@ -2514,7 +2556,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         </thead>
                         <tbody className="divide-y">
                             {filteredData.map((p, idx) => {
-                                const customData = p.customData ? JSON.parse(p.customData) : {};
+                                const customData = parsePsbCustomDataSafe(p.customData);
                                 const files = Object.keys(customData).filter(key => {
                                     const val = customData[key];
                                     return typeof val === 'string' && isAttachmentRefValue(val);
@@ -2551,7 +2593,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                                 <span className="text-[10px] font-mono font-semibold bg-teal-50 text-teal-700 px-1.5 py-0.2 rounded border border-teal-200">
                                                     {regNumber}
                                                 </span>
-                                                <span className="text-xs text-gray-400">• {new Date(p.tanggalDaftar).toLocaleDateString('id-ID')}</span>
+                                                <span className="text-xs text-gray-400">• {formatIndonesianDateSafe(p.tanggalDaftar)}</span>
                                             </div>
                                         </td>
                                         <td className="p-3">
@@ -2719,7 +2761,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         </div>
                     )}
                     {filteredData.map((p) => {
-                        const customData = p.customData ? JSON.parse(p.customData) : {};
+                        const customData = parsePsbCustomDataSafe(p.customData);
                         const files = Object.keys(customData).filter((key) => {
                             const val = customData[key];
                             return typeof val === 'string' && isAttachmentRefValue(val);
@@ -2752,7 +2794,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                                 <span className="text-[10px] font-mono font-semibold bg-teal-50 text-teal-700 px-1.5 py-0.2 rounded border border-teal-200">
                                                     {regNumber}
                                                 </span>
-                                                <p className="text-xs text-slate-500">{new Date(p.tanggalDaftar).toLocaleDateString('id-ID')}</p>
+                                                <p className="text-xs text-slate-500">{formatIndonesianDateSafe(p.tanggalDaftar)}</p>
                                             </div>
                                         </div>
                                     </div>

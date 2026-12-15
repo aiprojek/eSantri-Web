@@ -182,6 +182,8 @@ describe('psbPendaftarPrintUtils', () => {
         const tagihanMap = new Map<number, Tagihan[]>();
         const fin1 = computePendaftarFinanceSummary(p1, settings, financeConfig, tagihanMap);
 
+        const pNoRegFallback = createMockPendaftar({ id: 7, jenjangId: 1, nomorRegistrasi: '' });
+        expect(getPendaftarColumnValue(pNoRegFallback, 0, 'nomorRegistrasi', settings, fin1, financeConfig)).toBe('PSB-2026-MTS-0007');
         expect(getPendaftarColumnValue(p1, 0, 'jenjang', settings, fin1, financeConfig)).toBe('MTs');
         expect(getPendaftarColumnValue(p1, 0, 'alamat', settings, fin1, financeConfig)).toContain('Jl. Merdeka No. 12');
         expect(getPendaftarColumnValue(p1, 0, 'berkasFisik', settings, fin1, financeConfig)).toContain('4/5');

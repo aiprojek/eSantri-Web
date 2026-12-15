@@ -851,7 +851,7 @@ export const getPendaftarColumnValue = (
 
     const valueMap: Record<string, string> = {
         no: String(rowIndex + 1),
-        nomorRegistrasi: getPsbRegistrationNumber(p),
+        nomorRegistrasi: getPsbRegistrationNumber(p, jenjangName),
         namaLengkap: p.namaLengkap || '-',
         namaHijrah: p.namaHijrah || '-',
         lp: p.jenisKelamin === 'Laki-laki' ? 'L' : 'P',

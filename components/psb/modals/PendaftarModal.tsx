@@ -5,7 +5,7 @@ import { db } from '../../../db';
 import { useAppContext } from '../../../AppContext';
 import { loadFirebasePsbUploadRuntime } from '../../../utils/lazyFirebaseRuntimes';
 import { isFirebaseClientConfigReady } from '../../../firebaseStorage';
-import { getPsbRegistrationNumber, calculatePsbAverageScore, healPendaftarRecordWithDetails, normalizePhoneLocal, resolveCustomFieldLabel, getAllConfiguredCustomFields, PSB_PENDIDIKAN_OPTIONS, PSB_PENGHASILAN_OPTIONS, PSB_PEKERJAAN_OPTIONS, withCurrentOption, getPsbAcademicYearOptions } from '../utils/psbUtils';
+import { getPsbRegistrationNumber, calculatePsbAverageScore, healPendaftarRecordWithDetails, normalizePhoneLocal, resolveCustomFieldLabel, getAllConfiguredCustomFields, PSB_PENDIDIKAN_OPTIONS, PSB_PENGHASILAN_OPTIONS, PSB_PEKERJAAN_OPTIONS, withCurrentOption, getPsbAcademicYearOptions, extractLocalIsoDate } from '../utils/psbUtils';
 import { SAFE_IMG, SAFE_DOC, isSafeHttpUrl, openPreview } from '../../../utils/safePreview';
 import {
     BERKAS_UNSUPPORTED_BACKEND_LABEL,
@@ -141,6 +141,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
     });
 
     const [isUploading, setIsUploading] = useState<string | null>(null);
+    const [isSaving, setIsSaving] = useState(false);
     const [isPullingBerkas, setIsPullingBerkas] = useState(false);
     const [isDeletingCloudBerkas, setIsDeletingCloudBerkas] = useState(false);
     const [pullRawBerkas, setPullRawBerkas] = useState(false);
@@ -188,9 +189,9 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                     riwayatPenyakit: healed.riwayatPenyakit || '',
                     berkebutuhanKhusus: healed.berkebutuhanKhusus || '',
                     tempatLahirAyah: healed.tempatLahirAyah || '',
-                    tanggalLahirAyah: healed.tanggalLahirAyah ? String(healed.tanggalLahirAyah).split('T')[0] : '',
+                    tanggalLahirAyah: extractLocalIsoDate(healed.tanggalLahirAyah),
                     tempatLahirIbu: healed.tempatLahirIbu || '',
-                    tanggalLahirIbu: healed.tanggalLahirIbu ? String(healed.tanggalLahirIbu).split('T')[0] : '',
+                    tanggalLahirIbu: extractLocalIsoDate(healed.tanggalLahirIbu),
                     nikWali: healed.nikWali || '',
                     pekerjaanWali: healed.pekerjaanWali || '',
                     pendidikanWali: healed.pendidikanWali || '',
@@ -225,7 +226,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                         rekomendasi: healed.nilaiUjian.rekomendasi || 'Direkomendasikan',
                         penguji: healed.nilaiUjian.penguji || '',
                         ruangUjian: healed.nilaiUjian.ruangUjian || 'Ruang Seleksi Posko 1',
-                        tanggalUjian: healed.nilaiUjian.tanggalUjian ? healed.nilaiUjian.tanggalUjian.split('T')[0] : '',
+                        tanggalUjian: extractLocalIsoDate(healed.nilaiUjian.tanggalUjian),
                         catatanUjian: healed.nilaiUjian.catatanUjian || ''
                     } : {
                         bacaQuran: '',
@@ -492,7 +493,8 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
         );
     };
 
-    const handleSave = () => {
+    const handleSave = async () => {
+        if (isSaving) return;
         if (!formData.namaLengkap?.trim() || !formData.jenjangId) {
             showAlert('Validasi Gagal', 'Nama Lengkap dan Jenjang wajib diisi.');
             return;
@@ -557,12 +559,19 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             customData: JSON.stringify(parsedCustomData)
         } as Pendaftar;
 
-        if (pendaftarData?.id) {
-            onUpdate(dataToSave);
-        } else {
-            onSave(dataToSave);
+        setIsSaving(true);
+        try {
+            if (pendaftarData?.id) {
+                await onUpdate(dataToSave);
+            } else {
+                await onSave(dataToSave);
+            }
+            onClose();
+        } catch (err: any) {
+            showAlert('Gagal Menyimpan Data', err?.message || 'Terjadi kesalahan saat menyimpan data pendaftar.');
+        } finally {
+            setIsSaving(false);
         }
-        onClose();
     };
 
     const TabButton: React.FC<{ id: string; label: string }> = ({ id, label }) => (
@@ -1602,8 +1611,10 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                 </div>
 
                 <div className="p-4 border-t bg-gray-50 flex justify-end gap-2 rounded-b-lg">
-                    <button onClick={onClose} className="px-4 py-2 text-gray-600 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg text-sm font-medium">Batal</button>
-                    <button onClick={handleSave} className="px-6 py-2 bg-teal-600 text-white hover:bg-teal-700 rounded-lg text-sm font-bold shadow-sm">Simpan Data</button>
+                    <button type="button" onClick={onClose} disabled={isSaving} className="px-4 py-2 text-gray-600 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg text-sm font-medium disabled:opacity-50">Batal</button>
+                    <button type="button" onClick={() => void handleSave()} disabled={isSaving} className="px-6 py-2 bg-teal-600 text-white hover:bg-teal-700 rounded-lg text-sm font-bold shadow-sm disabled:opacity-50">
+                        {isSaving ? 'Menyimpan...' : 'Simpan Data'}
+                    </button>
                 </div>
             </div>
         </div>

@@ -6,7 +6,7 @@ import { EmptyState } from '../common/EmptyState';
 import { PsbDashboardReportModal } from './modals/PsbDashboardReportModal';
 import { PsbArchiveHistoryModal } from './modals/PsbArchiveHistoryModal';
 import { getPsbArchives, calculateMultiYearComparison, YearComparisonStat } from './utils/psbArchiveService';
-import { matchesPsbTahunAjaran } from './utils/psbUtils';
+import { extractLocalIsoDate, getTodayIsoDateLocal, matchesPsbTahunAjaran } from './utils/psbUtils';
 import {
     ResponsiveContainer,
     AreaChart,
@@ -117,16 +117,16 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
         for (let i = 6; i >= 0; i--) {
             const d = new Date(today);
             d.setDate(today.getDate() - i);
-            const dateStr = d.toISOString().split('T')[0];
-            const count = activePendaftarList.filter(p => p.tanggalDaftar && p.tanggalDaftar.startsWith(dateStr)).length;
+            const dateStr = getTodayIsoDateLocal(d);
+            const count = activePendaftarList.filter(p => extractLocalIsoDate(p.tanggalDaftar) === dateStr).length;
             days.push({ date: d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric' }), count });
         }
         return days;
     }, [activePendaftarList]);
 
     const maxDaily = Math.max(...dailyTrend.map(d => d.count), 1);
-    const todayStr = new Date().toISOString().split('T')[0];
-    const pendaftarHariIni = activePendaftarList.filter(p => p.tanggalDaftar && p.tanggalDaftar.startsWith(todayStr)).length;
+    const todayStr = getTodayIsoDateLocal();
+    const pendaftarHariIni = activePendaftarList.filter(p => extractLocalIsoDate(p.tanggalDaftar) === todayStr).length;
 
     // Persentase Penerimaan
     const acceptanceRate = totalPendaftar > 0 ? Math.round((statusStats.Diterima / totalPendaftar) * 100) : 0;

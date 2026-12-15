@@ -9,7 +9,7 @@ import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { loadXLSX } from '../../../utils/lazyClientLibs';
 import { buildStandardExportFileName } from '../../../utils/exportFileName';
 import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
-import { getPsbRegistrationNumber } from '../utils/psbUtils';
+import { getPsbRegistrationNumber, getTodayIsoDateLocal } from '../utils/psbUtils';
 import {
     CURRENCY_SUMMARY_COLUMNS,
     DEFAULT_PSB_PRINT_COLUMNS,
@@ -179,6 +179,18 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     );
 
     const wasOpenRef = useRef(false);
+    const defaultSig1Title = config.jabatanAdminPsb || 'Koordinator / Admin PSB';
+    const defaultSig1Name = config.namaAdminPsb || '';
+    const defaultSig2Name =
+        settings.namaBendahara || config.namaPimpinanPsb || settings.tenagaPengajar?.find(t => t.id === settings.mudirAamId)?.nama || '';
+    const defaultTempatCetak =
+        config.kotaSuratPsb || settings.kabupatenKota || settings.alamat?.split(',')[0] || 'Posko PSB Pesantren';
+    const prevDefaultsRef = useRef({
+        sig1Title: defaultSig1Title,
+        sig1Name: defaultSig1Name,
+        sig2Name: defaultSig2Name,
+        tempatCetak: defaultTempatCetak,
+    });
 
     // Sync modal open state & print body class
     useEffect(() => {
@@ -195,11 +207,33 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             if (!catatanKeuangan && config.infoRekening) {
                 setCatatanKeuangan(config.infoRekening);
             }
+            const prev = prevDefaultsRef.current;
+            if (defaultSig1Title !== prev.sig1Title) setSig1Title(defaultSig1Title);
+            if (defaultSig1Name !== prev.sig1Name) setSig1Name(defaultSig1Name);
+            if (defaultSig2Name !== prev.sig2Name) setSig2Name(defaultSig2Name);
+            if (defaultTempatCetak !== prev.tempatCetak) setTempatCetak(defaultTempatCetak);
+            prevDefaultsRef.current = {
+                sig1Title: defaultSig1Title,
+                sig1Name: defaultSig1Name,
+                sig2Name: defaultSig2Name,
+                tempatCetak: defaultTempatCetak,
+            };
         }
         return () => {
             document.body.classList.remove('modal-print-open');
         };
-    }, [isOpen, initialScopeMode, selectedPendaftarList.length, config.biayaPendaftaran, config.infoRekening, catatanKeuangan]);
+    }, [
+        isOpen,
+        initialScopeMode,
+        selectedPendaftarList.length,
+        config.biayaPendaftaran,
+        config.infoRekening,
+        catatanKeuangan,
+        defaultSig1Title,
+        defaultSig1Name,
+        defaultSig2Name,
+        defaultTempatCetak,
+    ]);
 
     // Ensure zoom changes start cleanly at the top-left corner so left-edge scrolling is immediate
     useEffect(() => {
@@ -367,7 +401,11 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         if (sortBy === 'nama') {
             filtered.sort((a, b) => (a.namaLengkap || '').localeCompare(b.namaLengkap || '', 'id'));
         } else if (sortBy === 'noReg') {
-            filtered.sort((a, b) => getPsbRegistrationNumber(a).localeCompare(getPsbRegistrationNumber(b), 'id'));
+            filtered.sort((a, b) => {
+                const ja = settings.jenjang.find(j => j.id === a.jenjangId)?.nama;
+                const jb = settings.jenjang.find(j => j.id === b.jenjangId)?.nama;
+                return getPsbRegistrationNumber(a, ja).localeCompare(getPsbRegistrationNumber(b, jb), 'id');
+            });
         } else if (sortBy === 'jenjang') {
             filtered.sort((a, b) => {
                 const ja = settings.jenjang.find(j => j.id === a.jenjangId)?.nama || '';
@@ -566,7 +604,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         const safeTa = (activeTahunAjaranLabel || 'Aktif').replace(/[\/\\:*?"<>|]/g, '-');
         printToPdfNative(
             'psb-pendaftar-list-print-sheet',
-            `Daftar_Pendaftar_PSB_${safeTa}_${new Date().toISOString().slice(0, 10)}`,
+            `Daftar_Pendaftar_PSB_${safeTa}_${getTodayIsoDateLocal()}`,
             {
                 paperSize,
                 orientation: resolvedOrientation,

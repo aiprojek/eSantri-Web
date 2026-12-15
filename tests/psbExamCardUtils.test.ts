@@ -4,6 +4,7 @@ import {
     DEFAULT_PSB_EXAM_CARD_RULES,
     DEFAULT_PSB_EXAM_CARD_VENUE,
     PSB_EXAM_CARD_FOOTER_CREDIT,
+    extractLocalIsoDate,
     formatIndonesianDateSafe,
     formatPsbExamCardFooterText,
     formatPsbExamCardTitimangsa,
@@ -13,6 +14,7 @@ import {
     getTomorrowIsoDateLocal,
     parsePsbExamCardRules,
 } from '../components/psb/utils/psbExamCardUtils';
+import { parsePsbCustomDataSafe } from '../components/psb/utils/psbUtils';
 
 const createBaseSettings = (overrides: Partial<PondokSettings> = {}): PondokSettings =>
     ({
@@ -121,6 +123,25 @@ describe('psbExamCardUtils', () => {
         expect(formatIndonesianDateSafe('', false)).toBe('-');
         expect(formatPsbExamCardTitimangsa('Banyumas', '2026-08-17')).toBe('Banyumas, 17 Agustus 2026');
         expect(formatPsbExamCardTitimangsa('', '2026-08-17')).toBe('17 Agustus 2026');
+    });
+
+    it('extracts local YYYY-MM-DD dates safely across strings, Date objects, and invalid inputs', () => {
+        expect(extractLocalIsoDate('2026-08-17')).toBe('2026-08-17');
+        const sampleDate = new Date(2026, 6, 20, 23, 45, 0);
+        expect(extractLocalIsoDate(sampleDate)).toBe('2026-07-20');
+        expect(extractLocalIsoDate(sampleDate.toISOString())).toBe(getTodayIsoDateLocal(sampleDate));
+        expect(extractLocalIsoDate(null)).toBe('');
+        expect(extractLocalIsoDate('')).toBe('');
+        expect(extractLocalIsoDate('not-a-date')).toBe('');
+    });
+
+    it('parses customData JSON safely and falls back to empty object on malformed or non-object values', () => {
+        expect(parsePsbCustomDataSafe('{"prestasi":"Juara 1"}')).toEqual({ prestasi: 'Juara 1' });
+        expect(parsePsbCustomDataSafe({ ukuran: 'XL' })).toEqual({ ukuran: 'XL' });
+        expect(parsePsbCustomDataSafe('{broken json')).toEqual({});
+        expect(parsePsbCustomDataSafe('[1, 2, 3]')).toEqual({});
+        expect(parsePsbCustomDataSafe(null)).toEqual({});
+        expect(parsePsbCustomDataSafe('')).toEqual({});
     });
 
     it('formats exam card footer with eSantri Web credit followed by Tanggal Cetak', () => {

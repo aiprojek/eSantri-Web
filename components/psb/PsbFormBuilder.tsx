@@ -106,6 +106,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         pub: (config.cloudPublicKey || '').trim(),
         adm: (config.cloudAdminKey || '').trim(),
         folderId: config.driveFolderId || '',
+        bucket: config.supabaseBucket || 'psb-berkas',
     });
 
     useEffect(() => {
@@ -115,27 +116,31 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         const nextPub = (config.cloudPublicKey || '').trim();
         const nextAdm = (config.cloudAdminKey || '').trim();
         const nextFolder = config.driveFolderId || '';
+        const nextBucket = config.supabaseBucket || 'psb-berkas';
         if (
             nextUrl !== prev.url ||
             nextProv !== prev.provider ||
             nextPub !== prev.pub ||
             nextAdm !== prev.adm ||
-            nextFolder !== prev.folderId
+            nextFolder !== prev.folderId ||
+            nextBucket !== prev.bucket
         ) {
-            if (nextUrl && nextUrl !== prev.url) setGoogleScriptUrl(nextUrl);
+            if (nextUrl !== prev.url) setGoogleScriptUrl(nextUrl);
             if (nextProv !== prev.provider) setBackendProvider(nextProv);
             if (nextPub && nextPub !== prev.pub) setCloudPublicKey(nextPub);
             if (nextAdm && nextAdm !== prev.adm) setCloudAdminKey(nextAdm);
             if (nextFolder !== prev.folderId) setDriveFolderId(nextFolder);
+            if (nextBucket !== prev.bucket) setSupabaseBucket(nextBucket);
             prevExternalCloudRef.current = {
                 url: nextUrl,
                 provider: nextProv,
                 pub: nextPub,
                 adm: nextAdm,
                 folderId: nextFolder,
+                bucket: nextBucket,
             };
         }
-    }, [config.googleScriptUrl, config.backendProvider, config.cloudPublicKey, config.cloudAdminKey, config.driveFolderId]);
+    }, [config.googleScriptUrl, config.backendProvider, config.cloudPublicKey, config.cloudAdminKey, config.driveFolderId, config.supabaseBucket]);
     const cleanDriveFolderId = extractDriveFolderId(driveFolderId);
     const [showScriptHelper, setShowScriptHelper] = useState(false);
     const [copiedScript, setCopiedScript] = useState(false);
@@ -513,16 +518,18 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         
         // Helper to generate inputs based on theme
         const renderInput = (label: string, name: string, type: string = 'text', placeholder: string = '', required: boolean = false, hint: string = '') => {
+            const safeLabel = escapePsbHtml(label);
+            const safeHint = escapePsbHtml(hint);
             const commonPrint = `border-none border-b border-gray-400 bg-transparent rounded-none px-0`;
             const reqStar = required ? '<span class="text-red-500">*</span>' : '';
             const reqAttr = required ? 'required' : '';
-            const hintHtml = hint ? `<p class="text-[11px] text-gray-500 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${hint}</p>` : '';
+            const hintHtml = safeHint ? `<p class="text-[11px] text-gray-500 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${safeHint}</p>` : '';
             const isPhone = isPhoneFieldKey(name) || type === 'tel';
             const actualType = isPhone ? 'tel' : type;
             const phoneAttrs = isPhone
                 ? `inputmode="numeric" pattern="^08[0-9]{7,13}$" title="Wajib angka saja diawali 08 tanpa spasi (Contoh: 081234567890)" oninput="this.value = window.sanitizePhoneInput ? window.sanitizePhoneInput(this.value) : this.value"`
                 : '';
-            const actualPlaceholder = placeholder || (isPhone ? 'Contoh: 081234567890 (Tanpa spasi/strip)' : '');
+            const actualPlaceholder = escapePsbHtml(placeholder || (isPhone ? 'Contoh: 081234567890 (Tanpa spasi/strip)' : ''));
 
             // Handling file input logic
             if (type === 'file') {
@@ -530,25 +537,25 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                     // Plain WA method: Cannot send files easily
                     return `
                     <div class="mb-4 break-inside-avoid">
-                        <label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${label} ${reqStar}</label>
+                        <label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${safeLabel} ${reqStar}</label>
                         ${hintHtml}
                         <div class="p-3 bg-blue-50 border border-blue-100 rounded text-xs text-blue-800 print:hidden">
                             <i class="bi bi-info-circle-fill"></i> Lampirkan file ini secara manual di chat WhatsApp setelah klik Kirim.
                         </div>
                         <div class="hidden print:block p-2 border border-dashed border-gray-400 rounded text-xs text-black mt-1">
-                            [ &nbsp;&nbsp; ] Lampirkan Berkas Fisik / Dokumen: <strong>${label}</strong>
+                            [ &nbsp;&nbsp; ] Lampirkan Berkas Fisik / Dokumen: <strong>${safeLabel}</strong>
                         </div>
                     </div>`;
                 } else {
                     // Google Sheet OR Hybrid mode: Use real file input for Drive upload
                     return `
                     <div class="mb-4 break-inside-avoid">
-                        <label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${label} ${reqStar}</label>
+                        <label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${safeLabel} ${reqStar}</label>
                         ${hintHtml}
                         <input type="file" name="${name}" accept="image/*,application/pdf" ${reqAttr} class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 transition print:hidden" />
                         <p class="text-[10px] text-gray-400 mt-1 print:hidden">Maks 5MB. PDF atau Foto.</p>
                         <div class="hidden print:block p-2 border border-dashed border-gray-400 rounded text-xs text-black mt-1">
-                            [ &nbsp;&nbsp; ] Lampirkan Berkas Fisik / Dokumen: <strong>${label}</strong>
+                            [ &nbsp;&nbsp; ] Lampirkan Berkas Fisik / Dokumen: <strong>${safeLabel}</strong>
                         </div>
                     </div>`;
                 }
@@ -558,35 +565,35 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
              if (style === 'classic') {
                 return `
                 <div class="mb-5 break-inside-avoid">
-                    <label class="block text-[#1B4D3E] text-sm font-bold mb-0.5 print:text-black font-serif">${label} ${reqStar}</label>
+                    <label class="block text-[#1B4D3E] text-sm font-bold mb-0.5 print:text-black font-serif">${safeLabel} ${reqStar}</label>
                     ${hintHtml}
                     <input type="${actualType}" name="${name}" ${reqAttr} ${phoneAttrs} class="w-full border-b-2 border-gray-300 focus:border-[#1B4D3E] outline-none py-2 bg-transparent transition font-serif placeholder-gray-400 print:${commonPrint} print:border-black" placeholder="${actualPlaceholder}">
                 </div>`;
             } else if (style === 'modern') {
                 return `
                 <div class="mb-4 break-inside-avoid">
-                    <label class="text-xs font-bold text-gray-500 uppercase tracking-wide block mb-0.5 print:text-black">${label} ${reqStar}</label>
+                    <label class="text-xs font-bold text-gray-500 uppercase tracking-wide block mb-0.5 print:text-black">${safeLabel} ${reqStar}</label>
                     ${hintHtml}
                     <input type="${actualType}" name="${name}" ${reqAttr} ${phoneAttrs} class="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 focus:border-transparent transition outline-none placeholder-gray-400 print:${commonPrint} print:text-black" placeholder="${actualPlaceholder}">
                 </div>`;
             } else if (style === 'bold') {
                 return `
                 <div class="mb-4 border-b border-gray-100 pb-2 break-inside-avoid">
-                    <label class="font-bold text-gray-700 block mb-0.5 print:text-black">${label} ${reqStar}</label>
+                    <label class="font-bold text-gray-700 block mb-0.5 print:text-black">${safeLabel} ${reqStar}</label>
                     ${hintHtml}
                     <input type="${actualType}" name="${name}" ${reqAttr} ${phoneAttrs} class="w-full bg-gray-50 border-0 border-b-2 border-gray-300 focus:border-red-600 focus:bg-white px-2 py-2 transition outline-none placeholder-gray-400 print:${commonPrint} print:text-black" placeholder="${actualPlaceholder}">
                 </div>`;
             } else if (style === 'dark') {
                 return `
                 <div class="mb-6 group break-inside-avoid">
-                    <label class="block text-xs text-amber-500 uppercase tracking-widest mb-0.5 group-focus-within:text-white transition print:text-black">${label} ${reqStar}</label>
-                    ${hint ? `<p class="text-[11px] text-slate-400 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${hint}</p>` : ''}
+                    <label class="block text-xs text-amber-500 uppercase tracking-widest mb-0.5 group-focus-within:text-white transition print:text-black">${safeLabel} ${reqStar}</label>
+                    ${safeHint ? `<p class="text-[11px] text-slate-400 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${safeHint}</p>` : ''}
                     <input type="${actualType}" name="${name}" ${reqAttr} ${phoneAttrs} class="w-full bg-slate-800 border-b border-slate-600 focus:border-amber-500 px-0 py-3 text-white outline-none transition placeholder-slate-600 print:bg-white print:text-black print:border-gray-400" placeholder="${actualPlaceholder}">
                 </div>`;
             } else { // ceria
                  return `
                  <div class="mb-4 break-inside-avoid">
-                    <label class="block text-gray-500 text-xs font-bold uppercase mb-0.5 ml-1 print:text-black">${label} ${reqStar}</label>
+                    <label class="block text-gray-500 text-xs font-bold uppercase mb-0.5 ml-1 print:text-black">${safeLabel} ${reqStar}</label>
                     ${hintHtml}
                     <input type="${actualType}" name="${name}" ${reqAttr} ${phoneAttrs} class="w-full bg-orange-50 border-none rounded-xl px-4 py-3 focus:ring-2 focus:ring-orange-300 outline-none font-bold text-gray-700 placeholder-gray-400 print:bg-white print:border-b print:border-gray-400 print:rounded-none print:text-black" placeholder="${actualPlaceholder}">
                  </div>`;
@@ -597,19 +604,20 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             const groupFields = group.fields.filter(f => localConfig.activeFields.includes(f.key));
             if (groupFields.length === 0) return [];
             
+            const safeGroupTitle = escapePsbHtml(group.title);
             let header = '';
-            if (style === 'classic') header = `<h3 class="bg-[#1B4D3E] text-[#D4AF37] px-6 py-2 font-bold uppercase text-sm mb-6 inline-block rounded-r-full break-after-avoid print:bg-gray-100 print:text-black print:border print:border-black print:shadow-none font-serif tracking-widest shadow-sm">${group.title}</h3>`;
-            else if (style === 'modern') header = `<h3 class="text-blue-600 font-bold text-lg mb-4 flex items-center gap-2 border-b pb-1 break-after-avoid print:text-black print:border-black"><span class="bg-blue-100 p-1.5 rounded text-sm print:hidden"><i class="bi bi-caret-right-fill"></i></span> ${group.title}</h3>`;
-            else if (style === 'bold') header = `<h3 class="text-xl font-bold text-gray-800 border-l-4 border-red-700 pl-3 mb-4 break-after-avoid print:text-black print:border-black">${group.title}</h3>`;
-            else if (style === 'dark') header = `<h3 class="text-white font-serif text-xl border-b border-slate-700 pb-2 mb-4 print:text-black print:border-gray-700 break-after-avoid">${group.title}</h3>`;
-            else if (style === 'ceria') header = `<div class="flex items-center gap-3 mb-4 break-after-avoid"><div class="w-8 h-8 bg-orange-100 rounded-full flex items-center justify-center text-orange-500 text-lg print:hidden"><i class="bi bi-star-fill"></i></div><h3 class="font-bold text-gray-700 text-lg print:text-black">${group.title}</h3></div>`;
+            if (style === 'classic') header = `<h3 class="bg-[#1B4D3E] text-[#D4AF37] px-6 py-2 font-bold uppercase text-sm mb-6 inline-block rounded-r-full break-after-avoid print:bg-gray-100 print:text-black print:border print:border-black print:shadow-none font-serif tracking-widest shadow-sm">${safeGroupTitle}</h3>`;
+            else if (style === 'modern') header = `<h3 class="text-blue-600 font-bold text-lg mb-4 flex items-center gap-2 border-b pb-1 break-after-avoid print:text-black print:border-black"><span class="bg-blue-100 p-1.5 rounded text-sm print:hidden"><i class="bi bi-caret-right-fill"></i></span> ${safeGroupTitle}</h3>`;
+            else if (style === 'bold') header = `<h3 class="text-xl font-bold text-gray-800 border-l-4 border-red-700 pl-3 mb-4 break-after-avoid print:text-black print:border-black">${safeGroupTitle}</h3>`;
+            else if (style === 'dark') header = `<h3 class="text-white font-serif text-xl border-b border-slate-700 pb-2 mb-4 print:text-black print:border-gray-700 break-after-avoid">${safeGroupTitle}</h3>`;
+            else if (style === 'ceria') header = `<div class="flex items-center gap-3 mb-4 break-after-avoid"><div class="w-8 h-8 bg-orange-100 rounded-full flex items-center justify-center text-orange-500 text-lg print:hidden"><i class="bi bi-star-fill"></i></div><h3 class="font-bold text-gray-700 text-lg print:text-black">${safeGroupTitle}</h3></div>`;
 
             const fieldsHtml = groupFields.map(f => {
                 const isRequired = (localConfig.requiredStandardFields || []).includes(f.key);
                 const hint = (localConfig.fieldHints && localConfig.fieldHints[f.key] !== undefined)
                     ? localConfig.fieldHints[f.key]
                     : (DEFAULT_FIELD_HINTS[f.key] || '');
-                const hintHtml = hint ? `<p class="text-[11px] text-gray-500 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${hint}</p>` : '';
+                const hintHtml = hint ? `<p class="text-[11px] text-gray-500 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${escapePsbHtml(hint)}</p>` : '';
                 
                 if (f.key === 'jenisKelamin') {
                      // Simple radio logic
@@ -626,23 +634,28 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
                 if (f.type === 'select' || (f.options && f.options.length > 0)) {
                     const opts = f.options || [];
-                    const optionsHtml = opts.map(opt => `<option value="${opt}">${opt}</option>`).join('');
+                    const safeStdLabel = escapePsbHtml(f.label);
+                    const optionsHtml = opts.map(opt => {
+                        const safeOpt = escapePsbHtml(opt);
+                        return `<option value="${safeOpt}">${safeOpt}</option>`;
+                    }).join('');
                     return `
                     <div class="mb-4 break-inside-avoid">
-                        <label class="block text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${f.label} ${isRequired ? '<span class="text-red-500">*</span>' : ''}</label>
+                        <label class="block text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${safeStdLabel} ${isRequired ? '<span class="text-red-500">*</span>' : ''}</label>
                         ${hintHtml}
                         <select name="${f.key}" ${isRequired ? 'required' : ''} class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 outline-none print:bg-transparent print:border-black ${style === 'classic' ? 'bg-transparent border-b-2 rounded-none border-gray-300 focus:border-[#1B4D3E] font-serif' : ''}">
-                            <option value="">-- Pilih ${f.label} --</option>
+                            <option value="">-- Pilih ${safeStdLabel} --</option>
                             ${optionsHtml}
                         </select>
                     </div>`;
                 }
 
                 if (f.type === 'markdown' || f.key === 'catatan') {
+                    const safeStdLabel = escapePsbHtml(f.label);
                     return `
                     <div class="mb-4 break-inside-avoid md:col-span-2">
                         <div class="flex items-center justify-between mb-0.5">
-                            <label class="block text-sm font-bold print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${f.label} ${isRequired ? '<span class="text-red-500">*</span>' : ''}</label>
+                            <label class="block text-sm font-bold print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${safeStdLabel} ${isRequired ? '<span class="text-red-500">*</span>' : ''}</label>
                             <span class="text-[11px] text-teal-700 bg-teal-50 px-2 py-0.5 rounded font-mono border border-teal-200 print:hidden"><i class="bi bi-markdown mr-1"></i>Markdown</span>
                         </div>
                         ${hintHtml}
@@ -677,9 +690,10 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
         const customFieldsHtml = localConfig.customFields?.map(field => {
             const hint = field.hint || '';
-            const hintHtml = hint ? `<p class="text-[11px] text-gray-500 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${hint}</p>` : '';
-            if (field.type === 'section') return `<h4 class="font-bold text-lg mt-6 mb-3 border-b-2 border-gray-300 pb-1 break-after-avoid print:text-black print:border-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif uppercase border-[#1B4D3E]/30' : ''}">${field.label}</h4>`;
-            if (field.type === 'statement') return `<div class="mb-4 text-sm text-justify leading-relaxed print:text-black ${style === 'classic' ? 'font-serif' : ''}">${field.label}</div>`;
+            const safeCustomLabel = escapePsbHtml(field.label);
+            const hintHtml = hint ? `<p class="text-[11px] text-gray-500 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${escapePsbHtml(hint)}</p>` : '';
+            if (field.type === 'section') return `<h4 class="font-bold text-lg mt-6 mb-3 border-b-2 border-gray-300 pb-1 break-after-avoid print:text-black print:border-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif uppercase border-[#1B4D3E]/30' : ''}">${safeCustomLabel}</h4>`;
+            if (field.type === 'statement') return `<div class="mb-4 text-sm text-justify leading-relaxed print:text-black ${style === 'classic' ? 'font-serif' : ''}">${safeCustomLabel}</div>`;
             if (field.type === 'text') return renderInput(field.label, `custom_${field.id}`, 'text', '', field.required, hint);
             if (field.type === 'file') return renderInput(field.label, `custom_${field.id}`, 'file', '', field.required, hint);
             if (field.type === 'date') return renderInput(field.label, `custom_${field.id}`, 'date', '', field.required, hint);
@@ -693,10 +707,10 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 }).join('');
                 return `
                 <div class="mb-4 break-inside-avoid">
-                    <label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${escapePsbHtml(field.label)} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>
+                    <label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${safeCustomLabel} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>
                     ${hintHtml}
                     <select name="custom_${field.id}" ${field.required ? 'required' : ''} class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 outline-none print:border-black ${style === 'classic' ? 'bg-transparent border-b-2 rounded-none border-gray-300 focus:border-[#1B4D3E] font-serif' : ''}">
-                        <option value="">-- Pilih ${escapePsbHtml(field.label)} --</option>
+                        <option value="">-- Pilih ${safeCustomLabel} --</option>
                         ${optionsHtml}
                     </select>
                 </div>`;
@@ -706,7 +720,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 return `
                 <div class="mb-4 break-inside-avoid">
                     <div class="flex items-center justify-between mb-0.5">
-                        <label class="block text-gray-600 text-sm font-bold print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${field.label} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>
+                        <label class="block text-gray-600 text-sm font-bold print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${safeCustomLabel} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>
                         <span class="text-[11px] text-teal-700 bg-teal-50 px-2 py-0.5 rounded font-mono border border-teal-200 print:hidden"><i class="bi bi-markdown mr-1"></i>Markdown</span>
                     </div>
                     ${hintHtml}
@@ -725,7 +739,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 </div>`;
             }
 
-            if (field.type === 'paragraph') return `<div class="mb-4 break-inside-avoid"><label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${field.label} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>${hintHtml}<textarea name="custom_${field.id}" rows="3" ${field.required ? 'required' : ''} class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 outline-none print:bg-white print:border-black ${style === 'classic' ? 'bg-transparent border-b-2 rounded-none border-gray-300 focus:border-[#1B4D3E] font-serif' : ''}"></textarea></div>`;
+            if (field.type === 'paragraph') return `<div class="mb-4 break-inside-avoid"><label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${safeCustomLabel} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>${hintHtml}<textarea name="custom_${field.id}" rows="3" ${field.required ? 'required' : ''} class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 outline-none print:bg-white print:border-black ${style === 'classic' ? 'bg-transparent border-b-2 rounded-none border-gray-300 focus:border-[#1B4D3E] font-serif' : ''}"></textarea></div>`;
             if (field.type === 'radio' || field.type === 'checkbox') {
                 const opts = field.options?.map(o => o.trim()).filter(Boolean) || [];
                 const optionsHtml = opts.map(opt => {
@@ -733,28 +747,30 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                     return `<label class="flex items-center gap-2 cursor-pointer p-1"><input type="${field.type}" name="custom_${field.id}${field.type==='checkbox'?'[]':''}" value="${safeOpt}" class="w-4 h-4 text-teal-600" ${field.required && field.type === 'radio' ? 'required' : ''}> <span class="text-sm">${safeOpt}</span></label>`;
                 }).join('');
                 const cbReqAttrs = field.type === 'checkbox' && field.required && opts.length > 0
-                    ? `data-required-checkbox-group="true" data-group-label="${escapePsbHtml(field.label)}"`
+                    ? `data-required-checkbox-group="true" data-group-label="${safeCustomLabel}"`
                     : '';
-                return `<div class="mb-4 break-inside-avoid"><label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${escapePsbHtml(field.label)} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>${hintHtml}<div ${cbReqAttrs} class="space-y-1 mt-1 ${style === 'classic' ? 'font-serif' : ''}">${optionsHtml}</div></div>`;
+                return `<div class="mb-4 break-inside-avoid"><label class="block text-gray-600 text-sm font-bold mb-0.5 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">${safeCustomLabel} ${field.required ? '<span class="text-red-500">*</span>' : ''}</label>${hintHtml}<div ${cbReqAttrs} class="space-y-1 mt-1 ${style === 'classic' ? 'font-serif' : ''}">${optionsHtml}</div></div>`;
             }
             return '';
         }).join('') || '';
 
-        const docsHtml = localConfig.requiredDocuments.map(doc => 
-            `<label class="flex items-center gap-3 p-3 border rounded cursor-pointer hover:bg-gray-50 print:border-black ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-white font-serif' : ''}">
-                <input type="checkbox" name="docs[]" value="${doc}" class="w-5 h-5 text-teal-600 print:text-black">
-                <span class="text-sm">${doc} (Bawa Fisik Saat Daftar Ulang)</span>
-             </label>`
-        ).join('');
+        const docsHtml = localConfig.requiredDocuments.map(doc => {
+            const safeDoc = escapePsbHtml(doc);
+            return `<label class="flex items-center gap-3 p-3 border rounded cursor-pointer hover:bg-gray-50 print:border-black ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-white font-serif' : ''}">
+                <input type="checkbox" name="docs[]" value="${safeDoc}" class="w-5 h-5 text-teal-600 print:text-black">
+                <span class="text-sm">${safeDoc} (Bawa Fisik Saat Daftar Ulang)</span>
+             </label>`;
+        }).join('');
 
-        const psbYearDisplay = localConfig.tahunAjaranAktif || settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear();
+        const psbYearDisplay = escapePsbHtml(String(localConfig.tahunAjaranAktif || settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()));
+        const safePonpesName = escapePsbHtml(settings.namaPonpes || 'Pondok Pesantren');
         let bodyClass = isForPreview 
             ? "bg-white min-h-screen p-6 sm:p-10 font-sans text-gray-800 m-0"
             : "bg-gray-100 min-h-screen py-10 font-sans text-gray-800 print:bg-white print:py-0";
         let wrapperClass = isForPreview 
             ? "w-full max-w-2xl mx-auto"
             : "bg-white shadow-xl mx-auto max-w-2xl p-8 rounded-lg print:shadow-none print:max-w-none print:p-0";
-        let headerHtml = `<div class="text-center mb-8"><h1 class="text-2xl font-bold">${settings.namaPonpes}</h1><p>Formulir Pendaftaran Santri Baru • Tahun Ajaran ${psbYearDisplay}</p></div>`;
+        let headerHtml = `<div class="text-center mb-8"><h1 class="text-2xl font-bold">${safePonpesName}</h1><p>Formulir Pendaftaran Santri Baru • Tahun Ajaran ${psbYearDisplay}</p></div>`;
 
         if (style === 'classic') {
             bodyClass = isForPreview 
@@ -766,7 +782,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             headerHtml = `
                 <div class="text-center mb-12 relative">
                     <div class="absolute top-0 left-1/2 transform -translate-x-1/2 w-24 h-1 bg-[#D4AF37] rounded-full"></div>
-                    <h1 class="text-3xl font-bold text-[#1B4D3E] mt-6 mb-2 uppercase tracking-wide leading-tight">${settings.namaPonpes}</h1>
+                    <h1 class="text-3xl font-bold text-[#1B4D3E] mt-6 mb-2 uppercase tracking-wide leading-tight">${safePonpesName}</h1>
                     <div class="text-[#D4AF37] font-semibold italic text-lg border-b border-gray-200 pb-4 inline-block px-10">Penerimaan Santri Baru</div>
                     <p class="text-xs text-gray-500 mt-2 font-sans tracking-widest uppercase">Tahun Ajaran ${psbYearDisplay}</p>
                 </div>
@@ -778,7 +794,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
              wrapperClass = isForPreview 
                 ? "w-full max-w-[210mm] mx-auto overflow-hidden"
                 : "bg-white shadow-xl mx-auto max-w-[210mm] border border-gray-200 rounded-xl overflow-hidden print:shadow-none print:border-none print:rounded-none print:max-w-none";
-             headerHtml = `<div class="bg-blue-600 p-8 text-white flex justify-between items-center print:bg-white print:text-black print:border-b-2 print:border-blue-600 print:mb-6"><div><h1 class="text-3xl font-bold tracking-tight">Penerimaan Santri Baru</h1><p class="text-blue-100 print:text-gray-600">${settings.namaPonpes} • Tahun Ajaran ${psbYearDisplay}</p></div><div class="text-5xl opacity-30 print:hidden"><i class="bi bi-pencil-square"></i></div></div><div class="p-8 print:p-0">`;
+             headerHtml = `<div class="bg-blue-600 p-8 text-white flex justify-between items-center print:bg-white print:text-black print:border-b-2 print:border-blue-600 print:mb-6"><div><h1 class="text-3xl font-bold tracking-tight">Penerimaan Santri Baru</h1><p class="text-blue-100 print:text-gray-600">${safePonpesName} • Tahun Ajaran ${psbYearDisplay}</p></div><div class="text-5xl opacity-30 print:hidden"><i class="bi bi-pencil-square"></i></div></div><div class="p-8 print:p-0">`;
         } 
         else if (style === 'bold') {
             bodyClass = isForPreview 
@@ -787,7 +803,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             wrapperClass = isForPreview 
                 ? "w-full max-w-2xl mx-auto p-6 sm:p-8 border-2 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] print:shadow-none print:border-none"
                 : "bg-white shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] mx-auto max-w-2xl p-8 border-2 border-black print:shadow-none print:border-none";
-            headerHtml = `<div class="mb-10 border-b-4 border-black pb-4"><h1 class="text-4xl font-black uppercase tracking-tighter">${settings.namaPonpes}</h1><p class="text-lg font-bold bg-black text-white inline-block px-2 transform -skew-x-12 print:transform-none">PENERIMAAN SANTRI BARU • TA ${psbYearDisplay}</p></div>`;
+            headerHtml = `<div class="mb-10 border-b-4 border-black pb-4"><h1 class="text-4xl font-black uppercase tracking-tighter">${safePonpesName}</h1><p class="text-lg font-bold bg-black text-white inline-block px-2 transform -skew-x-12 print:transform-none">PENERIMAAN SANTRI BARU • TA ${psbYearDisplay}</p></div>`;
         } else if (style === 'dark') {
             bodyClass = isForPreview 
                 ? "bg-slate-900 min-h-screen p-6 sm:p-10 font-sans text-slate-200 m-0"
@@ -795,7 +811,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             wrapperClass = isForPreview 
                 ? "w-full max-w-2xl mx-auto"
                 : "bg-slate-800 shadow-2xl mx-auto max-w-2xl p-10 rounded-2xl border border-slate-700 text-slate-200 print:bg-white print:text-black print:shadow-none";
-            headerHtml = `<div class="text-center mb-12"><div class="inline-block p-4 rounded-full bg-slate-700/50 mb-4 print:hidden"><i class="bi bi-buildings-fill text-4xl text-amber-500"></i></div><h1 class="text-3xl font-serif text-white print:text-black">${settings.namaPonpes}</h1><p class="text-xs text-amber-400 print:text-gray-600 mt-2 uppercase tracking-widest font-bold">Penerimaan Santri Baru • Tahun Ajaran ${psbYearDisplay}</p><div class="h-1 w-20 bg-amber-500 mx-auto mt-4 rounded-full print:bg-black"></div></div>`;
+            headerHtml = `<div class="text-center mb-12"><div class="inline-block p-4 rounded-full bg-slate-700/50 mb-4 print:hidden"><i class="bi bi-buildings-fill text-4xl text-amber-500"></i></div><h1 class="text-3xl font-serif text-white print:text-black">${safePonpesName}</h1><p class="text-xs text-amber-400 print:text-gray-600 mt-2 uppercase tracking-widest font-bold">Penerimaan Santri Baru • Tahun Ajaran ${psbYearDisplay}</p><div class="h-1 w-20 bg-amber-500 mx-auto mt-4 rounded-full print:bg-black"></div></div>`;
         } else { // ceria
             bodyClass = isForPreview 
                 ? "bg-yellow-50/50 min-h-screen p-6 sm:p-8 font-comic m-0"
@@ -803,7 +819,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             wrapperClass = isForPreview 
                 ? "w-full max-w-2xl mx-auto p-6 sm:p-8 rounded-[2rem] border-4 border-orange-200 bg-white"
                 : "bg-white shadow-xl mx-auto max-w-2xl p-8 rounded-[2rem] border-4 border-orange-200 print:border-none print:shadow-none";
-            headerHtml = `<div class="text-center mb-8 bg-orange-100 p-6 rounded-[2rem] print:bg-transparent print:p-0"><h1 class="text-3xl font-bold text-orange-600 print:text-black">${settings.namaPonpes}</h1><p class="text-orange-800 print:text-gray-600 font-bold">Formulir Pendaftaran Santri Baru • TA ${psbYearDisplay}</p></div>`;
+            headerHtml = `<div class="text-center mb-8 bg-orange-100 p-6 rounded-[2rem] print:bg-transparent print:p-0"><h1 class="text-3xl font-bold text-orange-600 print:text-black">${safePonpesName}</h1><p class="text-orange-800 print:text-gray-600 font-bold">Formulir Pendaftaran Santri Baru • TA ${psbYearDisplay}</p></div>`;
         }
         
         const closeDiv = style === 'modern' ? '</div>' : '';
@@ -1508,31 +1524,36 @@ function finishHybridSubmit(){
         const deadlineCheckScript = `
         <script>
             (function() {
-                const deadlineStr = "${localConfig.registrationDeadline || ''}";
+                const deadlineStr = ${JSON.stringify(localConfig.registrationDeadline || '')};
                 if (deadlineStr) {
-                    const limit = new Date(deadlineStr);
-                    limit.setHours(23, 59, 59, 999);
-                    const now = new Date();
-                    
-                    if (now > limit) {
-                        const form = document.getElementById('psbForm');
-                        const btn = document.getElementById('submit-btn');
-                        if(form && btn) {
-                            // Disable inputs
-                            const inputs = form.querySelectorAll('input, select, textarea, button');
-                            inputs.forEach(el => el.disabled = true);
-                            
-                            // Change button
-                            btn.innerHTML = "<i class='bi bi-lock-fill'></i> Pendaftaran Ditutup";
-                            btn.className = "w-full flex justify-center items-center gap-2 bg-gray-400 text-white font-bold py-3 rounded-lg cursor-not-allowed";
-                            btn.onclick = null;
-                            
-                            // Show Banner
-                            const banner = document.createElement('div');
-                            banner.className = 'bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6 rounded shadow-sm break-inside-avoid';
-                            banner.innerHTML = '<div class="flex items-center gap-2"><i class="bi bi-exclamation-circle-fill text-xl"></i><div><p class="font-bold">Mohon Maaf</p><p class="text-sm">Masa pendaftaran telah berakhir pada tanggal ' + limit.toLocaleDateString('id-ID', {day: 'numeric', month: 'long', year: 'numeric'}) + '.</p></div></div>';
-                            
-                            form.insertBefore(banner, form.firstChild);
+                    const m = deadlineStr.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+                    const limit = m
+                        ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999)
+                        : new Date(deadlineStr);
+                    if (!isNaN(limit.getTime())) {
+                        if (!m) limit.setHours(23, 59, 59, 999);
+                        const now = new Date();
+                        
+                        if (now > limit) {
+                            const form = document.getElementById('psbForm');
+                            const btn = document.getElementById('submit-btn');
+                            if(form && btn) {
+                                // Disable inputs
+                                const inputs = form.querySelectorAll('input, select, textarea, button');
+                                inputs.forEach(el => el.disabled = true);
+                                
+                                // Change button
+                                btn.innerHTML = "<i class='bi bi-lock-fill'></i> Pendaftaran Ditutup";
+                                btn.className = "w-full flex justify-center items-center gap-2 bg-gray-400 text-white font-bold py-3 rounded-lg cursor-not-allowed";
+                                btn.onclick = null;
+                                
+                                // Show Banner
+                                const banner = document.createElement('div');
+                                banner.className = 'bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6 rounded shadow-sm break-inside-avoid';
+                                banner.innerHTML = '<div class="flex items-center gap-2"><i class="bi bi-exclamation-circle-fill text-xl"></i><div><p class="font-bold">Mohon Maaf</p><p class="text-sm">Masa pendaftaran telah berakhir pada tanggal ' + limit.toLocaleDateString('id-ID', {day: 'numeric', month: 'long', year: 'numeric'}) + '.</p></div></div>';
+                                
+                                form.insertBefore(banner, form.firstChild);
+                            }
                         }
                     }
                 }
@@ -1569,7 +1590,7 @@ function finishHybridSubmit(){
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
-    <title>Formulir PSB - ${settings.namaPonpes}</title>
+    <title>Formulir PSB - ${safePonpesName}</title>
     <!-- Fonts & Icons -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1691,7 +1712,7 @@ function finishHybridSubmit(){
     </style>
 </head>
 <body class="${bodyClass}">
-<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Koneksi Aman (HTTPS) Diperlukan</p><p class="mt-0.5 leading-relaxed">Fitur keamanan pengiriman data (E2EE) tidak aktif karena halaman tidak dibuka melalui tautan <strong>HTTPS</strong> resmi. Silakan buka ulang melalui tautan formulir resmi panitia.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${jenjangName}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="bi bi-send-fill text-xl"></i> Kirim Formulir</button>${buttonSubtext ? `<p class="text-xs text-center text-emerald-700 mt-2 flex items-center justify-center gap-1 font-medium"><i class="bi bi-shield-lock-fill"></i> ${buttonSubtext}</p>` : ''}</div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${localConfig.tahunAjaranAktif || new Date().getFullYear()}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
+<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Koneksi Aman (HTTPS) Diperlukan</p><p class="mt-0.5 leading-relaxed">Fitur keamanan pengiriman data (E2EE) tidak aktif karena halaman tidak dibuka melalui tautan <strong>HTTPS</strong> resmi. Silakan buka ulang melalui tautan formulir resmi panitia.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${escapePsbHtml(jenjangName)}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="bi bi-send-fill text-xl"></i> Kirim Formulir</button>${buttonSubtext ? `<p class="text-xs text-center text-emerald-700 mt-2 flex items-center justify-center gap-1 font-medium"><i class="bi bi-shield-lock-fill"></i> ${buttonSubtext}</p>` : ''}</div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${psbYearDisplay}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
 function insertMd(elemId, before, after) {
     after = after || '';
     var el = document.getElementById(elemId);

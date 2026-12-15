@@ -3,6 +3,7 @@ import { Pendaftar, PendaftarStatus, PondokSettings, PsbConfig } from '../types'
 
 const mockTextCalls: string[] = [];
 const mockSaveCalls: string[] = [];
+const mockAutoTableCalls: any[] = [];
 
 vi.mock('../utils/lazyClientLibs', () => {
     class MockJsPdf {
@@ -48,14 +49,16 @@ vi.mock('../utils/lazyClientLibs', () => {
     return {
         loadJsPdf: vi.fn(async () => ({ jsPDF: MockJsPdf })),
         loadJsPdfAutoTable: vi.fn(async () => ({
-            default: vi.fn((doc: { lastAutoTable: { finalY: number } }) => {
+            default: vi.fn((doc: { lastAutoTable: { finalY: number } }, options?: any) => {
+                mockAutoTableCalls.push(options);
                 doc.lastAutoTable = { finalY: (doc.lastAutoTable?.finalY || 100) + 20 };
             }),
         })),
     };
 });
 
-import { exportPsbDashboardReportPdf } from '../utils/psbPdfExport';
+import { exportPsbAnnouncementPdf, exportPsbDashboardReportPdf } from '../utils/psbPdfExport';
+import { getTodayIsoDateLocal } from '../components/psb/utils/psbUtils';
 
 const createBaseOptions = () => {
     const settings = {
@@ -109,6 +112,7 @@ describe('exportPsbDashboardReportPdf', () => {
     beforeEach(() => {
         mockTextCalls.length = 0;
         mockSaveCalls.length = 0;
+        mockAutoTableCalls.length = 0;
     });
 
     it('includes signature block when showSignatures is true or omitted', async () => {
@@ -142,6 +146,106 @@ describe('exportPsbDashboardReportPdf', () => {
         // Report title and footer still rendered
         expect(allText).toContain('LAPORAN EKSEKUTIF REKAPITULASI PENERIMAAN SANTRI BARU');
         expect(allText).toContain('eSantri Web by AI Projek');
+        expect(mockSaveCalls).toHaveLength(1);
+    });
+
+    it('counts pendaftarHariIni using local ISO date even when tanggalDaftar is an ISO timestamp', async () => {
+        const now = new Date();
+        const todayLocal = getTodayIsoDateLocal(now);
+        const base = createBaseOptions();
+        base.pendaftarList = [
+            {
+                id: 1,
+                namaLengkap: 'Ahmad',
+                jenisKelamin: 'Laki-laki',
+                jenjangId: 1,
+                status: 'Diterima',
+                tanggalDaftar: now.toISOString(),
+            },
+            {
+                id: 2,
+                namaLengkap: 'Budi',
+                jenisKelamin: 'Laki-laki',
+                jenjangId: 1,
+                status: 'Baru',
+                tanggalDaftar: todayLocal,
+            },
+        ] as unknown as Pendaftar[];
+
+        await exportPsbDashboardReportPdf(base);
+
+        const summaryTable = mockAutoTableCalls[0];
+        expect(summaryTable.body[0][2].content).toBe('Pendaftar Hari Ini');
+        expect(summaryTable.body[0][3].content).toBe('2 Orang');
+    });
+});
+
+describe('exportPsbAnnouncementPdf', () => {
+    beforeEach(() => {
+        mockTextCalls.length = 0;
+        mockSaveCalls.length = 0;
+        mockAutoTableCalls.length = 0;
+    });
+
+    const createAnnouncementOptions = () => {
+        const base = createBaseOptions();
+        return {
+            settings: base.settings,
+            config: base.config,
+            suratNumber: '001/SK-PSB/2026',
+            viewMode: 'semua' as const,
+            sortOrder: 'ranking' as const,
+            candidates: [
+                {
+                    id: 1,
+                    namaLengkap: 'Ahmad',
+                    jenisKelamin: 'Laki-laki',
+                    jenjangId: 1,
+                    status: 'Diterima',
+                    tanggalDaftar: '2026-04-01',
+                },
+            ] as unknown as Pendaftar[],
+            notesDiterima: ['Lakukan daftar ulang'],
+            notesCadangan: 'Menunggu kuota',
+            notesDitolak: 'Tetap semangat',
+            customAdditionalNotes: '',
+            adminName: 'Ustadz Ahmad Zaki',
+            adminJabatan: 'Ketua Panitia PSB',
+            pimpinanName: 'KH. Abdullah Faqih',
+            pimpinanJabatan: 'Pimpinan Pondok Pesantren',
+            tempatCetak: 'Jombang',
+        };
+    };
+
+    it('uses jenjang name for fallback registration number and renders signatures when showSignatures is true', async () => {
+        await exportPsbAnnouncementPdf(createAnnouncementOptions());
+
+        const candidateRows = mockAutoTableCalls[0]?.body;
+        expect(candidateRows?.[0]?.[1]?.content).toBe('PSB-2026-MTS-0001');
+
+        const allText = mockTextCalls.join('\n');
+        expect(allText).toContain('Ditetapkan di: Jombang');
+        expect(allText).toContain('Ketua Panitia PSB,');
+        expect(allText).toContain('USTADZ AHMAD ZAKI');
+        expect(allText).toContain('Mengetahui,');
+        expect(allText).toContain('KH. ABDULLAH FAQIH');
+        expect(mockSaveCalls).toHaveLength(1);
+    });
+
+    it('omits signature block when showSignatures is false', async () => {
+        await exportPsbAnnouncementPdf({
+            ...createAnnouncementOptions(),
+            showSignatures: false,
+        });
+
+        const allText = mockTextCalls.join('\n');
+        expect(allText).toContain('SURAT KEPUTUSAN PANITIA PSB');
+        expect(allText).not.toContain('Ditetapkan di: Jombang');
+        expect(allText).not.toContain('Ketua Panitia PSB');
+        expect(allText).not.toContain('USTADZ AHMAD ZAKI');
+        expect(allText).not.toContain('Mengetahui,');
+        expect(allText).not.toContain('KH. ABDULLAH FAQIH');
+        expect(allText).not.toContain('Admin / Panitia PSB');
         expect(mockSaveCalls).toHaveLength(1);
     });
 });

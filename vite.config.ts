@@ -30,6 +30,79 @@ function pwaVersionPlugin(buildTimestamp: string): Plugin {
         swContent = swContent.replace(/__BUILD_TIMESTAMP__/g, buildTimestamp);
         fs.writeFileSync(swDistPath, swContent, 'utf8');
       }
+
+      // 3. Emit dedicated dist/landing.html with tailored SEO, OpenGraph, and FAQPage JSON-LD
+      // so social crawlers and search bots visiting /landing receive full landing metadata immediately
+      const indexDistPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexDistPath)) {
+        const landingTitle = 'eSantri Web — Sistem Manajemen Pondok Pesantren Gratis';
+        const landingDesc =
+          'Aplikasi manajemen pondok pesantren gratis, offline-first, dan open source. Kelola santri, PSB online, tahfizh, rapor digital, SPP, asrama & cloud sync.';
+        const landingUrl = 'https://esantriweb.aiprojek01.my.id/landing';
+        const faqSchema = JSON.stringify({
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: [
+            {
+              '@type': 'Question',
+              name: 'Apakah eSantri Web benar-benar gratis digunakan oleh pondok pesantren?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Ya. Seluruh fitur utama eSantri Web dapat digunakan secara gratis tanpa batas jumlah santri dan tanpa biaya langganan bulanan, dirilis secara terbuka di bawah lisensi GNU GPL v3.0.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Apakah aplikasi tetap bisa dipakai jika koneksi internet di pondok tidak stabil?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Bisa. eSantri Web dirancang offline-first menggunakan penyimpanan lokal peramban (IndexedDB) dan dapat disinkronkan ke cloud ketika internet terhubung.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Bagaimana jika data ingin diakses bersama oleh bendahara, bagian akademik, dan panitia PSB?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Anda dapat mengaktifkan Mode Multi-User dan memilih sinkronisasi real-time (Firebase, Supabase, Cloudflare D1) atau Hub & Spoke (Cloudflare R2, Dropbox, WebDAV).',
+              },
+            },
+          ],
+        });
+
+        let landingHtml = fs.readFileSync(indexDistPath, 'utf8');
+        landingHtml = landingHtml
+          .replace(
+            /<title>[\s\S]*?<\/title>/,
+            `<title>${landingTitle}</title>`
+          )
+          .replace(
+            /<link rel="canonical" href="[^"]*"\s*\/>/,
+            `<link rel="canonical" href="${landingUrl}" />`
+          )
+          .replace(
+            /https:\/\/esantriweb\.aiprojek01\.my\.id\/(?=")/g,
+            landingUrl
+          )
+          .replace(
+            /eSantri Web — Sistem Manajemen Pondok Pesantren Modern/g,
+            landingTitle
+          )
+          .replace(
+            /Kelola data santri, PSB online, mutaba'ah tahfizh, absensi, rapor digital, dan keuangan SPP pondok pesantren secara offline-first\./g,
+            landingDesc
+          )
+          .replace(
+            '</head>',
+            `    <script type="application/ld+json" data-esantri-faq-schema="true">${faqSchema}</script>\n  </head>`
+          )
+          .replace(
+            '<div id="root"></div>',
+            '<div id="root"></div>\n    <noscript><main style="max-width:760px;margin:2rem auto;padding:1rem;font-family:sans-serif"><h1>eSantri Web — Sistem Manajemen Pondok Pesantren Gratis &amp; Open Source</h1><p>Kelola database santri, PSB online, mutaba\'ah tahfizh, absensi harian, rapor digital, keuangan SPP, asrama, dan koperasi secara offline-first dengan sinkronisasi multi-user cloud.</p><p><a href="https://esantriweb.aiprojek01.my.id/">Buka Aplikasi eSantri Web</a></p></main></noscript>'
+          );
+
+        fs.writeFileSync(path.join(distDir, 'landing.html'), landingHtml, 'utf8');
+      }
     },
   };
 }

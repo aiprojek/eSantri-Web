@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Allow: /landing
+Disallow: /portal/
+Disallow: /psb/
+
+Sitemap: https://esantriweb.aiprojek01.my.id/sitemap.xml

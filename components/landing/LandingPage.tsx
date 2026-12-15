@@ -6,6 +6,7 @@ import {
   PsbShowcaseMockup,
   TahfizhMushafMockup,
 } from './LandingUiMockups';
+import { applyRouteSeo } from '../../utils/seoMetadata';
 
 interface LandingPageProps {
   onOpenApp: () => void;
@@ -130,10 +131,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenApp }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    const previousTitle = document.title;
-    document.title = 'eSantri Web — Sistem Manajemen Pondok Pesantren Modern, Gratis & Open Source';
+    applyRouteSeo('landing', LANDING_FAQS);
     return () => {
-      document.title = previousTitle;
+      applyRouteSeo('app');
     };
   }, []);
 

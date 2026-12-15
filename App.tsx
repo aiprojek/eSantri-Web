@@ -32,6 +32,7 @@ import {
 } from './services/syncProviderRegistry';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import { resolveAppRouteMode } from './utils/appRoutes';
+import { applyRouteSeo } from './utils/seoMetadata';
 
 // --- Lazy Load Pages with Retry ---
 const Dashboard = lazyWithRetry(() => import('./components/Dashboard'));
@@ -1314,6 +1315,9 @@ const App: React.FC = () => {
 
   useEffect(() => {
     setRecorderActivePage(routeMode === 'landing' ? 'LandingPage' : 'AppRoot');
+    if (routeMode !== 'landing') {
+      applyRouteSeo(routeMode);
+    }
   }, [routeMode]);
 
   const handleOpenAppFromLanding = () => {

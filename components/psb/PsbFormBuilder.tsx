@@ -1257,7 +1257,6 @@ function openGsHelpWa(){
 }
 </script>`;
         } else {
-             const storageDesc = providerMeta.attachmentLabel;
              modalHtml = `
              <div id="hybridModal" class="no-print print:hidden fixed inset-0 z-50 hidden items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
                  <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl text-left border border-gray-100 my-8">
@@ -1269,7 +1268,7 @@ function openGsHelpWa(){
                                  <i class="bi bi-whatsapp text-xl text-green-600"></i>
                              </div>
                              <div>
-                                 <h3 class="text-base font-bold text-gray-900 leading-tight">Panduan Langkah Pendaftaran (Hybrid)</h3>
+                                 <h3 class="text-base font-bold text-gray-900 leading-tight">Panduan Langkah Pendaftaran</h3>
                                  <p class="text-xs text-gray-500 mt-0.5">Pendaftaran diproses dalam 2 tahapan otomatis agar berkas &amp; data aman:</p>
                              </div>
                          </div>
@@ -1277,16 +1276,16 @@ function openGsHelpWa(){
                              <div class="p-3 bg-teal-50/80 border border-teal-200 rounded-xl space-y-1">
                                  <div class="flex items-center gap-2 text-xs font-bold text-teal-900">
                                      <span class="w-5 h-5 rounded-full bg-teal-600 text-white flex items-center justify-center text-[10px] shrink-0">1</span>
-                                     <span>Langkah 1: Penyimpanan Otomatis ke Cloud (${storageDesc})</span>
+                                     <span>Langkah 1: Penyimpanan Data Pendaftaran</span>
                                  </div>
-                                 <p class="text-xs text-teal-800 pl-7 leading-relaxed">Seluruh isian formulir dan berkas/dokumen persyaratan Anda akan otomatis diunggah ke sistem Cloud (${storageDesc}) panitia.</p>
+                                 <p class="text-xs text-teal-800 pl-7 leading-relaxed">Seluruh isian formulir dan berkas/dokumen persyaratan Anda akan otomatis dikirim dan tersimpan aman di sistem panitia.</p>
                              </div>
                              <div class="p-3 bg-green-50/80 border border-green-200 rounded-xl space-y-1">
                                  <div class="flex items-center gap-2 text-xs font-bold text-green-900">
                                      <span class="w-5 h-5 rounded-full bg-green-600 text-white flex items-center justify-center text-[10px] shrink-0">2</span>
                                      <span>Langkah 2: Konfirmasi Otomatis ke WhatsApp Admin</span>
                                  </div>
-                                 <p class="text-xs text-green-800 pl-7 leading-relaxed">Setelah data tersimpan di Cloud, WhatsApp Admin akan terbuka secara otomatis dengan pesan konfirmasi resmi. <strong>Cukup tekan tombol KIRIM di WhatsApp</strong> (jangan menghapus kode pendaftaran).</p>
+                                 <p class="text-xs text-green-800 pl-7 leading-relaxed">Setelah data tersimpan, WhatsApp Admin akan terbuka secara otomatis dengan pesan konfirmasi resmi. <strong>Cukup tekan tombol KIRIM di WhatsApp</strong> (jangan menghapus kode pendaftaran).</p>
                              </div>
                          </div>
                          <div class="mt-6 flex flex-col gap-2">
@@ -1431,7 +1430,7 @@ async function proceedHybridSubmit(){
     if(errorBox) errorBox.classList.add('hidden');
     if(doneBox) doneBox.classList.add('hidden');
     progBox.classList.remove('hidden');
-    statusTitle.textContent="Langkah 1: Mengoptimalkan & Menyimpan Data...";
+    statusTitle.textContent="Langkah 1: Menyiapkan Data Pendaftaran...";
     statusDesc.textContent="Sedang memeriksa formulir dan berkas persyaratan...";
 
     try{
@@ -1439,12 +1438,10 @@ async function proceedHybridSubmit(){
             if(statusDesc) statusDesc.textContent=msg;
         });
 
-        statusTitle.textContent="Langkah 2: Mengunggah ke Server Panitia...";
-        statusDesc.textContent="Sedang mengirim data dan berkas ke penyimpanan Cloud...";
+        statusTitle.textContent="Langkah 2: Mengirim Data Pendaftaran...";
+        statusDesc.textContent="";
 
-        await dispatchPsbToCloud(form, collected, function(msg){
-            if(statusDesc) statusDesc.textContent=msg;
-        });
+        await dispatchPsbToCloud(form, collected);
 
         // HANYA JIKA CLOUD BERHASIL, siapkan pesan konfirmasi WhatsApp resmi
         statusTitle.textContent="Langkah 3: Menyiapkan Konfirmasi WhatsApp...";

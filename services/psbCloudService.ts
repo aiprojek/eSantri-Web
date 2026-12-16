@@ -1987,7 +1987,7 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
         }
 
         if(typeof statusCallback === 'function'){
-            statusCallback('Menyimpan data pendaftaran ke Supabase...');
+            statusCallback('Mengirim data pendaftaran...');
         }
         const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
         const headers = buildStandaloneSupabaseHeaders({
@@ -2021,7 +2021,7 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
         if(!_SEC_API_KEY){
             throw new Error('Kunci kirim formulir (PUBLIC_KEY) belum diatur. Silakan terbitkan ulang formulir dari aplikasi eSantri Web.');
         }
-        if(typeof statusCallback === 'function'){
+        if(pendingFiles.length > 0 && typeof statusCallback === 'function'){
             statusCallback('Menyiapkan berkas lampiran...');
         }
         // GAS menerima lampiran sebagai Base64 JSON di body text/plain
@@ -2031,7 +2031,7 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
             });
         }));
         if(typeof statusCallback === 'function'){
-            statusCallback('Mengirim formulir ke Google Sheets...');
+            statusCallback('Mengirim data pendaftaran...');
         }
         const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
         wireData.action = 'submit';
@@ -2075,7 +2075,7 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
 
     // Cloudflare D1+R2 & Cloudflare R2: kirim utama memakai multipart/form-data (biner langsung + JSON payload)
     if(typeof statusCallback === 'function'){
-        statusCallback('Mengirim data formulir & berkas ke Cloud...');
+        statusCallback('Mengirim data pendaftaran...');
     }
     const wireData = await buildEncryptedPsbWirePayload(data, attachmentKeys);
     const multipart = new FormData();

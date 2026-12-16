@@ -9,6 +9,7 @@ import {
 } from '../../../services/syncD1WorkerScripts';
 import {
     D1RecordStoreAdapter,
+    D1WorkerHttpError,
     type D1MemberSummary,
     type D1WhoAmIResult,
 } from '../../../services/syncProviders/d1Adapter';
@@ -58,6 +59,7 @@ export const CloudflareD1Panel: React.FC<CloudflareD1PanelProps> = ({
         isOutdated?: boolean;
         whoami?: D1WhoAmIResult;
         message?: string;
+        errorCode?: string;
     } | null>(null);
 
     // Member management states (Owner only)
@@ -176,9 +178,11 @@ export const CloudflareD1Panel: React.FC<CloudflareD1PanelProps> = ({
             }
         } catch (err) {
             const msg = (err as Error)?.message || 'Gagal menghubungi Worker D1.';
+            const errorCode = err instanceof D1WorkerHttpError ? err.code : undefined;
             setTestResult({
                 ok: false,
                 message: msg,
+                errorCode,
             });
             showToast(`Uji koneksi D1 gagal: ${msg}`, 'error');
         } finally {
@@ -327,6 +331,30 @@ export const CloudflareD1Panel: React.FC<CloudflareD1PanelProps> = ({
                             </span>
                         </div>
                         <p className="text-[11px] leading-relaxed">{testResult.message}</p>
+                        {!testResult.ok && testResult.errorCode === 'DB_NOT_BOUND' && (
+                            <div className="mt-2 rounded-xl border border-red-200 bg-white/80 p-2.5 text-[11px] text-red-900 space-y-1">
+                                <p className="font-bold">Cara Memeriksa di Dashboard Cloudflare:</p>
+                                <ol className="list-decimal list-inside space-y-0.5 text-red-800">
+                                    <li>
+                                        Worker sudah merespons (skrip aktif), tetapi <code>env.DB</code> kosong. Buka Worker terkait &rarr; <strong>Settings &gt; Bindings</strong> (bukan menu <em>Variables and Secrets</em>).
+                                    </li>
+                                    <li>
+                                        Klik <strong>+ Add</strong> &rarr; pilih <strong>D1 database</strong>. Isi <strong>Variable name</strong> persis <code>DB</code> (huruf kapital semua, bukan nama database), lalu pilih database Anda di dropdown <strong>D1 database</strong>.
+                                    </li>
+                                    <li>
+                                        Pastikan Anda menekan <strong>Deploy / Save</strong> setelah menambah binding agar aktif di deployment Production (bukan hanya Preview).
+                                    </li>
+                                    <li>
+                                        Pastikan URL Worker di atas sama persis dengan Worker tempat binding <code>DB</code> dipasang.
+                                    </li>
+                                </ol>
+                            </div>
+                        )}
+                        {!testResult.ok && testResult.errorCode === 'MISCONFIGURED_WORKER' && (
+                            <p className="mt-1.5 text-[11px] text-red-800 bg-white/80 rounded-lg border border-red-200 px-2.5 py-1.5">
+                                Buka Worker Anda &rarr; <strong>Settings &gt; Variables and Secrets</strong> &rarr; tambahkan Secret bernama persis <code>OWNER_KEY</code>, lalu pastikan sudah di-Deploy.
+                            </p>
+                        )}
                     </div>
                 )}
 
@@ -478,9 +506,16 @@ export const CloudflareD1Panel: React.FC<CloudflareD1PanelProps> = ({
 
                     {showOwnerKeyInput && (
                         <div>
-                            <label className="block mb-1.5 text-xs font-bold uppercase tracking-wider text-red-700">
-                                Owner Key <span className="font-semibold">(Rahasia Pemilik Pusat)</span>
-                            </label>
+                            <div className="flex items-center justify-between mb-1.5">
+                                <label className="text-xs font-bold uppercase tracking-wider text-red-700">
+                                    Owner Key <span className="font-semibold">(Rahasia Pemilik Pusat)</span>
+                                </label>
+                                {savedCloudConfig.d1OwnerKey && !config.d1OwnerKey && (
+                                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                                        <i className="bi bi-shield-check-fill mr-1"></i> Tersimpan Aman di DB
+                                    </span>
+                                )}
+                            </div>
                             <SensitiveInput
                                 value={config.d1OwnerKey || ''}
                                 onChange={(val) => onSyncConfigChange('d1OwnerKey', val)}

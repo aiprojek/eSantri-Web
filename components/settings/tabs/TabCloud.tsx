@@ -27,6 +27,7 @@ import { SectionCard } from '../../common/SectionCard';
 import {
     evaluateEmptyDevicePublishGuard,
     evaluateProviderSwitchRisk,
+    getSyncModelLabel,
     prepareCloudSyncConfigForSwitch,
     type ProviderSwitchAssessment,
 } from '../../../services/syncProviderSwitchGuard';
@@ -300,11 +301,17 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         setPendingSwitchAssessment(null);
     };
 
-    const requestProviderSwitch = async (targetProvider: SyncProvider, modelOverride?: SyncModelType) => {
+    const requestProviderSwitch = async (
+        targetProvider: SyncProvider,
+        modelOverride?: SyncModelType,
+        isModelSwitch: boolean = false
+    ) => {
         const assessment = await evaluateProviderSwitchRisk({
             savedConfig: settings.cloudSyncConfig,
             currentDraftProvider: currentProvider,
             targetProvider,
+            targetModel: modelOverride,
+            isModelSwitch,
         });
 
         if (assessment.requiresConfirmation) {
@@ -341,7 +348,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         if (newProvider === currentProvider && model === currentModel) {
             return;
         }
-        void requestProviderSwitch(newProvider, model);
+        void requestProviderSwitch(newProvider, model, true);
     };
 
     const handleSyncProviderChange = (provider: SyncProvider) => {
@@ -352,7 +359,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         if (provider === currentProvider) {
             return;
         }
-        void requestProviderSwitch(provider);
+        void requestProviderSwitch(provider, undefined, false);
     };
 
     const handleSyncConfigChange = (field: string, value: unknown) => {
@@ -1587,12 +1594,26 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                             </div>
                             <div>
                                 <h3 className="text-base font-bold text-amber-950">
-                                    Konfirmasi Pindah Penyedia Sinkronisasi
+                                    {pendingSwitchAssessment.isModelLevelSwitch
+                                        ? 'Konfirmasi Pindah Model Sinkronisasi'
+                                        : 'Konfirmasi Pindah Penyedia Sinkronisasi'}
                                 </h3>
                                 <p className="text-xs text-amber-900 mt-0.5">
-                                    <strong>{getSyncProviderLabel(pendingSwitchAssessment.fromProvider)}</strong>
-                                    {' '}→{' '}
-                                    <strong>{getSyncProviderLabel(pendingSwitchAssessment.toProvider)}</strong>
+                                    {pendingSwitchAssessment.isModelLevelSwitch ? (
+                                        <>
+                                            <strong>
+                                                {getSyncModelLabel(getSyncModelForProvider(pendingSwitchAssessment.fromProvider))}
+                                            </strong>{' '}
+                                            ({getSyncProviderLabel(pendingSwitchAssessment.fromProvider)}) →{' '}
+                                            <strong>{getSyncModelLabel(pendingSwitchAssessment.targetModel)}</strong>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <strong>{getSyncProviderLabel(pendingSwitchAssessment.fromProvider)}</strong>
+                                            {' '}→{' '}
+                                            <strong>{getSyncProviderLabel(pendingSwitchAssessment.toProvider)}</strong>
+                                        </>
+                                    )}
                                 </p>
                             </div>
                         </div>
@@ -1662,12 +1683,16 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                                 onClick={() =>
                                     applyConfirmedProviderSwitch(
                                         pendingSwitchAssessment.toProvider,
-                                        getSyncModelForProvider(pendingSwitchAssessment.toProvider)
+                                        pendingSwitchAssessment.isModelLevelSwitch
+                                            ? pendingSwitchAssessment.targetModel
+                                            : getSyncModelForProvider(pendingSwitchAssessment.toProvider)
                                     )
                                 }
                                 className="px-4 py-2 bg-teal-600 hover:bg-teal-700 rounded-xl text-xs font-bold text-white shadow-sm transition-colors"
                             >
-                                Lanjutkan Pindah ke {getSyncProviderLabel(pendingSwitchAssessment.toProvider)}
+                                {pendingSwitchAssessment.isModelLevelSwitch
+                                    ? `Lanjutkan Pindah ke ${getSyncModelLabel(pendingSwitchAssessment.targetModel)}`
+                                    : `Lanjutkan Pindah ke ${getSyncProviderLabel(pendingSwitchAssessment.toProvider)}`}
                             </button>
                         </div>
                     </div>

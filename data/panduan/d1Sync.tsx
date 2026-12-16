@@ -71,8 +71,15 @@ export const d1Panduan: PanduanSectionData = {
                         <li>
                             <strong>Pasang Binding &amp; Secret:</strong>
                             <ul className="list-disc pl-4 mt-1 space-y-1 text-gray-600">
-                                <li>Di <strong>Settings &gt; Bindings</strong>, tambahkan <strong>D1 database binding</strong> dengan variable name persis <code>DB</code>.</li>
-                                <li>Di <strong>Settings &gt; Variables and Secrets</strong>, tambahkan Secret terenkripsi bernama <code>OWNER_KEY</code> (minimal 24 karakter acak panjang).</li>
+                                <li>
+                                    Di <strong>Settings &gt; Bindings</strong> (bukan <em>Variables and Secrets</em>), klik <strong>+ Add</strong> &rarr; pilih <strong>D1 database</strong>: isi <strong>Variable name</strong> persis <code>DB</code> (huruf kapital semua, bukan nama databasenya), lalu pilih database D1 Anda di dropdown <strong>D1 database</strong>.
+                                </li>
+                                <li>
+                                    Di <strong>Settings &gt; Variables and Secrets</strong>, tambahkan Secret terenkripsi bernama <code>OWNER_KEY</code> (minimal 24 karakter acak panjang).
+                                </li>
+                                <li>
+                                    Pastikan perubahan Binding &amp; Secret sudah di-<strong>Deploy / Save</strong> pada environment <strong>Production</strong> Worker yang URL-nya Anda tempel di eSantri.
+                                </li>
                                 <li>(Opsional) Tambahkan Rate Limiting binding bernama <code>RATE_LIMITER</code> dan secret/var <code>ALLOWED_ORIGINS</code> bila ingin membatasi domain.</li>
                             </ul>
                         </li>

@@ -804,11 +804,12 @@ export const downloadAndMergeMaster = async (
                         const localSettings = await database.settings.toArray();
                         if (localSettings.length > 0) {
                             const lSettings = localSettings[0];
-                            if (getTime(mSettings.lastModified) >= getTime(lSettings.lastModified)) {
-                                const { id: _, ...rest } = mSettings;
-                                const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
-                                await database.settings.update(lSettings.id!, mergedSettings);
-                            }
+                            const { id: _, ...rest } = mSettings;
+                            const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
+                            await database.settings.update(lSettings.id!, {
+                                ...mergedSettings,
+                                lastModified: Math.max(getTime(mSettings.lastModified || 0), getTime(lSettings.lastModified || 0)) + 1,
+                            });
                         } else {
                             await database.settings.add(mSettings);
                         }

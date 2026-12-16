@@ -1,5 +1,5 @@
 import { db, ESantriDatabase } from '../db';
-import type { CloudSyncConfig, SyncProvider } from '../types';
+import type { CloudSyncConfig, SyncModelType, SyncProvider } from '../types';
 import { getPendingRecordOpsCount } from './recordStoreSync';
 import {
     getSyncModelForProvider,
@@ -7,6 +7,12 @@ import {
     isHubSpokeProvider,
 } from './syncProviderRegistry';
 import { getPendingChangesCount } from './syncService';
+
+export const getSyncModelLabel = (model?: SyncModelType | null): string => {
+    if (model === 'realtime') return 'Mode Real-Time';
+    if (model === 'hub_spoke') return 'Mode Hub & Spoke';
+    return 'Offline Mandiri';
+};
 
 export interface LocalSyncDatasetSummary {
     santri: number;
@@ -27,6 +33,8 @@ export interface ProviderSwitchAssessment {
     requiresConfirmation: boolean;
     fromProvider: SyncProvider;
     toProvider: SyncProvider;
+    targetModel: SyncModelType;
+    isModelLevelSwitch: boolean;
     isSwitchingActiveProvider: boolean;
     isModelChange: boolean;
     pendingChangesCount: number;
@@ -109,6 +117,8 @@ export const evaluateProviderSwitchRisk = async (params: {
     savedConfig: CloudSyncConfig | undefined;
     currentDraftProvider?: SyncProvider;
     targetProvider: SyncProvider;
+    targetModel?: SyncModelType;
+    isModelSwitch?: boolean;
     database?: ESantriDatabase;
     storage?: Storage;
 }): Promise<ProviderSwitchAssessment> => {
@@ -124,17 +134,21 @@ export const evaluateProviderSwitchRisk = async (params: {
     ]);
 
     const fromModel = getSyncModelForProvider(effectiveFromProvider);
-    const toModel = getSyncModelForProvider(toProvider);
+    const toModel = params.targetModel ?? getSyncModelForProvider(toProvider);
+    const isModelLevelSwitch = Boolean(params.isModelSwitch);
     const isSwitchingActiveProvider =
         effectiveFromProvider !== 'none' && effectiveFromProvider !== toProvider;
     const isModelChange = fromModel !== toModel;
+    const destinationLabel = isModelLevelSwitch
+        ? getSyncModelLabel(toModel)
+        : getSyncProviderLabel(toProvider);
 
     const warnings: string[] = [];
     const recommendedSteps: string[] = [];
 
     if (pending.count > 0) {
         warnings.push(
-            `Ada ${pending.count} perubahan lokal yang belum terkirim ke ${getSyncProviderLabel(effectiveFromProvider)}. Jika berpindah penyedia sekarang, antrean tersebut tidak otomatis terkirim ke ${getSyncProviderLabel(toProvider)}.`
+            `Ada ${pending.count} perubahan lokal yang belum terkirim ke ${getSyncProviderLabel(effectiveFromProvider)}. Jika berpindah sekarang, antrean tersebut tidak otomatis terkirim ke ${destinationLabel}.`
         );
         recommendedSteps.push(
             `Disarankan tekan Batal lalu selesaikan "Setor / Kirim Perubahan" di ${getSyncProviderLabel(effectiveFromProvider)} lebih dahulu.`
@@ -143,23 +157,29 @@ export const evaluateProviderSwitchRisk = async (params: {
 
     if (isSwitchingActiveProvider) {
         warnings.push(
-            `Berpindah dari ${getSyncProviderLabel(effectiveFromProvider)} ke ${getSyncProviderLabel(toProvider)} tidak menghapus database lokal Anda, namun baseline/kursor sinkronisasi penyedia lama akan diisolasi dan token/watermark master direset agar tidak memicu konflik versi palsu.`
+            `Berpindah dari ${getSyncProviderLabel(effectiveFromProvider)} ke ${destinationLabel} tidak menghapus database lokal Anda, namun baseline/kursor sinkronisasi penyedia lama akan diisolasi dan token/watermark master direset agar tidak memicu konflik versi palsu.`
+        );
+    }
+
+    if (isModelLevelSwitch && toModel !== 'none') {
+        recommendedSteps.push(
+            `Setelah melanjutkan ke ${destinationLabel}, pilih penyedia layanan cloud yang akan digunakan pondok lalu lengkapi konfigurasinya.`
         );
     }
 
     if (localDataset.isEmpty && toProvider !== 'none') {
         warnings.push(
-            `Perangkat ini masih KOSONG (0 data santri/transaksi). Setelah tersambung ke ${getSyncProviderLabel(toProvider)}, wajib tarik data terlebih dahulu dan JANGAN unggah dari perangkat kosong ini.`
+            `Perangkat ini masih KOSONG (0 data santri/transaksi). Setelah tersambung ke ${destinationLabel}, wajib tarik data terlebih dahulu dan JANGAN unggah dari perangkat kosong ini.`
         );
         recommendedSteps.push(
-            `Setelah menyimpan pengaturan ${getSyncProviderLabel(toProvider)}, jalankan "Tarik Data / Ambil Master" lebih dulu.`
+            `Setelah menyimpan pengaturan di ${destinationLabel}, jalankan "Tarik Data / Ambil Master" lebih dulu.`
         );
     } else if (!localDataset.isEmpty && isSwitchingActiveProvider && toProvider !== 'none') {
         recommendedSteps.push(
-            `Tersedia ${localDataset.activeCoreCount.toLocaleString('id-ID')} catatan inti lokal. Jika ${getSyncProviderLabel(toProvider)} merupakan backend baru yang masih kosong, klik "Unggah Semua / Publikasikan Master" secara eksplisit setelah koneksi berhasil.`
+            `Tersedia ${localDataset.activeCoreCount.toLocaleString('id-ID')} catatan inti lokal. Jika backend tujuan pada ${destinationLabel} masih kosong, klik "Unggah Semua / Publikasikan Master" secara eksplisit setelah koneksi berhasil.`
         );
         recommendedSteps.push(
-            `Jika ${getSyncProviderLabel(toProvider)} sudah berisi data terbaru dari perangkat lain, tarik data lebih dulu sebelum mengunggah.`
+            `Jika backend tujuan pada ${destinationLabel} sudah berisi data terbaru dari perangkat lain, tarik data lebih dulu sebelum mengunggah.`
         );
     }
 
@@ -170,6 +190,8 @@ export const evaluateProviderSwitchRisk = async (params: {
         requiresConfirmation,
         fromProvider: effectiveFromProvider,
         toProvider,
+        targetModel: toModel,
+        isModelLevelSwitch,
         isSwitchingActiveProvider,
         isModelChange,
         pendingChangesCount: pending.count,

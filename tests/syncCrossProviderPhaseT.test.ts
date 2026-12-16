@@ -307,4 +307,29 @@ describe('Fase T — Lintas Penyedia (Registry, Status Seragam, Switch Guard & E
         expect(assessment.pendingChangesCount).toBe(1);
         expect(assessment.warnings.some((w) => w.includes('Dropbox Cloud'))).toBe(true);
     });
+
+    it('T3e: Pindah model dari Hub & Spoke ke Mode Real-Time bersifat general tanpa berpusat pada 1 provider', async () => {
+        const dropboxCfg: CloudSyncConfig = {
+            ...initialSettings.cloudSyncConfig,
+            provider: 'dropbox',
+            syncModel: 'hub_spoke',
+        };
+        await testDb.santri.put(makeSampleSantri(601, 5000, false));
+
+        const assessment = await evaluateProviderSwitchRisk({
+            savedConfig: dropboxCfg,
+            targetProvider: 'firebase',
+            targetModel: 'realtime',
+            isModelSwitch: true,
+            database: testDb,
+            storage,
+        });
+
+        expect(assessment.requiresConfirmation).toBe(true);
+        expect(assessment.isModelLevelSwitch).toBe(true);
+        expect(assessment.targetModel).toBe('realtime');
+        expect(assessment.warnings.join(' ')).toContain('Mode Real-Time');
+        expect(assessment.warnings.join(' ')).not.toContain('Firebase Firestore (Google)');
+        expect(assessment.recommendedSteps.join(' ')).not.toContain('Firebase Firestore (Google)');
+    });
 });

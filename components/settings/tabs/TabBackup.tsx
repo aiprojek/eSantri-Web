@@ -27,6 +27,7 @@ import { buildStandardExportFileName } from '../../../utils/exportFileName';
 import { mergePortalConfig } from '../../../services/portalGasService';
 import { setAuditSyncMute } from '../../../services/logService';
 import { sanitizeRestoredBackupTableRows } from '../../../utils/sanitizeBackup';
+import { loadSyncService } from '../../../utils/lazyCloudServices';
 
 interface TabBackupProps {
     localSettings: PondokSettings;
@@ -565,10 +566,17 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
         if (!file) return;
 
         const reader = new FileReader();
-        reader.onload = (e) => {
+        reader.onload = async (e) => {
             try {
-                const jsonString = e.target?.result as string;
-                const data = JSON.parse(jsonString);
+                const arrayBuffer = e.target?.result as ArrayBuffer;
+                let data: any = null;
+                try {
+                    const jsonString = new TextDecoder().decode(arrayBuffer);
+                    data = JSON.parse(jsonString);
+                } catch {
+                    const { decodeSyncPayload } = await loadSyncService();
+                    data = await decodeSyncPayload(arrayBuffer, { rejectPlaintext: false });
+                }
 
                 if (isEncryptedBackupEnvelope(data)) {
                     setPendingEncryptedEnvelope(data);
@@ -579,7 +587,7 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                 proceedWithParsedBackup(data);
             } catch (parseError) {
                 console.error('Failed to parse backup file:', parseError);
-                showToast('Gagal membaca file cadangan. Pastikan file tersebut adalah file JSON yang valid dari eSantri.', 'error');
+                showToast('Gagal membaca file cadangan atau master cloud. Pastikan file berasal dari eSantri.', 'error');
             } finally {
                 if (restoreInputRef.current) {
                     restoreInputRef.current.value = '';
@@ -595,7 +603,7 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
             }
         };
 
-        reader.readAsText(file);
+        reader.readAsArrayBuffer(file);
     };
 
     const handleExportBerkasZip = async () => {
@@ -832,8 +840,8 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                             </div>
                         </div>
                         <div>
-                            <input type="file" accept=".json" onChange={handleRestoreHandler} ref={restoreInputRef} id="restore-input" className="hidden" />
-                            <label htmlFor="restore-input" className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-green-700 sm:w-auto"><i className="bi bi-upload"></i><span>Pilih File Cadangan (.JSON)</span></label>
+                            <input type="file" accept=".json,.jsonl,.*" onChange={handleRestoreHandler} ref={restoreInputRef} id="restore-input" className="hidden" />
+                            <label htmlFor="restore-input" className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-green-700 sm:w-auto"><i className="bi bi-upload"></i><span>Pilih File Cadangan / Master Cloud (.JSON)</span></label>
                         </div>
                     </div>
                 </div>

@@ -267,6 +267,8 @@ async function postTelemetryPayload(
   payload: Record<string, unknown>
 ): Promise<TelemetryResult> {
   return withSuppressedErrorCapture(async () => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -275,6 +277,7 @@ async function postTelemetryPayload(
         },
         body: JSON.stringify(payload),
         keepalive: true,
+        ...(controller ? { signal: controller.signal } : {}),
       });
 
       const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
@@ -312,12 +315,21 @@ async function postTelemetryPayload(
         data: parsed,
       };
     } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return {
+          ok: false,
+          errorCode: 'timeout',
+          errorMessage: 'Permintaan ke server melebihi batas waktu (15 detik). Silakan gunakan tombol WhatsApp atau coba lagi.',
+        };
+      }
       const msg = cleanTextField(err?.message || 'Koneksi ke server gagal', 180);
       return {
         ok: false,
         errorCode: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'network_error',
         errorMessage: msg || 'Gagal menghubungi server telemetri.',
       };
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   });
 }

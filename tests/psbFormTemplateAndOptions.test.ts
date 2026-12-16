@@ -9,6 +9,7 @@ import {
     syncActivePsbTemplateInConfig,
 } from '../components/psb/utils/psbUtils';
 import { CustomFieldEditor } from '../components/psb/common/CustomFieldEditor';
+import { buildPsbStandaloneCloudHelperJs } from '../services/psbCloudService';
 import { sanitizePsbTemplateForPublic } from '../utils/secretSanitizer';
 import type { PsbConfig, PsbCustomField, PsbFormTemplate } from '../types';
 
@@ -122,5 +123,25 @@ describe('PSB Form Builder: per-template deadline, admin WA, and choice options'
         expect(html).toContain('value="Tahfizh 30 Juz, Gratis Asrama"');
         expect(html).toContain('value="Reguler, Non-Asrama"');
         expect(html).not.toContain('pisahkan dengan tanda koma');
+    });
+
+    it('buildPsbStandaloneCloudHelperJs produces syntax-valid JS with timeout & escaped regex across all cloud providers', () => {
+        for (const provider of ['gas', 'supabase', 'cloudflare_d1', 'cloudflare_r2'] as const) {
+            const js = buildPsbStandaloneCloudHelperJs({
+                provider,
+                endpointObfuscatedExpr: '"https://example.supabase.co"',
+                apiKey: 'sb_publishable_demo',
+                publicKey: 'pub_demo',
+                sheetName: 'Pendaftar Baru',
+                fieldLabelMapJson: '{}',
+                e2eePublicKey: 'AAAA',
+                e2eeKeyId: 'kid_demo',
+            });
+            expect(() => new Function(js)).not.toThrow();
+            expect(js).toContain('/\\/rest\\/v1\\//i.test(_SEC_TARGET_EP)');
+            expect(js).not.toContain('//rest/v1//i.test');
+            expect(js).toContain('psbFetchWithTimeout');
+            expect(js).toContain('AbortController');
+        }
     });
 });

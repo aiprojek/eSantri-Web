@@ -926,16 +926,41 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
              submitScript = `<script>
 ${waE2eeHelperJs}
+function setWaValidationBanner(msg){
+    const banner = document.getElementById('psb-validation-banner');
+    if(!banner) return;
+    if(msg){
+        banner.textContent = msg;
+        banner.style.display = 'block';
+    }else{
+        banner.textContent = '';
+        banner.style.display = 'none';
+    }
+}
 async function submitForm(){
     const form=document.getElementById('psbForm');
+    setWaValidationBanner('');
     if(!form.checkValidity()){
+        const firstInvalid=form.querySelector(':invalid');
+        let fieldName='';
+        if(firstInvalid){
+            const container=firstInvalid.closest('div');
+            const lblEl=container?container.querySelector('label'):null;
+            fieldName=(lblEl&&lblEl.textContent?lblEl.textContent:(firstInvalid.getAttribute('name')||'')).replace(/\\*/g,'').trim();
+            try{firstInvalid.scrollIntoView({behavior:'smooth',block:'center'});}catch(e){}
+            try{firstInvalid.focus({preventScroll:true});}catch(e){}
+        }
+        setWaValidationBanner(fieldName?('Mohon lengkapi atau periksa kembali kolom wajib: '+fieldName):'Mohon lengkapi seluruh kolom bertanda wajib (*) sebelum mengirim formulir.');
         form.reportValidity();
         return;
     }
     const reqGroups=form.querySelectorAll('[data-required-checkbox-group="true"]');
     for(let i=0;i<reqGroups.length;i++){
         if(reqGroups[i].querySelectorAll('input[type="checkbox"]:checked').length===0){
-            alert('Harap pilih minimal satu opsi pada: '+(reqGroups[i].getAttribute('data-group-label')||'Pilihan wajib'));
+            const grpLbl=reqGroups[i].getAttribute('data-group-label')||'Pilihan wajib';
+            setWaValidationBanner('Harap pilih minimal satu opsi pada: '+grpLbl);
+            try{reqGroups[i].scrollIntoView({behavior:'smooth',block:'center'});}catch(e){}
+            alert('Harap pilih minimal satu opsi pada: '+grpLbl);
             return;
         }
     }
@@ -946,6 +971,13 @@ async function submitForm(){
         const noBracket=rawKey.replace(/\\[\\]$/,'');
         if(FIELD_LABEL_MAP[noBracket]) return FIELD_LABEL_MAP[noBracket];
         return rawKey.replace(/^custom_/,'').replace(/\\[\\]$/,'');
+    }
+
+    const submitBtn=document.getElementById('submit-btn');
+    const origBtnHtml=submitBtn?submitBtn.innerHTML:'';
+    if(submitBtn){
+        submitBtn.disabled=true;
+        submitBtn.innerHTML='<span class="inline-block animate-spin mr-2">↻</span> Menyiapkan Pesan Pendaftaran...';
     }
 
     try {
@@ -1006,7 +1038,14 @@ async function submitForm(){
             modal.classList.add('flex');
         }
     } catch (err) {
-        alert("Gagal menyiapkan pesan pendaftaran: " + (err && err.message ? err.message : "Error"));
+        const msg = "Gagal menyiapkan pesan pendaftaran: " + (err && err.message ? err.message : "Error");
+        setWaValidationBanner(msg);
+        alert(msg);
+    } finally {
+        if(submitBtn){
+            submitBtn.disabled=false;
+            submitBtn.innerHTML=origBtnHtml;
+        }
     }
 }
 function closeWaModal(){
@@ -1712,7 +1751,7 @@ function finishHybridSubmit(){
     </style>
 </head>
 <body class="${bodyClass}">
-<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Koneksi Aman (HTTPS) Diperlukan</p><p class="mt-0.5 leading-relaxed">Fitur keamanan pengiriman data (E2EE) tidak aktif karena halaman tidak dibuka melalui tautan <strong>HTTPS</strong> resmi. Silakan buka ulang melalui tautan formulir resmi panitia.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${escapePsbHtml(jenjangName)}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="bi bi-send-fill text-xl"></i> Kirim Formulir</button>${buttonSubtext ? `<p class="text-xs text-center text-emerald-700 mt-2 flex items-center justify-center gap-1 font-medium"><i class="bi bi-shield-lock-fill"></i> ${buttonSubtext}</p>` : ''}</div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${psbYearDisplay}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
+<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<noscript><div class="no-print mb-5 bg-rose-50 border border-rose-300 text-rose-900 rounded-lg p-3.5 text-xs"><strong>JavaScript Tidak Aktif:</strong> Jika membuka file formulir lewat penampil dokumen WhatsApp/File Manager, silakan buka melalui aplikasi browser (<strong>Google Chrome / Safari</strong>) agar tombol Kirim Formulir berfungsi.</div></noscript><div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Koneksi Aman (HTTPS) Diperlukan</p><p class="mt-0.5 leading-relaxed">Fitur keamanan pengiriman data (E2EE) tidak aktif karena halaman tidak dibuka melalui tautan <strong>HTTPS</strong> resmi. Silakan buka ulang melalui tautan formulir resmi panitia.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${escapePsbHtml(jenjangName)}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><div id="psb-validation-banner" role="alert" style="display:none;" class="rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"></div><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="bi bi-send-fill text-xl"></i> Kirim Formulir</button>${buttonSubtext ? `<p class="text-xs text-center text-emerald-700 mt-2 flex items-center justify-center gap-1 font-medium"><i class="bi bi-shield-lock-fill"></i> ${buttonSubtext}</p>` : ''}</div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${psbYearDisplay}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
 function insertMd(elemId, before, after) {
     after = after || '';
     var el = document.getElementById(elemId);

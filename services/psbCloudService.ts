@@ -1648,8 +1648,35 @@ function psbMakeFileName(regNo, nama, jenisBerkas, ext){
     return cleanExt ? (base + '.' + cleanExt) : base;
 }
 
+function setPsbValidationBanner(msg){
+    const banner = document.getElementById('psb-validation-banner');
+    if(!banner) return;
+    if(msg){
+        banner.textContent = msg;
+        banner.style.display = 'block';
+    }else{
+        banner.textContent = '';
+        banner.style.display = 'none';
+    }
+}
+
 function validatePsbForm(form){
+    setPsbValidationBanner('');
     if(!form.checkValidity()){
+        const firstInvalid = form.querySelector(':invalid');
+        let fieldName = '';
+        if(firstInvalid){
+            const container = firstInvalid.closest('div');
+            const lblEl = container ? container.querySelector('label') : null;
+            fieldName = (lblEl && lblEl.textContent ? lblEl.textContent : (firstInvalid.getAttribute('name') || '')).replace(/\\*/g, '').trim();
+            try{
+                firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }catch(e){}
+            try{
+                firstInvalid.focus({ preventScroll: true });
+            }catch(e){}
+        }
+        setPsbValidationBanner(fieldName ? ('Mohon lengkapi atau periksa kembali kolom wajib: ' + fieldName) : 'Mohon lengkapi seluruh kolom bertanda wajib (*) sebelum mengirim formulir.');
         form.reportValidity();
         return false;
     }
@@ -1660,6 +1687,8 @@ function validatePsbForm(form){
         const checked = grp.querySelectorAll('input[type="checkbox"]:checked');
         if(checked.length === 0){
             const lbl = grp.getAttribute('data-group-label') || 'Pilihan wajib';
+            setPsbValidationBanner('Harap pilih minimal satu opsi pada: ' + lbl);
+            try{ grp.scrollIntoView({ behavior: 'smooth', block: 'center' }); }catch(e){}
             alert('Harap pilih minimal satu opsi pada: ' + lbl);
             const firstCb = grp.querySelector('input[type="checkbox"]');
             if(firstCb) firstCb.focus();
@@ -1667,6 +1696,30 @@ function validatePsbForm(form){
         }
     }
     return true;
+}
+
+async function psbFetchWithTimeout(url, fetchOpts, timeoutMs){
+    const limit = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 35000;
+    if(typeof AbortController === 'undefined'){
+        return fetch(url, fetchOpts);
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(function(){
+        try{ ctrl.abort(); }catch(e){}
+    }, limit);
+    try{
+        const opts = Object.assign({}, fetchOpts || {}, { signal: ctrl.signal });
+        return await fetch(url, opts);
+    }catch(err){
+        if(err && err.name === 'AbortError'){
+            const timeoutErr = new Error('Koneksi ke server melebihi batas waktu (' + Math.round(limit / 1000) + ' detik). Periksa jaringan internet atau coba kirim ulang.');
+            timeoutErr.isTimeout = true;
+            throw timeoutErr;
+        }
+        throw err;
+    }finally{
+        clearTimeout(timer);
+    }
 }
 
 function readFileAsBase64Obj(file, fieldLabel){
@@ -1727,11 +1780,11 @@ async function uploadFileToSupabaseStorage(baseUrl, bucketName, file, targetKey,
         'Content-Type': resolvedMime
     });
 
-    const res = await fetch(uploadUrl, {
+    const res = await psbFetchWithTimeout(uploadUrl, {
         method: 'POST',
         headers: headers,
         body: file
-    });
+    }, 30000);
     if(!res.ok){
         const errText = await res.text().catch(() => '');
         throw new Error('Gagal unggah berkas "' + (fieldLabel || file.name) + '" ke Supabase Storage (HTTP ' + res.status + ')' + (errText ? ': ' + errText.slice(0, 100) : ''));
@@ -1814,7 +1867,7 @@ async function compressPsbImageFileIfNeeded(file, maxDimension, quality){
         });
 
         if(blob && blob.size > 0 && blob.size < file.size){
-            const cleanName = (file.name || 'foto.jpg').replace(/\.[^.]+$/, '') + '.jpg';
+            const cleanName = (file.name || 'foto.jpg').replace(/\\.[^.]+$/, '') + '.jpg';
             return new File([blob], cleanName, { type: 'image/jpeg', lastModified: Date.now() });
         }
     } catch(err) {
@@ -1915,7 +1968,7 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
     if(PSB_CLOUD_PROVIDER === 'supabase'){
         const sbBase = getSupabaseBaseFromEndpoint(_SEC_TARGET_EP);
         if(!sbBase) throw new Error('URL Supabase tidak valid.');
-        const restUrl = /\/rest\/v1\//i.test(_SEC_TARGET_EP) ? _SEC_TARGET_EP : (sbBase + '/rest/v1/psb_submissions');
+        const restUrl = /\\/rest\\/v1\\//i.test(_SEC_TARGET_EP) ? _SEC_TARGET_EP : (sbBase + '/rest/v1/psb_submissions');
 
         for(let i = 0; i < pendingFiles.length; i++){
             const pf = pendingFiles[i];
@@ -1952,11 +2005,11 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
             created_at: wireData.tanggalDaftar
         };
 
-        const res = await fetch(restUrl, {
+        const res = await psbFetchWithTimeout(restUrl, {
             method: 'POST',
             headers: headers,
             body: JSON.stringify(rowPayload)
-        });
+        }, 25000);
         if(!res.ok){
             const errTxt = await res.text().catch(() => '');
             throw new Error('Gagal menyimpan ke Supabase (HTTP ' + res.status + ')' + (errTxt ? ': ' + errTxt.slice(0, 120) : ''));
@@ -1984,11 +2037,12 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
         wireData.action = 'submit';
         wireData.publicKey = _SEC_API_KEY;
         try{
-            const res = await fetch(_SEC_TARGET_EP, {
+            const gasTimeout = pendingFiles.length > 0 ? 50000 : 30000;
+            const res = await psbFetchWithTimeout(_SEC_TARGET_EP, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify(wireData)
-            });
+            }, gasTimeout);
             if(res && res.type !== 'opaque'){
                 if(!res.ok) throw new Error('HTTP ' + res.status);
                 const txt = await res.text().catch(() => '');
@@ -2005,14 +2059,14 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
             }
             return { success: true, data: data };
         }catch(fetchErr){
-            // Hanya fallback no-cors jika terkena CORS preflight/redirect pada WebView lama
-            if(fetchErr && fetchErr.name === 'TypeError'){
-                await fetch(_SEC_TARGET_EP, {
+            // Hanya fallback no-cors jika terkena CORS preflight/redirect pada WebView lama (bukan saat timeout)
+            if(fetchErr && !fetchErr.isTimeout && fetchErr.name === 'TypeError'){
+                await psbFetchWithTimeout(_SEC_TARGET_EP, {
                     method: 'POST',
                     mode: 'no-cors',
                     headers: { 'Content-Type': 'text/plain' },
                     body: JSON.stringify(wireData)
-                });
+                }, 30000);
                 return { success: true, data: data };
             }
             throw fetchErr;
@@ -2043,11 +2097,11 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
         workerHeaders['X-API-Key'] = _SEC_API_KEY;
         workerHeaders['Authorization'] = 'Bearer ' + _SEC_API_KEY;
     }
-    const res = await fetch(_SEC_TARGET_EP, {
+    const res = await psbFetchWithTimeout(_SEC_TARGET_EP, {
         method: 'POST',
         headers: workerHeaders,
         body: multipart
-    });
+    }, pendingFiles.length > 0 ? 45000 : 25000);
     if(!res.ok){
         const errBody = await res.json().catch(() => null);
         throw new Error((errBody && (errBody.error || errBody.message)) || ('Gagal mengirim ke server (HTTP ' + res.status + ')'));

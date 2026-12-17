@@ -57,6 +57,28 @@ export const hashString = async (message: string): Promise<string> => {
 export const isModernSecretHash = (storedHash?: string): boolean =>
     Boolean(storedHash && storedHash.startsWith(`${PBKDF2_PREFIX}$`));
 
+/**
+ * Verifies that a stored secret hash is a well-formed salted PBKDF2-SHA256 hash
+ * meeting minimum iteration thresholds before allowing it in external cloud sync
+ * without an outer E2EE layer.
+ */
+export const isStrongSyncableSecretHash = (storedHash?: unknown): storedHash is string => {
+    if (typeof storedHash !== 'string' || !storedHash.startsWith(`${PBKDF2_PREFIX}$`)) {
+        return false;
+    }
+    const parts = storedHash.split('$');
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    if (
+        !Number.isSafeInteger(iterations) ||
+        iterations < MIN_PBKDF2_ITERATIONS ||
+        iterations > MAX_PBKDF2_ITERATIONS
+    ) {
+        return false;
+    }
+    return parts[2].length >= 16 && parts[3].length >= 32;
+};
+
 export const hashSecret = async (secret: string): Promise<string> => {
     if (!secret) return '';
     const salt = new Uint8Array(PBKDF2_SALT_BYTES);
@@ -178,18 +200,36 @@ export const generateRecoveryKey = (): string => {
 export const sanitizeUserForExternalSync = <T extends Record<string, any>>(
     user: T,
     e2eeSyncEnabled: boolean
-): Omit<T, 'securityAnswerHash' | 'recoveryKeyHash'> & { passwordHash?: string } => {
+): Omit<T, 'securityAnswerHash' | 'recoveryKeyHash' | 'passwordHash'> & {
+    passwordHash?: string;
+    recoveryKeyHash?: string;
+    securityAnswerHash?: string;
+} => {
     if (!user || typeof user !== 'object') return user;
     const {
-        securityAnswerHash: _sa,
-        recoveryKeyHash: _rk,
+        securityAnswerHash,
+        recoveryKeyHash,
         passwordHash,
         ...rest
     } = user as any;
-    if (e2eeSyncEnabled && passwordHash) {
-        return { ...rest, passwordHash };
+
+    if (e2eeSyncEnabled) {
+        return {
+            ...rest,
+            ...(passwordHash ? { passwordHash } : {}),
+            ...(recoveryKeyHash ? { recoveryKeyHash } : {}),
+            ...(securityAnswerHash ? { securityAnswerHash } : {}),
+        };
     }
-    return rest;
+
+    // Without outer E2EE, allow only strong salted PBKDF2-SHA256 hashes for login password
+    // and high-entropy CSPRNG recovery key; always strip low-entropy security answers and
+    // legacy unsalted SHA-256 hashes.
+    return {
+        ...rest,
+        ...(isStrongSyncableSecretHash(passwordHash) ? { passwordHash } : {}),
+        ...(isStrongSyncableSecretHash(recoveryKeyHash) ? { recoveryKeyHash } : {}),
+    };
 };
 
 export const mergeSyncedUserCredentials = <T extends Record<string, any>>(

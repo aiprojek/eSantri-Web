@@ -1569,10 +1569,16 @@ export const downloadAllFromFirebase = async (tenantId: string) => {
                     }
                 }
                 const localUserById = new Map(localUsers.map((u) => [u.id, u]));
-                const filteredItems = decryptedUsers.filter((user) => !user.isDefaultAdmin || !localUsers.some((localUser) => localUser.isDefaultAdmin));
+                const localUserByUsername = new Map(localUsers.map((u) => [String(u.username || '').toLowerCase(), u]));
+                const filteredItems = decryptedUsers.filter(
+                    (user) => !user.isDefaultAdmin || roleDetails.role === 'owner' || !localUsers.some((localUser) => localUser.isDefaultAdmin)
+                );
                 const normalizedUsers = filteredItems.map((user) => {
                     const migrated = migrateUserPermissions(user as any).user;
-                    return mergeSyncedUserCredentials(migrated, localUserById.get(migrated.id));
+                    const localMatch =
+                        localUserById.get(migrated.id) ||
+                        localUserByUsername.get(String(migrated.username || '').toLowerCase());
+                    return mergeSyncedUserCredentials(migrated, localMatch);
                 });
                 if (normalizedUsers.length > 0) {
                     await db.users.bulkPut(normalizedUsers);

@@ -7,6 +7,7 @@ import {
 import { mergeSettingsPreservingLocalSecrets } from './secretSanitizer';
 import { sanitizePendaftar, sanitizeTextForStorage } from './sanitizePendaftar';
 import { SAFE_IMG, isSafeHttpUrl } from './safePreview';
+import { compactAuditLogRow, isAuditLogRowOversized } from './auditLogCompact';
 
 const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -232,6 +233,13 @@ export function sanitizeRestoredBackupTableRows(
                 );
             }
             return cleanedSetting;
+        });
+    }
+
+    if (tableKey === 'auditLogs') {
+        return validObjects.map((row) => {
+            const rec = row as Record<string, any>;
+            return isAuditLogRowOversized(rec) ? compactAuditLogRow(rec) : row;
         });
     }
 

@@ -59,6 +59,50 @@ export interface StoredAuthSession {
 
 export const AUTH_STORAGE_KEY = 'eSantriCurrentUser';
 const AUTH_SESSION_VERSION = 2;
+export const PENDING_INITIAL_CLOUD_SYNC_KEY = 'esantri_pending_initial_cloud_sync';
+
+// In-memory only (starts false on every page load) so an unauthenticated visitor on LoginScreen
+// can never forge it via storage. Prevents TabCloud from unmounting mid-pairing when incoming
+// settings flip `multiUserMode` from false to true before master data finishes downloading.
+let pairingAuthDeferralActive = false;
+const pairingDeferralListeners = new Set<() => void>();
+
+export const setPairingAuthDeferral = (active: boolean) => {
+    const next = Boolean(active);
+    if (pairingAuthDeferralActive === next) return;
+    pairingAuthDeferralActive = next;
+    pairingDeferralListeners.forEach((listener) => {
+        try {
+            listener();
+        } catch {
+            // ignore
+        }
+    });
+};
+
+export const markPendingInitialCloudSync = () => {
+    try {
+        sessionStorage.setItem(PENDING_INITIAL_CLOUD_SYNC_KEY, '1');
+    } catch {
+        // ignore
+    }
+};
+
+export const clearPendingInitialCloudSync = () => {
+    try {
+        sessionStorage.removeItem(PENDING_INITIAL_CLOUD_SYNC_KEY);
+    } catch {
+        // ignore
+    }
+};
+
+export const hasPendingInitialCloudSync = (): boolean => {
+    try {
+        return sessionStorage.getItem(PENDING_INITIAL_CLOUD_SYNC_KEY) === '1';
+    } catch {
+        return false;
+    }
+};
 
 const VALID_FB_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'staff', 'viewer']);
 
@@ -460,6 +504,15 @@ export const resolveSupabaseSessionUser = ({
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [isAuthReady, setIsAuthReady] = useState(false);
+    const [pairingDeferralTick, setPairingDeferralTick] = useState(0);
+
+    useEffect(() => {
+        const listener = () => setPairingDeferralTick((t) => t + 1);
+        pairingDeferralListeners.add(listener);
+        return () => {
+            pairingDeferralListeners.delete(listener);
+        };
+    }, []);
     const [d1VerifyState, setD1VerifyState] = useState<D1VerifyState>({ key: '', status: 'idle' });
     const [supabaseVerifyState, setSupabaseVerifyState] = useState<SupabaseVerifyState>({ key: '', status: 'idle' });
     const [supabaseSessionRev, setSupabaseSessionRev] = useState(0);
@@ -633,6 +686,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         const storedSession = readStoredSession();
         if (!storedSession) {
+            if (pairingAuthDeferralActive) {
+                setCurrentUser(prev => (prev ? prev : null));
+                setIsAuthReady(true);
+                return;
+            }
             setCurrentUser(null);
             setIsAuthReady(true);
             return;
@@ -859,6 +917,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     ? { ...user, permissions: normalizeUserPermissions(user) }
                     : user;
             setCurrentUser(prev => (isSameUserIdentityAndRole(prev, hydratedUser) ? prev : hydratedUser));
+        } else if (pairingAuthDeferralActive) {
+            setCurrentUser(prev => (prev ? prev : null));
         } else {
             localStorage.removeItem(AUTH_STORAGE_KEY);
             setCurrentUser(null);
@@ -888,6 +948,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         settings?.cloudSyncConfig?.supabaseUrl,
         settings?.cloudSyncConfig?.supabasePairedTenantId,
         runtimeRevoked,
+        pairingDeferralTick,
     ]);
 
     const login = useCallback((user: User, options?: LoginOptions) => {

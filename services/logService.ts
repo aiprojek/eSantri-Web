@@ -1,7 +1,15 @@
 import { db } from '../db';
 import { AuditLog } from '../types';
 import { v4 as uuidv4 } from 'uuid';
-import { isAuditSecretKeyName } from '../utils/secretSanitizer';
+import {
+    compactAuditLogRow,
+    compactAuditLogsList,
+    compactAuditSnapshot,
+    isAuditLogRowOversized,
+    prepareAuditLogSnapshots,
+} from '../utils/auditLogCompact';
+
+export { compactAuditLogRow, compactAuditLogsList, compactAuditSnapshot, isAuditLogRowOversized };
 
 let isSyncingMuted = false;
 const recentLogKeys = new Map<string, number>();
@@ -72,69 +80,7 @@ const buildCandidateSnapshot = (obj: any, mods: Record<string, any>) => {
     return next;
 };
 
-const SNAPSHOT_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-/**
- * Sanitizes large binary/base64 strings, secret keys, and special objects from audit snapshots
- * in a single O(N) pass to keep IndexedDB & Cloud sync lightweight.
- */
-const sanitizeSnapshotValue = (val: any, depth: number, seen: WeakSet<object> = new WeakSet()): any => {
-    if (val === null || val === undefined) return val;
-    if (typeof val === 'string') {
-        if (val.length > 500 && /^data:(?:image|application|[a-z]+\/[a-z0-9.+-]+;base64)/i.test(val)) {
-            return '[Data Berkas/Gambar Base64]';
-        }
-        if (val.length > 2000) {
-            return val.substring(0, 2000) + '...[dipotong]';
-        }
-        return val;
-    }
-    if (typeof val !== 'object') return val;
-    if (val instanceof Date) {
-        return Number.isFinite(val.getTime()) ? val.toISOString() : null;
-    }
-    if (val instanceof RegExp) {
-        return val.toString();
-    }
-    if (val instanceof ArrayBuffer || ArrayBuffer.isView(val)) {
-        return '[Data Biner]';
-    }
-    if ((typeof Blob !== 'undefined' && val instanceof Blob) || (typeof File !== 'undefined' && val instanceof File)) {
-        return '[Berkas Biner]';
-    }
-    if (depth > 6) return '[Objek Terlalu Dalam]';
-    if (seen.has(val)) return '[Referensi Melingkar]';
-
-    seen.add(val);
-    try {
-        if (Array.isArray(val)) {
-            const sliced = val.length > 30 ? val.slice(0, 30) : val;
-            const mapped = sliced.map((item) => sanitizeSnapshotValue(item, depth + 1, seen));
-            if (val.length > 30) {
-                mapped.push(`...(${val.length - 30} item lainnya)`);
-            }
-            return mapped;
-        }
-
-        const clone: Record<string, any> = {};
-        for (const [k, v] of Object.entries(val)) {
-            if (SNAPSHOT_PROTO_KEYS.has(k)) continue;
-            if (isAuditSecretKeyName(k) && typeof v === 'string' && v.trim() !== '') {
-                clone[k] = '[REDACTED]';
-            } else {
-                clone[k] = sanitizeSnapshotValue(v, depth + 1, seen);
-            }
-        }
-        return clone;
-    } finally {
-        seen.delete(val);
-    }
-};
-
-const sanitizeSnapshot = (data: any): any => {
-    if (!data || typeof data !== 'object') return data;
-    return sanitizeSnapshotValue(data, 0);
-};
 
 /**
  * Computes a granular diff between two objects.
@@ -200,13 +146,14 @@ export const logActivity = async (
         }
 
         const resolvedUser = resolveActiveUsername(username);
+        const snapshots = prepareAuditLogSnapshots(tableName, operation, oldData, newData);
         const log: AuditLog = {
             id: uuidv4(),
             table_name: tableName,
             operation,
             record_id: recIdStr,
-            old_data: sanitizeSnapshot(oldData),
-            new_data: sanitizeSnapshot(newData),
+            old_data: snapshots.old_data,
+            new_data: snapshots.new_data,
             changed_by: resolvedUser,
             username: resolvedUser,
             created_at: new Date().toISOString(),
@@ -256,8 +203,20 @@ export const pruneOldAuditLogs = async (options: PruneAuditLogsOptions = {}): Pr
             }
         }
 
-        if (deleteIds.size === 0) return 0;
-        await db.auditLogs.bulkDelete(Array.from(deleteIds));
+        if (deleteIds.size > 0) {
+            await db.auditLogs.bulkDelete(Array.from(deleteIds));
+        }
+
+        const oversizedToCompact: AuditLog[] = [];
+        await db.auditLogs.each((log) => {
+            if (log.table_name !== 'whatsapp_logs' && isAuditLogRowOversized(log)) {
+                oversizedToCompact.push(compactAuditLogRow(log));
+            }
+        });
+        for (let i = 0; i < oversizedToCompact.length; i += 50) {
+            await db.auditLogs.bulkPut(oversizedToCompact.slice(i, i + 50));
+        }
+
         return deleteIds.size;
     } catch (error) {
         console.warn('pruneOldAuditLogs failed:', error);
@@ -297,13 +256,14 @@ const enqueueAutoAuditLog = (item: PendingAutoAuditItem) => {
             const recIdStr = entry.resolveRecordId();
             if (!recIdStr) continue;
             if (markAndCheckDuplicate(entry.tableName, recIdStr, entry.operation)) continue;
+            const snapshots = prepareAuditLogSnapshots(entry.tableName, entry.operation, entry.oldData, entry.newData);
             batch.push({
                 id: uuidv4(),
                 table_name: entry.tableName,
                 operation: entry.operation,
                 record_id: recIdStr,
-                old_data: sanitizeSnapshot(entry.oldData),
-                new_data: sanitizeSnapshot(entry.newData),
+                old_data: snapshots.old_data,
+                new_data: snapshots.new_data,
                 changed_by: resolvedUser,
                 username: resolvedUser,
                 created_at: nowIso,

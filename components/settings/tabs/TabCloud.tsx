@@ -1,9 +1,15 @@
 import React, { Suspense, useState, useEffect } from 'react';
-import { AuditLogSyncIntervalMinutes, PondokSettings, SyncProvider, SyncModelType, StorageStats } from '../../../types';
+import { AuditLogSyncIntervalMinutes, CloudSyncConfig, PondokSettings, SyncProvider, SyncModelType, StorageStats } from '../../../types';
 import { useAppContext } from '../../../AppContext';
+import {
+    clearPendingInitialCloudSync,
+    markPendingInitialCloudSync,
+    setPairingAuthDeferral,
+} from '../../../contexts/AuthContext';
 import { db } from '../../../db';
 import { useFirebase } from '../../../contexts/FirebaseContext';
 import type { TenantMemberInfo, TenantMemberRole } from '../../../services/firebasePairingRuntime';
+import type { FullCloudSyncResult } from '../../../services/syncService';
 import { resolveAuditLogSyncIntervalMinutes } from '../../../services/auditLogBatchUtils';
 import { formatBytes } from '../../../utils/formatters';
 import { loadSyncService } from '../../../utils/lazyCloudServices';
@@ -174,6 +180,123 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
         window.addEventListener(CLOCK_SKEW_UPDATED_EVENT, handler);
         return () => window.removeEventListener(CLOCK_SKEW_UPDATED_EVENT, handler);
     }, []);
+
+    useEffect(() => () => setPairingAuthDeferral(false), []);
+
+    const announceFullCloudSyncWarnings = (syncRes: FullCloudSyncResult, provider: SyncProvider) => {
+        const providerLabel = getSyncProviderLabel(provider);
+        if (syncRes.status === 'no_master') {
+            showToast(
+                `Terhubung ke ${providerLabel}, namun belum ada Master Data di cloud. Jika ini PC utama, publikasikan Master Data terlebih dahulu.`,
+                'info'
+            );
+            return;
+        }
+        if ((syncRes.quarantinedCount ?? 0) > 0) {
+            showToast(
+                `Sinkronisasi ${providerLabel} selesai, namun ${syncRes.quarantinedCount} data tidak valid dilewati (dikarantina).`,
+                'info'
+            );
+        }
+        if (!syncRes.includesUsers && (provider === 'firebase' || provider === 'cloudflare_d1' || provider === 'supabase')) {
+            const loginHint =
+                provider === 'firebase'
+                    ? 'akun Google Firebase'
+                    : provider === 'cloudflare_d1'
+                        ? 'Kunci Perangkat Cloudflare D1'
+                        : 'akun Supabase';
+            showToast(
+                `Data master dari ${providerLabel} berhasil diunduh (role: ${syncRes.role || 'anggota'}). Sesuai aturan role, daftar pengguna lokal tidak ikut ditarik; gunakan ${loginHint} saat masuk.`,
+                'info'
+            );
+            return;
+        }
+        if ((syncRes.missingPasswordUserCount ?? 0) > 0) {
+            showToast(
+                `Master data & akun berhasil ditarik, tetapi ${syncRes.missingPasswordUserCount} akun belum memiliki hash password modern. Login sekali di PC utama lalu publikasikan ulang Master Data.`,
+                'info'
+            );
+        }
+    };
+
+    const offerInitialCloudPull = (savedConfig: CloudSyncConfig) => {
+        if (!savedConfig.provider || savedConfig.provider === 'none' || !isDataSyncSupportedProvider(savedConfig.provider)) {
+            return;
+        }
+        const providerLabel = getSyncProviderLabel(savedConfig.provider);
+        showConfirmation(
+            `Tarik Master Data & Akun dari ${providerLabel}?`,
+            `Koneksi ${providerLabel} berhasil disimpan. Ingin langsung mengunduh seluruh Master Data, pengaturan, dan akun terbaru dari cloud ke perangkat ini? Jika ini PC utama yang hendak mengunggah data, klik "Batal".`,
+            async () => {
+                setIsProcessingPairing(true);
+                setPairingStep('downloading_account');
+                setPairingAuthDeferral(true);
+                markPendingInitialCloudSync();
+                try {
+                    const latestSettings = (await db.settings.toArray())[0] || localSettings;
+                    const freshConfig: CloudSyncConfig = {
+                        ...latestSettings.cloudSyncConfig,
+                        ...savedConfig,
+                        lastSync: undefined,
+                        lastPushAt: undefined,
+                        lastPullAt: undefined,
+                        masterVersionTag: undefined,
+                        masterVersionTimestamp: undefined,
+                    };
+                    await saveSettingsSafely({ ...latestSettings, cloudSyncConfig: freshConfig });
+                    setLocalSettings((prev) => ({ ...prev, cloudSyncConfig: freshConfig }));
+
+                    const { syncFullCloudDataForDevice } = await loadSyncService();
+                    const syncRes = await syncFullCloudDataForDevice(freshConfig, {
+                        firebaseTenantId: freshConfig.firebasePairedTenantId || fbUser?.uid,
+                        resetCursor: true,
+                        onStep: (step) => setPairingStep(step),
+                    });
+                    clearPendingInitialCloudSync();
+                    announceFullCloudSyncWarnings(syncRes, freshConfig.provider);
+
+                    if (syncRes.status === 'synced') {
+                        showToast(`Master data & akun dari ${providerLabel} berhasil disinkronkan!`, 'success');
+                        const syncedConfig = (await db.settings.toArray())[0];
+                        if (syncedConfig?.multiUserMode) {
+                            localStorage.removeItem('eSantriCurrentUser');
+                            setPairingAuthDeferral(false);
+                            window.location.href = '/login';
+                        } else {
+                            setPairingAuthDeferral(false);
+                            window.location.reload();
+                        }
+                    }
+                } catch (err) {
+                    const errMsg = (err as Error)?.message || '';
+                    if (errMsg.includes('E2EE_PLAINTEXT_REJECTED')) {
+                        try {
+                            sessionStorage.setItem('esantri_sync_plaintext_master_rejected', '1');
+                        } catch {
+                            // ignore
+                        }
+                        showToast(
+                            'Data Cloud masih plaintext sedangkan E2EE modul Sync aktif (tidak ditimpa/dihapus). Buka Pusat Sinkronisasi Cloud untuk "Terima & enkripsi ulang".',
+                            'error'
+                        );
+                    } else if (errMsg.includes('E2EE_LOCKED')) {
+                        showToast(
+                            'Data Cloud terenkripsi E2EE dan brankas perangkat ini masih terkunci. Buka kunci E2EE di Pengaturan Keamanan terlebih dahulu.',
+                            'error'
+                        );
+                    } else {
+                        showToast(`Gagal menarik data dari ${providerLabel}: ${errMsg}`, 'error');
+                    }
+                } finally {
+                    setPairingAuthDeferral(false);
+                    clearPendingInitialCloudSync();
+                    setIsProcessingPairing(false);
+                    setPairingStep('');
+                }
+            },
+            { confirmText: 'Ya, Tarik Sekarang', confirmColor: 'blue' }
+        );
+    };
 
     const saveSettingsSafely = async (candidate: PondokSettings) => {
         const dataToSave = { ...candidate };
@@ -418,6 +541,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
             setManualAuthCode('');
             
             showToast('Berhasil terhubung dengan Dropbox! Kredensial telah disembunyikan demi keamanan.', 'success');
+            offerInitialCloudPull(fullyUpdatedConfig);
         } catch (error) {
             showToast(`Verifikasi Gagal: ${(error as Error).message}`, 'error');
         } finally {
@@ -438,6 +562,7 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
             if (stats) setStorageStats(stats);
             await saveSettingsSafely(localSettings);
             showToast('Koneksi WebDAV Berhasil!', 'success');
+            offerInitialCloudPull(localSettings.cloudSyncConfig);
         } catch (e) {
             showToast(`Gagal koneksi WebDAV: ${(e as Error).message}. Pastikan CORS diaktifkan di server Anda.`, 'error');
         } finally {
@@ -743,7 +868,14 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                 showToast(decodedPairing.legacyWarning, 'info');
             }
 
-            let updatedConfig = { ...settings.cloudSyncConfig };
+            let updatedConfig: CloudSyncConfig = {
+                ...settings.cloudSyncConfig,
+                lastSync: undefined,
+                lastPushAt: undefined,
+                lastPullAt: undefined,
+                masterVersionTag: undefined,
+                masterVersionTimestamp: undefined,
+            };
             const pairedAuditInterval = [0, 10, 15, 30].includes(Number(data.a))
                 ? (Number(data.a) as AuditLogSyncIntervalMinutes)
                 : undefined;
@@ -934,61 +1066,33 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                 throw new Error(detail || "Kode valid, tapi gagal terhubung ke Cloud. Sesi mungkin kadaluarsa atau internet bermasalah.");
             }
 
-            // 3. Download Data Akun & Pengaturan (Config)
+            // 3. Download Data Akun & Pengaturan (Config / Users) + Master Data (seragam untuk seluruh 6 provider)
+            setPairingAuthDeferral(true);
+            markPendingInitialCloudSync();
             setPairingStep('downloading_account');
-            if (updatedConfig.provider === 'dropbox' || updatedConfig.provider === 'webdav' || updatedConfig.provider === 'cloudflare_r2') {
-                const { updateAccountFromCloud } = await loadSyncService();
-                await updateAccountFromCloud(updatedConfig);
-            }
-            
-            // 4. Download Master Data (Santri, Transaksi, dll)
-            setPairingStep('downloading_data');
-            if (updatedConfig.provider === 'firebase') {
-                if (updatedConfig.firebasePairedTenantId) {
-                    const { downloadAllFromFirebase } = await loadFirebaseRealtimeRuntime();
-                    await downloadAllFromFirebase(updatedConfig.firebasePairedTenantId);
-                }
-            } else if (updatedConfig.provider === 'cloudflare_d1') {
-                const [{ D1RecordStoreAdapter }, { pullRecordStoreChanges }] = await Promise.all([
-                    import('../../../services/syncProviders/d1Adapter'),
-                    import('../../../services/recordStoreSync'),
-                ]);
-                const d1Adapter = D1RecordStoreAdapter.fromCloudConfig(updatedConfig);
-                const pullRes = await pullRecordStoreChanges(d1Adapter, {
-                    tenantId: updatedConfig.d1TenantId || 'default',
-                    role: updatedConfig.d1MemberRole || 'staff',
-                });
-                if (pullRes.quarantinedCount > 0) {
-                    showToast(`${pullRes.quarantinedCount} dokumen plaintext D1 dikarantina karena E2EE modul Sync aktif.`, 'info');
-                }
-            } else if (updatedConfig.provider === 'supabase') {
-                const [{ SupabaseRecordStoreAdapter }, { pullRecordStoreChanges }] = await Promise.all([
-                    import('../../../services/syncProviders/supabaseAdapter'),
-                    import('../../../services/recordStoreSync'),
-                ]);
-                const sbAdapter = SupabaseRecordStoreAdapter.fromCloudConfig(updatedConfig);
-                const pullRes = await pullRecordStoreChanges(sbAdapter, {
-                    tenantId: updatedConfig.supabasePairedTenantId || 'default',
-                    role: updatedConfig.supabaseMemberRole || 'staff',
-                });
-                if (pullRes.quarantinedCount > 0) {
-                    showToast(`${pullRes.quarantinedCount} dokumen plaintext Supabase dikarantina karena E2EE modul Sync aktif.`, 'info');
-                }
-            } else if (updatedConfig.provider === 'dropbox' || updatedConfig.provider === 'webdav' || updatedConfig.provider === 'cloudflare_r2') {
-                const { downloadAndMergeMaster } = await loadSyncService();
-                await downloadAndMergeMaster(updatedConfig);
-            }
+            const { syncFullCloudDataForDevice } = await loadSyncService();
+            const syncRes = await syncFullCloudDataForDevice(updatedConfig, {
+                firebaseTenantId: updatedConfig.firebasePairedTenantId || fbUser?.uid,
+                resetCursor: true,
+                onStep: (step) => setPairingStep(step),
+            });
+            clearPendingInitialCloudSync();
+            announceFullCloudSyncWarnings(syncRes, updatedConfig.provider);
             
             // 5. Success
             setPairingStep('success');
 
         } catch (e) {
+            setPairingAuthDeferral(false);
+            clearPendingInitialCloudSync();
             const errMsg = (e as Error).message || '';
             if (errMsg.includes('E2EE_PLAINTEXT_REJECTED')) {
                 try {
                     sessionStorage.setItem('esantri_sync_plaintext_master_rejected', '1');
                 } catch {}
                 showToast('Gagal Pairing: Data Cloud masih plaintext sedangkan E2EE modul Sync aktif (tidak ditimpa/dihapus). Buka Pusat Sinkronisasi Cloud untuk "Terima & enkripsi ulang".', 'error');
+            } else if (errMsg.includes('E2EE_LOCKED')) {
+                showToast('Gagal Pairing: Data Cloud terenkripsi E2EE dan brankas perangkat ini masih terkunci. Buka kunci E2EE terlebih dahulu.', 'error');
             } else {
                 showToast('Gagal Pairing: ' + errMsg, 'error');
             }
@@ -999,18 +1103,25 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
 
     const handleFinishPairing = () => {
         const checkAndRedirect = async () => {
-            const settingsList = await db.settings.toArray();
-            const syncedConfig = settingsList[0];
-            
-            if (syncedConfig?.multiUserMode) {
-                localStorage.removeItem('eSantriCurrentUser');
-                window.location.href = '/login';
-            } else {
-                window.location.reload();
+            clearPendingInitialCloudSync();
+            try {
+                const settingsList = await db.settings.toArray();
+                const syncedConfig = settingsList[0];
+                
+                if (syncedConfig?.multiUserMode) {
+                    localStorage.removeItem('eSantriCurrentUser');
+                    setPairingAuthDeferral(false);
+                    window.location.href = '/login';
+                } else {
+                    setPairingAuthDeferral(false);
+                    window.location.reload();
+                }
+            } finally {
+                setPairingAuthDeferral(false);
             }
         };
 
-        checkAndRedirect();
+        void checkAndRedirect();
     };
 
     const handleFirebaseLogin = async () => {

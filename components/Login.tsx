@@ -6,7 +6,13 @@ import { hashSecret, verifySecret } from '../services/authService';
 import { User } from '../types';
 import { useFirebase } from '../contexts/FirebaseContext';
 import { buildFirebaseRoleUser, formatRemoteRoleUsername } from '../services/firebaseRoleUser';
-import { hasD1RoleCredentials, hasSupabaseRoleCredentials } from '../contexts/AuthContext';
+import {
+    clearPendingInitialCloudSync,
+    hasD1RoleCredentials,
+    hasPendingInitialCloudSync,
+    hasSupabaseRoleCredentials,
+} from '../contexts/AuthContext';
+import type { FullCloudSyncResult } from '../services/syncService';
 import { D1RecordStoreAdapter, D1WorkerHttpError } from '../services/syncProviders/d1Adapter';
 import { SupabaseHttpError, SupabaseRecordStoreAdapter } from '../services/syncProviders/supabaseAdapter';
 import {
@@ -21,10 +27,12 @@ import { isFirebaseClientConfigReady } from '../firebaseApp';
 
 export const LoginScreen: React.FC = () => {
     const { login, showToast, showConfirmation, settings } = useAppContext();
-    const { login: fbLogin, isFbLoading } = useFirebase();
+    const { fbUser, login: fbLogin, isFbLoading } = useFirebase();
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+    const [syncStatusText, setSyncStatusText] = useState('');
+    const hasTriggeredAutoSyncRef = React.useRef(false);
     
     // Forgot Password State
     const [view, setView] = useState<'login' | 'forgot' | 'reset' | 'emergency' | 'setup_security'>('login');
@@ -88,6 +96,142 @@ export const LoginScreen: React.FC = () => {
         window.addEventListener(ESANTRI_SUPABASE_SESSION_CHANGED_EVENT, onSessionChanged);
         return () => window.removeEventListener(ESANTRI_SUPABASE_SESSION_CHANGED_EVENT, onSessionChanged);
     }, []);
+
+    const runFullCloudSync = React.useCallback(async (isAuto = false) => {
+        const cloudCfg = settings.cloudSyncConfig;
+        if (!cloudCfg || cloudCfg.provider === 'none') {
+            if (!isAuto) {
+                showToast('Fitur Cloud belum aktif. Hubungi Admin untuk mengaktifkan.', 'error');
+            }
+            return;
+        }
+        const {
+            isDataSyncSupportedProvider,
+            getUnsupportedSyncProviderMessage,
+            getSyncProviderLabel,
+        } = await import('../services/syncProviderRegistry');
+        if (!isDataSyncSupportedProvider(cloudCfg.provider)) {
+            showToast(getUnsupportedSyncProviderMessage(cloudCfg.provider), 'error');
+            return;
+        }
+        if (cloudCfg.provider === 'firebase' && !fbUser) {
+            showToast('Silakan klik "Masuk dengan Google" terlebih dahulu sebelum menarik data dari Firebase.', 'info');
+            return;
+        }
+        if (cloudCfg.provider === 'supabase' && !getSupabaseSyncSession(cloudCfg.supabaseUrl)) {
+            showToast('Silakan masuk dengan akun Supabase terlebih dahulu sebelum menarik data.', 'info');
+            return;
+        }
+
+        const providerLabel = getSyncProviderLabel(cloudCfg.provider);
+        setIsLoading(true);
+        setSyncStatusText(
+            isAuto
+                ? `Menyinkronkan master data & akun dari ${providerLabel}...`
+                : `Menghubungi ${providerLabel}...`
+        );
+        try {
+            const { syncFullCloudDataForDevice } = await loadSyncService();
+            const res: FullCloudSyncResult = await syncFullCloudDataForDevice(cloudCfg, {
+                firebaseTenantId: cloudCfg.firebasePairedTenantId || fbUser?.uid,
+                resetCursor: true,
+                onStep: (step) => {
+                    if (step === 'downloading_account') {
+                        setSyncStatusText(`Mengunduh data akun & pengaturan dari ${providerLabel}...`);
+                    } else {
+                        setSyncStatusText(`Mengunduh master data dari ${providerLabel}...`);
+                    }
+                },
+            });
+            clearPendingInitialCloudSync();
+            if (res.status === 'no_master') {
+                showToast(
+                    `Belum ada Master Data di ${providerLabel}. Publikasikan Master Data terlebih dahulu dari PC utama.`,
+                    'info'
+                );
+                return;
+            }
+            if ((res.quarantinedCount ?? 0) > 0) {
+                showToast(
+                    `Sinkronisasi selesai, namun ${res.quarantinedCount} data tidak valid dilewati (dikarantina).`,
+                    'info'
+                );
+            }
+            if (!res.includesUsers && (res.provider === 'firebase' || res.provider === 'cloudflare_d1' || res.provider === 'supabase')) {
+                const methodHint =
+                    res.provider === 'firebase'
+                        ? 'tombol Masuk dengan Google'
+                        : res.provider === 'cloudflare_d1'
+                            ? 'tombol Masuk dengan Kunci Perangkat D1'
+                            : 'login akun Supabase';
+                showToast(
+                    `Master data dari ${providerLabel} berhasil diperbarui (role: ${res.role || 'anggota'}). Silakan masuk menggunakan ${methodHint}.`,
+                    'success'
+                );
+                return;
+            }
+            if ((res.missingPasswordUserCount ?? 0) > 0) {
+                showToast(
+                    `Master data & akun berhasil ditarik, tetapi ${res.missingPasswordUserCount} akun belum memiliki hash password modern. Login sekali di PC utama lalu publikasikan ulang Master Data.`,
+                    'info'
+                );
+            } else {
+                showToast(
+                    `Master data & akun dari ${providerLabel} berhasil diperbarui! Silakan login.`,
+                    'success'
+                );
+            }
+        } catch (e) {
+            const msg = (e as Error)?.message || '';
+            if (msg.includes('E2EE_PLAINTEXT_REJECTED')) {
+                showToast(
+                    'Data Cloud masih plaintext sedangkan enkripsi E2EE Sync aktif. Hubungi Admin untuk menerima atau mengenkripsi ulang Master Data.',
+                    'error'
+                );
+            } else if (msg.includes('E2EE_LOCKED')) {
+                showToast(
+                    'Data Cloud terenkripsi E2EE dan brankas perangkat ini masih terkunci. Buka kunci E2EE atau minta bantuan Admin.',
+                    'error'
+                );
+            } else {
+                showToast(`Gagal menarik data dari ${providerLabel}: ${msg}`, 'error');
+            }
+        } finally {
+            setSyncStatusText('');
+            setIsLoading(false);
+        }
+    }, [fbUser, settings.cloudSyncConfig, showToast]);
+
+    useEffect(() => {
+        if (hasTriggeredAutoSyncRef.current) return;
+        if (!hasPendingInitialCloudSync()) return;
+        const cloudCfg = settings.cloudSyncConfig;
+        if (!cloudCfg || cloudCfg.provider === 'none') return;
+        if (cloudCfg.provider === 'firebase' && isFbLoading) return;
+
+        if (cloudCfg.provider === 'firebase' && !fbUser) {
+            hasTriggeredAutoSyncRef.current = true;
+            clearPendingInitialCloudSync();
+            showToast(
+                'Masuk dengan Google terlebih dahulu lalu klik "Tarik Master Data & Akun dari Cloud" untuk menyelesaikan sinkronisasi awal.',
+                'info'
+            );
+            return;
+        }
+        if (cloudCfg.provider === 'supabase' && !getSupabaseSyncSession(cloudCfg.supabaseUrl)) {
+            hasTriggeredAutoSyncRef.current = true;
+            clearPendingInitialCloudSync();
+            showToast(
+                'Masuk dengan akun Supabase terlebih dahulu lalu klik "Tarik Master Data & Akun dari Cloud" untuk menyelesaikan sinkronisasi awal.',
+                'info'
+            );
+            return;
+        }
+
+        hasTriggeredAutoSyncRef.current = true;
+        clearPendingInitialCloudSync();
+        void runFullCloudSync(true);
+    }, [fbUser, isFbLoading, runFullCloudSync, sbSessionTick, settings.cloudSyncConfig, showToast]);
 
     useEffect(() => {
         const cloudCfg = settings.cloudSyncConfig;
@@ -295,6 +439,14 @@ export const LoginScreen: React.FC = () => {
                 setIsLoading(false);
                 return;
             }
+            if (!user.passwordHash) {
+                showToast(
+                    'Password akun ini belum tersedia di perangkat ini (kemungkinan format hash lama atau belum tersinkron). Login sekali di PC utama, publikasikan ulang Master Data, lalu klik "Tarik Master Data & Akun dari Cloud".',
+                    'error'
+                );
+                setIsLoading(false);
+                return;
+            }
 
             const pwCheck = await verifySecret(password, user.passwordHash);
             if (pwCheck.valid) {
@@ -331,31 +483,36 @@ export const LoginScreen: React.FC = () => {
     };
 
     const handleUpdateFromCloud = async () => {
-        if (!settings.cloudSyncConfig || settings.cloudSyncConfig.provider === 'none') {
+        const cloudCfg = settings.cloudSyncConfig;
+        if (!cloudCfg || cloudCfg.provider === 'none') {
             showToast('Fitur Cloud belum aktif. Hubungi Admin untuk mengaktifkan.', 'error');
             return;
         }
-        const { isDataSyncSupportedProvider, getUnsupportedSyncProviderMessage } = await import('../services/syncProviderRegistry');
-        if (!isDataSyncSupportedProvider(settings.cloudSyncConfig.provider)) {
-            showToast(getUnsupportedSyncProviderMessage(settings.cloudSyncConfig.provider), 'error');
+        const {
+            isDataSyncSupportedProvider,
+            getUnsupportedSyncProviderMessage,
+            getSyncProviderLabel,
+        } = await import('../services/syncProviderRegistry');
+        if (!isDataSyncSupportedProvider(cloudCfg.provider)) {
+            showToast(getUnsupportedSyncProviderMessage(cloudCfg.provider), 'error');
             return;
         }
+        if (cloudCfg.provider === 'firebase' && !fbUser) {
+            showToast('Silakan klik "Masuk dengan Google" terlebih dahulu sebelum menarik data dari Firebase.', 'info');
+            return;
+        }
+        if (cloudCfg.provider === 'supabase' && !getSupabaseSyncSession(cloudCfg.supabaseUrl)) {
+            showToast('Silakan masuk dengan akun Supabase terlebih dahulu sebelum menarik data.', 'info');
+            return;
+        }
+        const providerLabel = getSyncProviderLabel(cloudCfg.provider);
         showConfirmation(
-            'Perbarui Akun dari Cloud?',
-            'Apakah Anda ingin memperbarui data akun (password) dari Cloud? Ini berguna jika Admin telah mereset password Anda.',
+            'Tarik Master Data & Akun dari Cloud?',
+            `Proses ini akan mengunduh seluruh Master Data, pengaturan, serta akun dan password terbaru dari ${providerLabel} ke perangkat ini. Perubahan lokal yang lebih baru dan belum dikirim tetap aman.`,
             async () => {
-                setIsLoading(true);
-                try {
-                    const { updateAccountFromCloud } = await loadSyncService();
-                    await updateAccountFromCloud(settings.cloudSyncConfig!);
-                    showToast('Data akun berhasil diperbarui! Silakan login dengan password baru.', 'success');
-                } catch (e) {
-                    showToast(`Gagal update akun: ${(e as Error).message}`, 'error');
-                } finally {
-                    setIsLoading(false);
-                }
+                await runFullCloudSync(false);
             },
-            { confirmText: 'Ya, Perbarui', confirmColor: 'blue' }
+            { confirmText: 'Ya, Tarik Sekarang', confirmColor: 'blue' }
         );
     };
 
@@ -410,7 +567,10 @@ export const LoginScreen: React.FC = () => {
                 return;
             }
             if (!admin.recoveryKeyHash) {
-                showToast('Kunci Darurat belum diatur pada sistem ini.', 'error');
+                showToast(
+                    'Kunci Darurat belum tersedia di perangkat ini. Publikasikan ulang Master Data di PC utama lalu klik "Tarik Master Data & Akun dari Cloud".',
+                    'error'
+                );
                 return;
             }
 
@@ -528,6 +688,12 @@ export const LoginScreen: React.FC = () => {
                         <p className="text-teal-100 text-sm">Silakan login untuk melanjutkan</p>
                     </div>
                     <div className="p-8">
+                        {syncStatusText && (
+                            <div className="mb-5 flex items-center gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs font-medium text-blue-800">
+                                <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-blue-600 border-t-transparent"></span>
+                                <span>{syncStatusText}</span>
+                            </div>
+                        )}
                         <form onSubmit={handleLogin} className="space-y-6">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-1">Username</label>
@@ -694,8 +860,13 @@ export const LoginScreen: React.FC = () => {
                             <button onClick={() => setView('forgot')} className="text-sm text-teal-600 hover:underline">Lupa Password?</button>
                             <button onClick={() => setView('emergency')} className="text-xs text-red-500 hover:text-red-700 font-medium mt-1">Gunakan Kunci Darurat (Admin)</button>
                             <div className="text-xs text-gray-400 mt-2">atau</div>
-                            <button onClick={handleUpdateFromCloud} disabled={isLoading} className="text-sm text-blue-600 hover:underline flex items-center justify-center gap-1">
-                                <i className="bi bi-cloud-arrow-down-fill"></i> Update Data Akun dari Cloud
+                            <button
+                                type="button"
+                                onClick={handleUpdateFromCloud}
+                                disabled={isLoading}
+                                className="text-sm text-blue-600 hover:underline flex items-center justify-center gap-1 disabled:opacity-50"
+                            >
+                                <i className="bi bi-cloud-arrow-down-fill"></i> Tarik Master Data &amp; Akun dari Cloud
                             </button>
                             <a
                                 href="/landing"

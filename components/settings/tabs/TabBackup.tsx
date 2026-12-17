@@ -28,6 +28,7 @@ import { mergePortalConfig } from '../../../services/portalGasService';
 import { setAuditSyncMute } from '../../../services/logService';
 import { sanitizeRestoredBackupTableRows } from '../../../utils/sanitizeBackup';
 import { loadSyncService } from '../../../utils/lazyCloudServices';
+import { inspectBackupBlobHeader, readBackupOrSyncBlob } from '../../../utils/streamingJsonBackup';
 
 interface TabBackupProps {
     localSettings: PondokSettings;
@@ -345,24 +346,8 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
         createdAt: string;
     } | null>(null);
     const [berkasZipRestorePassword, setBerkasZipRestorePassword] = useState('');
-    const [isRestoringCleanMaster, setIsRestoringCleanMaster] = useState(false);
-
-    const handleRestoreCleanMaster = async () => {
-        setIsRestoringCleanMaster(true);
-        try {
-            const resp = await fetch('/cadangan_esantri_al_ittiba.json');
-            if (!resp.ok) {
-                throw new Error('Gagal memuat berkas cadangan Al-Ittiba dari server.');
-            }
-            const data = await resp.json();
-            proceedWithParsedBackup(data);
-        } catch (err: any) {
-            console.error('Failed to load clean master backup:', err);
-            showToast(err?.message || 'Gagal memulihkan database Al-Ittiba.', 'error');
-        } finally {
-            setIsRestoringCleanMaster(false);
-        }
-    };
+    const [isReadingRestoreFile, setIsReadingRestoreFile] = useState(false);
+    const [restoreProgressText, setRestoreProgressText] = useState('');
 
     const handleBackupConfigChange = (frequency: BackupFrequency) => {
         setLocalSettings(prev => ({
@@ -521,7 +506,9 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                                     permissionMigrationItems,
                                 });
                                 if (sanitizedRows.length > 0) {
-                                    await item.table.bulkPut(sanitizedRows);
+                                    for (let i = 0; i < sanitizedRows.length; i += 2000) {
+                                        await item.table.bulkPut(sanitizedRows.slice(i, i + 2000));
+                                    }
                                 }
                             }
                         });
@@ -579,49 +566,71 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
         }
     };
 
-    const handleRestoreHandler = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const handleRestoreHandler = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
         if (!file) return;
 
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-            try {
-                const arrayBuffer = e.target?.result as ArrayBuffer;
-                let data: any = null;
-                try {
-                    const jsonString = new TextDecoder().decode(arrayBuffer);
-                    data = JSON.parse(jsonString);
-                } catch {
-                    const { decodeSyncPayload } = await loadSyncService();
-                    data = await decodeSyncPayload(arrayBuffer, { rejectPlaintext: false });
-                }
+        setIsReadingRestoreFile(true);
+        setRestoreProgressText('Memeriksa format file cadangan...');
+        try {
+            const header = await inspectBackupBlobHeader(file);
+            const looksLikeSymAesEnvelope =
+                !header.isGzip && header.startsWithObject && /"mode"\s*:\s*"sym_aes"/.test(header.headText);
 
-                if (isEncryptedBackupEnvelope(data)) {
-                    setPendingEncryptedEnvelope(data);
-                    setRestorePassword('');
-                    return;
-                }
-
-                proceedWithParsedBackup(data);
-            } catch (parseError) {
-                console.error('Failed to parse backup file:', parseError);
-                showToast('Gagal membaca file cadangan atau master cloud. Pastikan file berasal dari eSantri.', 'error');
-            } finally {
-                if (restoreInputRef.current) {
-                    restoreInputRef.current.value = '';
+            let data: any = null;
+            if (looksLikeSymAesEnvelope) {
+                setRestoreProgressText('Mendekripsi file sinkronisasi terenkripsi (E2EE)...');
+                const { decodeSyncPayload } = await loadSyncService();
+                const arrayBuffer = await file.arrayBuffer();
+                data = await decodeSyncPayload(arrayBuffer, { rejectPlaintext: false });
+            } else {
+                const parsedRes = await readBackupOrSyncBlob(file, {
+                    compactAuditLogs: true,
+                    onProgress: (p) => {
+                        if (p.totalBytes > 0) {
+                            const pct = Math.min(99, Math.round((p.bytesRead / p.totalBytes) * 100));
+                            setRestoreProgressText(`Membaca file cadangan (${pct}%)...`);
+                        } else {
+                            setRestoreProgressText('Membaca file cadangan...');
+                        }
+                    },
+                });
+                data = parsedRes.data;
+                if (parsedRes.auditLogsCompacted > 0 || parsedRes.auditLogsSkipped > 0) {
+                    const parts: string[] = [];
+                    if (parsedRes.auditLogsCompacted > 0) {
+                        parts.push(`${parsedRes.auditLogsCompacted.toLocaleString('id-ID')} log audit besar diringkas`);
+                    }
+                    if (parsedRes.auditLogsSkipped > 0) {
+                        parts.push(`${parsedRes.auditLogsSkipped.toLocaleString('id-ID')} log audit ekstrem dilewati`);
+                    }
+                    showToast(`Optimasi otomatis saat membaca backup: ${parts.join(', ')}. Riwayat WhatsApp tetap utuh.`, 'info');
                 }
             }
-        };
 
-        reader.onerror = () => {
-            console.error('Failed to read backup file:', reader.error);
-            showToast('Gagal membaca file cadangan dari perangkat. Pastikan file tidak rusak atau terlalu besar.', 'error');
+            if (isEncryptedBackupEnvelope(data)) {
+                setPendingEncryptedEnvelope(data);
+                setRestorePassword('');
+                return;
+            }
+
+            proceedWithParsedBackup(data);
+        } catch (parseError) {
+            console.error('Failed to parse backup file:', parseError);
+            const detail = (parseError as Error)?.message;
+            showToast(
+                detail
+                    ? `Gagal membaca file cadangan: ${detail}`
+                    : 'Gagal membaca file cadangan atau master cloud. Pastikan file berasal dari eSantri.',
+                'error'
+            );
+        } finally {
+            setIsReadingRestoreFile(false);
+            setRestoreProgressText('');
             if (restoreInputRef.current) {
                 restoreInputRef.current.value = '';
             }
-        };
-
-        reader.readAsArrayBuffer(file);
+        }
     };
 
     const handleExportBerkasZip = async () => {
@@ -860,8 +869,15 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
                             </div>
                         </div>
                         <div>
-                            <input type="file" accept=".json,.jsonl,.*" onChange={handleRestoreHandler} ref={restoreInputRef} id="restore-input" className="hidden" />
-                            <label htmlFor="restore-input" className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-green-700 sm:w-auto"><i className="bi bi-upload"></i><span>Pilih File Cadangan / Master Cloud (.JSON)</span></label>
+                            <input type="file" accept=".json,.jsonl,.*" onChange={handleRestoreHandler} ref={restoreInputRef} id="restore-input" className="hidden" disabled={isReadingRestoreFile} />
+                            <label htmlFor="restore-input" className={`inline-flex w-full items-center justify-center gap-2 rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white sm:w-auto ${isReadingRestoreFile ? 'cursor-wait opacity-70 pointer-events-none' : 'cursor-pointer hover:bg-green-700'}`}>
+                                {isReadingRestoreFile ? (
+                                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
+                                ) : (
+                                    <i className="bi bi-upload"></i>
+                                )}
+                                <span>{isReadingRestoreFile ? (restoreProgressText || 'Membaca file cadangan...') : 'Pilih File Cadangan / Master Cloud (.JSON)'}</span>
+                            </label>
                         </div>
                     </div>
                 </div>

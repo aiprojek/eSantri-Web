@@ -10,20 +10,29 @@ import { encryptBackupPayload } from '../utils/encryptedBackup';
 import { sanitizeSettingsForPlainBackup } from '../utils/secretSanitizer';
 import { triggerBlobDownload } from '../utils/blobDownload';
 import { serializeObjectToJsonParts } from '../utils/chunkedJson';
+import { compactAuditLogsList, DEFAULT_AUDIT_BACKUP_MAX_NON_WA } from '../utils/auditLogCompact';
 
 export const prepareJsonBackupOutput = async (
     rawData: Record<string, any> & { settings: any[] },
     password?: string
 ): Promise<any> => {
+    const compactedData = Array.isArray(rawData.auditLogs)
+        ? {
+              ...rawData,
+              auditLogs: compactAuditLogsList(rawData.auditLogs, {
+                  maxNonWa: DEFAULT_AUDIT_BACKUP_MAX_NON_WA,
+              }),
+          }
+        : rawData;
     const cleanPassword = typeof password === 'string' && password.length > 0 ? password : undefined;
     if (cleanPassword) {
-        return encryptBackupPayload(rawData, cleanPassword);
+        return encryptBackupPayload(compactedData, cleanPassword);
     }
     return {
-        ...rawData,
-        settings: Array.isArray(rawData.settings)
-            ? rawData.settings.map((s: any) => sanitizeSettingsForPlainBackup(s))
-            : rawData.settings,
+        ...compactedData,
+        settings: Array.isArray(compactedData.settings)
+            ? compactedData.settings.map((s: any) => sanitizeSettingsForPlainBackup(s))
+            : compactedData.settings,
     };
 };
 

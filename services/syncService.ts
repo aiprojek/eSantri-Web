@@ -36,6 +36,8 @@ import {
 import { recordServerDateHeader } from '../utils/clockSkewMonitor';
 import { autoReconcilePostSyncLedger, runPostSyncLedgerAudit } from './ledgerReconciliationService';
 import { encodeJsonPartsToUint8Array, serializeObjectToJsonParts } from '../utils/chunkedJson';
+import { compactAuditLogsList, DEFAULT_AUDIT_SYNC_MAX_NON_WA } from '../utils/auditLogCompact';
+import { readBackupOrSyncBlob } from '../utils/streamingJsonBackup';
 
 export { MasterVersionConflictError };
 
@@ -171,20 +173,34 @@ const decompressData = async (
 
     let wasEncrypted = false;
 
-    // Cek apakah payload berupa amplop E2EE JSON (hindari TextDecoder pada GZIP 0x1f 0x8b)
+    // Cek apakah payload berupa amplop E2EE JSON (sniff 256 byte pertama agar payload >20MB non-E2EE tidak didecode utuh)
     try {
-        const headBytes = new Uint8Array(buffer, 0, Math.min(32, buffer.byteLength));
+        const headBytes = new Uint8Array(buffer, 0, Math.min(256, buffer.byteLength));
+        let offset = 0;
+        if (headBytes.length >= 3 && headBytes[0] === 0xef && headBytes[1] === 0xbb && headBytes[2] === 0xbf) {
+            offset = 3;
+        }
         let firstNonWsByte = 0;
-        for (let i = 0; i < headBytes.length; i++) {
+        for (let i = offset; i < headBytes.length; i++) {
             const b = headBytes[i];
             if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) {
                 firstNonWsByte = b;
+                offset = i;
                 break;
             }
         }
         const isGzipHeader = headBytes.length >= 2 && headBytes[0] === 0x1f && headBytes[1] === 0x8b;
-        const maybeText = !isGzipHeader && firstNonWsByte === 0x7b ? new TextDecoder().decode(buffer) : '';
-        if (maybeText.trim().startsWith('{')) {
+        const headText = !isGzipHeader && firstNonWsByte === 0x7b
+            ? new TextDecoder('utf-8', { fatal: false }).decode(headBytes.subarray(offset))
+            : '';
+        const looksLikeSymAesEnvelope = /"mode"\s*:\s*"sym_aes"/.test(headText);
+        const shouldTryDirectJson =
+            !isGzipHeader &&
+            firstNonWsByte === 0x7b &&
+            (looksLikeSymAesEnvelope || buffer.byteLength <= 20 * 1024 * 1024);
+
+        if (shouldTryDirectJson) {
+            const maybeText = new TextDecoder().decode(buffer).replace(/^\uFEFF/, '');
             const parsedJson = JSON.parse(maybeText);
             const env = tryParseE2eeEnvelope(parsedJson);
             if (env && env.mode === 'sym_aes') {
@@ -193,6 +209,13 @@ const decompressData = async (
                 try {
                     const plainBytes = await decryptBytesSym(env, { expectedContext: 'sync-bundle' });
                     if (env.encoding === 'json') {
+                        if (plainBytes.byteLength > 20 * 1024 * 1024) {
+                            const streamed = await readBackupOrSyncBlob(new Blob([plainBytes.slice().buffer]), {
+                                compactAuditLogs: true,
+                                maxNonWaAuditLogs: DEFAULT_AUDIT_SYNC_MAX_NON_WA * 2,
+                            });
+                            return streamed.data;
+                        }
                         return JSON.parse(new TextDecoder().decode(plainBytes));
                     }
                     buffer = plainBytes.slice().buffer;
@@ -222,22 +245,20 @@ const decompressData = async (
         ) {
             throw e;
         }
-        // bukan JSON amplop E2EE, lanjut ke dekompresi GZIP
+        // bukan JSON amplop E2EE, lanjut ke pembacaan streaming GZIP/JSON
     }
 
     let decodedPayload: any;
     try {
-        const stream = new Blob([buffer]).stream();
-        const decompressedStream = stream.pipeThrough(new DecompressionStream('gzip'));
-        decodedPayload = await new Response(decompressedStream).json();
-    } catch {
-        try {
-            const text = new TextDecoder().decode(buffer);
-            decodedPayload = JSON.parse(text);
-        } catch (jsonError) {
-            console.error('Gagal dekompresi dan gagal parsing JSON biasa:', jsonError);
-            throw new Error('File rusak atau format tidak dikenali.');
-        }
+        const readRes = await readBackupOrSyncBlob(new Blob([buffer]), {
+            compactAuditLogs: true,
+            maxNonWaAuditLogs: DEFAULT_AUDIT_SYNC_MAX_NON_WA * 2,
+        });
+        decodedPayload = readRes.data;
+    } catch (readError) {
+        console.error('Gagal dekompresi dan gagal parsing JSON:', readError);
+        const detail = (readError as Error)?.message;
+        throw new Error(detail ? `File rusak atau gagal dibaca: ${detail}` : 'File rusak atau format tidak dikenali.');
     }
 
     if (!wasEncrypted && options?.rejectPlaintext) {
@@ -643,6 +664,9 @@ export const uploadStaffChanges = async (
     if (Array.isArray(data.settings)) {
         data.settings = data.settings.map((s: any) => sanitizeSettingsForExternalSync(s));
     }
+    if (Array.isArray(data.auditLogs)) {
+        data.auditLogs = compactAuditLogsList(data.auditLogs, { maxNonWa: DEFAULT_AUDIT_SYNC_MAX_NON_WA });
+    }
 
     const compressedBuffer = await compressData(
         payload,
@@ -802,12 +826,17 @@ export const downloadAndMergeMaster = async (
                         const localSettings = await database.settings.toArray();
                         if (localSettings.length > 0) {
                             const lSettings = localSettings[0];
-                            const { id: _, ...rest } = mSettings;
-                            const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
-                            await database.settings.update(lSettings.id!, {
-                                ...mergedSettings,
-                                lastModified: Math.max(getTime(mSettings.lastModified || 0), getTime(lSettings.lastModified || 0)) + 1,
-                            });
+                            const lTime = getTime(lSettings.lastModified || 0);
+                            const mTime = getTime(mSettings.lastModified || 0);
+                            if (effectivePushBaseline === 0 || mTime >= lTime) {
+                                const { id: _, ...rest } = mSettings;
+                                const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
+                                const nextSettingsTs = mTime > 0 ? Math.min(mTime, newWatermarkMs) : masterTimestampMs;
+                                await database.settings.update(lSettings.id!, {
+                                    ...mergedSettings,
+                                    lastModified: nextSettingsTs,
+                                });
+                            }
                         } else {
                             await database.settings.add(mSettings);
                         }
@@ -1264,20 +1293,8 @@ export const publishMasterData = async (config: CloudSyncConfig, deps?: SyncServ
     const sanitizedSettingsRows = settingsRows.map((s) => sanitizeSettingsForExternalSync(s));
     const publishTimestamp = new Date(nowMs).toISOString();
 
-    const sanitizedAuditLogsRows = auditLogsRows.slice(-100).map((log: any) => {
-        if (!log || typeof log !== 'object') return log;
-        const clean = { ...log };
-        if (clean.details && typeof clean.details === 'object') {
-            try {
-                const detailsStr = JSON.stringify(clean.details);
-                if (detailsStr.length > 2000) {
-                    clean.details = { summary: 'Snapshot audit dipangkas untuk efisiensi sinkronisasi' };
-                }
-            } catch {
-                clean.details = null;
-            }
-        }
-        return clean;
+    const sanitizedAuditLogsRows = compactAuditLogsList(auditLogsRows, {
+        maxNonWa: DEFAULT_AUDIT_SYNC_MAX_NON_WA,
     });
 
     const masterData = {
@@ -1522,41 +1539,288 @@ export const updateAccountFromCloud = async (
     }
 
     if (data) {
-        if (data.users) {
-            const existingUsers = await database.users.toArray();
-            const existingById = new Map(existingUsers.map((u) => [u.id, u]));
-            const existingByUsername = new Map(existingUsers.map((u) => [String(u.username || '').toLowerCase(), u]));
-            const normalizedUsers = (data.users as any[]).map((rawUser) => {
-                const localMatch =
-                    existingById.get(rawUser?.id) ||
-                    existingByUsername.get(String(rawUser?.username || '').toLowerCase());
-                const migrated = migrateUserPermissions(rawUser as any).user;
-                return mergeSyncedUserCredentials(migrated, localMatch);
-            });
-            await database.users.clear();
-            await database.users.bulkPut(normalizedUsers);
-        }
-        if (data.settings && data.settings.length > 0) {
-            const localSettings = await database.settings.toArray();
-            const cloudSettings = data.settings[0];
-
-            if (localSettings.length > 0) {
-                const { id: _id, ...rest } = cloudSettings;
-                const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, localSettings[0], mergePortalConfig);
-                if (!mergedSettings.cloudSyncConfig?.firebasePairedTenantId && config.firebasePairedTenantId) {
-                    mergedSettings.cloudSyncConfig = {
-                        ...(mergedSettings.cloudSyncConfig || {}),
-                        firebasePairedTenantId: config.firebasePairedTenantId,
-                        provider: mergedSettings.cloudSyncConfig?.provider || config.provider || 'firebase',
-                    };
-                }
-                await database.settings.update(localSettings[0].id!, mergedSettings);
-            } else {
-                await database.settings.add(cloudSettings);
+        muteAuditForDatabase(database);
+        try {
+            if (Array.isArray(data.users) && data.users.length > 0) {
+                const existingUsers = await database.users.toArray();
+                const existingById = new Map(existingUsers.map((u) => [u.id, u]));
+                const existingByUsername = new Map(existingUsers.map((u) => [String(u.username || '').toLowerCase(), u]));
+                const normalizedUsers = (data.users as any[]).map((rawUser) => {
+                    const localMatch =
+                        existingById.get(rawUser?.id) ||
+                        existingByUsername.get(String(rawUser?.username || '').toLowerCase());
+                    const migratedRes = migrateUserPermissions(rawUser as any);
+                    const preservedUserTs = getTime(rawUser?.lastModified);
+                    const migrated = migratedRes.changed
+                        ? { ...migratedRes.user, lastModified: preservedUserTs || getNow(deps) }
+                        : migratedRes.user;
+                    return mergeSyncedUserCredentials(migrated, localMatch);
+                });
+                await database.users.clear();
+                await database.users.bulkPut(normalizedUsers);
             }
+            if (data.settings && data.settings.length > 0) {
+                const localSettings = await database.settings.toArray();
+                const cloudSettings = data.settings[0];
+
+                if (localSettings.length > 0) {
+                    const { id: _id, ...rest } = cloudSettings;
+                    const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, localSettings[0], mergePortalConfig);
+                    if (!mergedSettings.cloudSyncConfig?.firebasePairedTenantId && config.firebasePairedTenantId) {
+                        mergedSettings.cloudSyncConfig = {
+                            ...(mergedSettings.cloudSyncConfig || {}),
+                            firebasePairedTenantId: config.firebasePairedTenantId,
+                            provider: mergedSettings.cloudSyncConfig?.provider || config.provider || 'firebase',
+                        };
+                    }
+                    const preservedLastModified =
+                        getTime(cloudSettings.lastModified) || getTime(localSettings[0].lastModified) || undefined;
+                    await database.settings.update(localSettings[0].id!, {
+                        ...mergedSettings,
+                        ...(preservedLastModified ? { lastModified: preservedLastModified } : {}),
+                    });
+                } else {
+                    await database.settings.add(cloudSettings);
+                }
+            }
+        } finally {
+            unmuteAuditForDatabaseDeferred(database);
         }
     }
     return true;
+};
+
+export interface FullCloudSyncResult {
+    provider: string;
+    status: 'synced' | 'no_master';
+    includesUsers: boolean;
+    role?: string;
+    appliedCount?: number;
+    quarantinedCount?: number;
+    missingPasswordUserCount?: number;
+}
+
+const countUsersMissingPasswordHash = async (database: ESantriDatabase): Promise<number> => {
+    try {
+        const users = await database.users.toArray();
+        return users.filter((u) => !u.deleted && !u.passwordHash).length;
+    } catch {
+        return 0;
+    }
+};
+
+const isNotFoundCloudError = (err: unknown): boolean => {
+    const msg = String((err as Error)?.message || err || '');
+    return /tidak ditemukan|not[_\s-]?found|404/i.test(msg);
+};
+
+const persistSyncWatermarkAfterFullPull = async (
+    database: ESantriDatabase,
+    patch: Partial<CloudSyncConfig>
+): Promise<void> => {
+    const rows = await database.settings.toArray();
+    const current = rows[0];
+    if (!current || current.id === undefined) return;
+    muteAuditForDatabase(database);
+    try {
+        await database.settings.update(current.id, {
+            cloudSyncConfig: {
+                ...(current.cloudSyncConfig || {}),
+                ...patch,
+            },
+            ...(current.lastModified !== undefined ? { lastModified: current.lastModified } : {}),
+        });
+    } finally {
+        unmuteAuditForDatabaseDeferred(database);
+    }
+};
+
+/**
+ * Unified full account + master data pull across all 6 supported cloud providers
+ * (`dropbox`, `webdav`, `cloudflare_r2`, `firebase`, `cloudflare_d1`, `supabase`).
+ * Used during initial pairing, manual reconnect, and from the Login screen.
+ */
+export const syncFullCloudDataForDevice = async (
+    config: CloudSyncConfig,
+    options?: {
+        allowPlaintext?: boolean;
+        onStep?: (step: 'downloading_account' | 'downloading_data') => void;
+        firebaseTenantId?: string;
+        resetCursor?: boolean;
+    },
+    deps?: SyncServiceDeps
+): Promise<FullCloudSyncResult> => {
+    const validProvider = assertAnyDataSyncSupported(config?.provider);
+    const database = getDb(deps);
+    const nowIso = new Date(getNow(deps)).toISOString();
+
+    if (validProvider === 'firebase') {
+        options?.onStep?.('downloading_account');
+        const { auth: fbAuth } = await import('../firebaseAuth');
+        const currentFbUid = fbAuth.currentUser?.uid;
+        if (!currentFbUid) {
+            throw new Error('Silakan login dengan akun Google Firebase terlebih dahulu sebelum menarik data dari cloud.');
+        }
+        const tenantId = (config.firebasePairedTenantId || options?.firebaseTenantId || currentFbUid).trim();
+        const { loadFirebasePairingRuntime, loadFirebaseRealtimeRuntime } = await import('../utils/lazyFirebaseRuntimes');
+        const [{ resolveCurrentMemberRoleDetails }, { downloadAllFromFirebase }] = await Promise.all([
+            loadFirebasePairingRuntime(),
+            loadFirebaseRealtimeRuntime(),
+        ]);
+        const roleDetails = await resolveCurrentMemberRoleDetails(tenantId);
+        if (roleDetails.isRevoked) {
+            throw new Error(roleDetails.errorMessage || 'Akses Anda ke tenant Firebase ini telah dicabut.');
+        }
+        const canReadUsers = roleDetails.role === 'owner' || roleDetails.role === 'admin';
+        if (canReadUsers) {
+            try {
+                await updateAccountFromCloud(
+                    { ...config, firebasePairedTenantId: tenantId },
+                    { allowPlaintext: options?.allowPlaintext },
+                    deps
+                );
+            } catch (accErr: any) {
+                const msg = String(accErr?.message || accErr?.code || '');
+                if (!/permission[-_\s]?denied/i.test(msg)) {
+                    throw accErr;
+                }
+            }
+        }
+        options?.onStep?.('downloading_data');
+        await downloadAllFromFirebase(tenantId);
+        await persistSyncWatermarkAfterFullPull(database, {
+            provider: 'firebase',
+            firebasePairedTenantId: tenantId,
+            lastPullAt: nowIso,
+            lastSync: nowIso,
+        });
+        return {
+            provider: 'firebase',
+            status: 'synced',
+            includesUsers: canReadUsers,
+            role: roleDetails.role,
+            missingPasswordUserCount: canReadUsers ? await countUsersMissingPasswordHash(database) : 0,
+        };
+    }
+
+    if (validProvider === 'cloudflare_d1') {
+        options?.onStep?.('downloading_account');
+        const [{ D1RecordStoreAdapter }, { clearRecordStoreCursor, pullRecordStoreChanges }] = await Promise.all([
+            import('./syncProviders/d1Adapter'),
+            import('./recordStoreSync'),
+        ]);
+        const adapter = D1RecordStoreAdapter.fromCloudConfig(config);
+        const who = await adapter.whoami();
+        const tenantId = (config.d1TenantId || who.tenantId || 'default').trim() || 'default';
+        if (options?.resetCursor) {
+            clearRecordStoreCursor(adapter.providerId, tenantId);
+        }
+        options?.onStep?.('downloading_data');
+        const pullRes = await pullRecordStoreChanges(adapter, {
+            tenantId,
+            role: who.role,
+            database,
+        });
+        await persistSyncWatermarkAfterFullPull(database, {
+            provider: 'cloudflare_d1',
+            d1TenantId: tenantId,
+            d1MemberRole: who.role,
+            lastPullAt: nowIso,
+            lastSync: nowIso,
+        });
+        const canReadUsers = who.role === 'owner' || who.role === 'admin';
+        return {
+            provider: 'cloudflare_d1',
+            status: 'synced',
+            includesUsers: canReadUsers,
+            role: who.role,
+            appliedCount: pullRes.appliedCount,
+            quarantinedCount: pullRes.quarantinedCount,
+            missingPasswordUserCount: canReadUsers ? await countUsersMissingPasswordHash(database) : 0,
+        };
+    }
+
+    if (validProvider === 'supabase') {
+        options?.onStep?.('downloading_account');
+        const { getSupabaseSyncSession } = await import('./supabaseClient');
+        if (!getSupabaseSyncSession(config.supabaseUrl)) {
+            throw new Error('Sesi login Supabase belum aktif. Silakan masuk dengan akun Supabase terlebih dahulu sebelum menarik data.');
+        }
+        const [{ SupabaseRecordStoreAdapter }, { clearRecordStoreCursor, pullRecordStoreChanges }] = await Promise.all([
+            import('./syncProviders/supabaseAdapter'),
+            import('./recordStoreSync'),
+        ]);
+        const adapter = SupabaseRecordStoreAdapter.fromCloudConfig(config);
+        const who = await adapter.whoami();
+        const tenantId = (config.supabasePairedTenantId || who.tenantId || 'default').trim() || 'default';
+        if (options?.resetCursor) {
+            clearRecordStoreCursor(adapter.providerId, tenantId);
+        }
+        options?.onStep?.('downloading_data');
+        const pullRes = await pullRecordStoreChanges(adapter, {
+            tenantId,
+            role: who.role,
+            database,
+        });
+        await persistSyncWatermarkAfterFullPull(database, {
+            provider: 'supabase',
+            supabasePairedTenantId: tenantId,
+            supabaseMemberRole: who.role,
+            lastPullAt: nowIso,
+            lastSync: nowIso,
+        });
+        const canReadUsers = who.role === 'owner' || who.role === 'admin';
+        return {
+            provider: 'supabase',
+            status: 'synced',
+            includesUsers: canReadUsers,
+            role: who.role,
+            appliedCount: pullRes.appliedCount,
+            quarantinedCount: pullRes.quarantinedCount,
+            missingPasswordUserCount: canReadUsers ? await countUsersMissingPasswordHash(database) : 0,
+        };
+    }
+
+    // Hub & Spoke providers: dropbox, webdav, cloudflare_r2
+    options?.onStep?.('downloading_account');
+    let accountMissing = false;
+    try {
+        await updateAccountFromCloud(config, { allowPlaintext: options?.allowPlaintext }, deps);
+    } catch (accErr) {
+        if (isNotFoundCloudError(accErr)) {
+            accountMissing = true;
+        } else {
+            throw accErr;
+        }
+    }
+
+    options?.onStep?.('downloading_data');
+    const masterRes = await downloadAndMergeMaster(config, { allowPlaintext: options?.allowPlaintext }, deps);
+    if (masterRes.status === 'no_master' && accountMissing) {
+        return {
+            provider: validProvider,
+            status: 'no_master',
+            includesUsers: false,
+            missingPasswordUserCount: 0,
+        };
+    }
+
+    if (masterRes.status === 'merged') {
+        const effectiveWatermark = masterRes.effectiveWatermark || masterRes.timestamp || nowIso;
+        await persistSyncWatermarkAfterFullPull(database, {
+            lastPullAt: masterRes.timestamp || nowIso,
+            lastSync: effectiveWatermark,
+            ...(masterRes.masterVersionTag !== undefined ? { masterVersionTag: masterRes.masterVersionTag } : {}),
+            masterVersionTimestamp: masterRes.timestamp || nowIso,
+        });
+    }
+
+    return {
+        provider: validProvider,
+        status: 'synced',
+        includesUsers: !accountMissing,
+        missingPasswordUserCount: !accountMissing ? await countUsersMissingPasswordHash(database) : 0,
+    };
 };
 
 export const deleteInboxFile = async (config: CloudSyncConfig, path: string, deps?: SyncServiceDeps) => {

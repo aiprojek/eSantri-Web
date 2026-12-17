@@ -814,7 +814,7 @@ const applyRemotePageToLocal = async (
         }
 
         const docData = unwrapped.data && typeof unwrapped.data === 'object' ? { ...unwrapped.data } : {};
-        if (rec.table === 'users' && docData.isDefaultAdmin) {
+        if (rec.table === 'users' && docData.isDefaultAdmin && role !== 'owner') {
             continue;
         }
 

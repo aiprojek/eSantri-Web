@@ -114,3 +114,10 @@ dist
 
 # Tauri build output
 src-tauri/target/
+
+# Ignore user backups and recovery JSON files
+/public/cadangan_*.json
+/public/backup_*.json
+/public/master_*.json
+/public/assets/aistudio/
+

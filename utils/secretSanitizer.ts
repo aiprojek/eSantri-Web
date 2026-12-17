@@ -429,6 +429,11 @@ export const mergeSettingsPreservingLocalSecrets = <T extends Record<string, any
         };
     }
 
+    // 5. Preserve local raporCloudConfig if incoming settings payload omits it completely
+    if (merged.raporCloudConfig === undefined && localSettings.raporCloudConfig) {
+        merged.raporCloudConfig = localSettings.raporCloudConfig;
+    }
+
     return merged as T;
 };
 

@@ -40,6 +40,7 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
 }) => {
     const { onUpdateSettings, showToast } = useAppContext();
     const currentUrl = settings.psbConfig?.googleScriptUrl || '';
+    const hasExistingEndpoint = currentUrl.trim().length > 0;
     const currentProvider: PsbCloudProvider = settings.psbConfig?.backendProvider || 'gas';
     const currentApiKey = settings.psbConfig?.cloudApiKey || '';
     const savedPub = (settings.psbConfig?.cloudPublicKey || '').trim();
@@ -47,7 +48,7 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
     const initialPublicKey = savedPub || (usesDualKeyProvider(currentProvider) ? generatePsbPublicKey() : '');
     const initialAdminKey = (savedAdm && savedAdm !== initialPublicKey)
         ? savedAdm
-        : (usesDualKeyProvider(currentProvider) ? generatePsbAdminKey(initialPublicKey) : '');
+        : (usesDualKeyProvider(currentProvider) && !hasExistingEndpoint ? generatePsbAdminKey(initialPublicKey) : '');
     const currentFolderId = settings.psbConfig?.driveFolderId || '';
     const currentBucket = settings.psbConfig?.supabaseBucket || 'psb-berkas';
 
@@ -104,6 +105,12 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
     const hasUnsavedKeyChanges =
         usesDualKeyProvider(backendProvider) &&
         (cloudPublicKey.trim() !== savedPub || cloudAdminKey.trim() !== savedAdm);
+
+    const isMissingSyncedKey =
+        hasExistingEndpoint &&
+        backendProvider === currentProvider &&
+        ((usesDualKeyProvider(backendProvider) && !cloudAdminKey.trim()) ||
+            (backendProvider === 'supabase' && !cloudApiKey.trim()));
 
     if (!isOpen) return null;
 
@@ -172,7 +179,12 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                 return;
             }
             if (cleanAdm.length < 32) {
-                showToast('Kunci Admin (ADMIN_KEY) minimal 32 karakter acak. Klik "Acak Ulang" untuk membuat otomatis.', 'error');
+                showToast(
+                    hasExistingEndpoint && !savedAdm
+                        ? 'Kunci Admin (ADMIN_KEY) belum diisi. Tempel ADMIN_KEY lama dari PC utama (jangan klik "Acak Ulang" kecuali ingin mengganti kunci di server).'
+                        : 'Kunci Admin (ADMIN_KEY) minimal 32 karakter acak. Klik "Acak Ulang" untuk membuat otomatis.',
+                    'error'
+                );
                 return;
             }
             if (cleanAdm === cleanPub) {
@@ -266,6 +278,24 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                         )}
                     </div>
 
+                    {/* Alert: Existing synced endpoint missing local-only admin/API key */}
+                    {isMissingSyncedKey && (
+                        <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex items-start gap-2.5 text-[11px] leading-relaxed">
+                            <i className="bi bi-exclamation-triangle-fill text-amber-600 text-sm shrink-0 mt-0.5"></i>
+                            <div>
+                                <strong className="block mb-0.5">
+                                    {backendProvider === 'supabase'
+                                        ? 'API Key / Anon Key Supabase belum terisi di perangkat ini.'
+                                        : 'Kunci Admin (ADMIN_KEY) belum terisi di perangkat ini.'}
+                                </strong>
+                                Demi keamanan, kunci rahasia admin &amp; API Key PSB <strong>sengaja tidak ikut dikirim lewat Sinkronisasi Cloud maupun backup JSON biasa</strong> (meski E2EE aktif).{' '}
+                                {backendProvider === 'supabase'
+                                    ? 'Tempel kunci dari PC utama atau pulihkan Cadangan Terenkripsi (dengan kata sandi), lalu login ulang akun Admin Supabase di bawah.'
+                                    : 'Tempel ADMIN_KEY yang sama persis dari PC utama (atau pulihkan Cadangan Terenkripsi dengan kata sandi). Jangan klik "Acak Ulang" kecuali Anda juga akan memperbarui kunci di server.'}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Provider Selector */}
                     <div>
                         <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
@@ -284,7 +314,14 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                                             if (usesDualKeyProvider(pid)) {
                                                 const pub = cloudPublicKey.trim() || generatePsbPublicKey();
                                                 if (!cloudPublicKey.trim()) setCloudPublicKey(pub);
-                                                if (!cloudAdminKey.trim() || cloudAdminKey.trim() === pub) setCloudAdminKey(generatePsbAdminKey(pub));
+                                                const preserveEmptyForSyncedServer =
+                                                    hasExistingEndpoint && pid === currentProvider && !savedAdm;
+                                                if (
+                                                    !preserveEmptyForSyncedServer &&
+                                                    (!cloudAdminKey.trim() || cloudAdminKey.trim() === pub)
+                                                ) {
+                                                    setCloudAdminKey(generatePsbAdminKey(pub));
+                                                }
                                             }
                                             setTestResult(null);
                                         }}
@@ -354,7 +391,13 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                                 placeholder={providerMeta.apiKeyPlaceholder}
                                 className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-hidden bg-white"
                             />
-                            <p className="text-[11px] text-gray-500 mt-1">{providerMeta.apiKeyHelp}</p>
+                            <p className="text-[11px] text-gray-500 mt-1 leading-snug">
+                                {providerMeta.apiKeyHelp}{' '}
+                                <span className="text-amber-800">
+                                    Demi keamanan, nilai ini tidak ikut sinkronisasi Cloud maupun backup JSON biasa (walau E2EE aktif). Saat pindah PC, tempel manual atau pulihkan <strong>Cadangan Terenkripsi</strong>.
+                                    {backendProvider === 'supabase' ? ' Sesi login admin Supabase juga hanya tersimpan sementara di browser ini dan perlu masuk ulang di PC baru.' : ''}
+                                </span>
+                            </p>
                         </div>
                     )}
 
@@ -464,7 +507,8 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
                                     <strong>RAHASIA:</strong>{' '}
                                     {backendProvider === 'gas'
                                         ? 'Hanya disimpan lokal di perangkat Admin & Script Properties GAS. Tidak pernah masuk ke HTML formulir publik. Wajib untuk menarik data & mengunduh lampiran (akses ditolak jika kosong).'
-                                        : 'Hanya disimpan lokal di perangkat Admin & Cloudflare Worker Secret (ADMIN_KEY). Tidak pernah masuk ke HTML formulir publik. Wajib untuk menarik data, mengunduh, & menghapus berkas privat di R2.'}
+                                        : 'Hanya disimpan lokal di perangkat Admin & Cloudflare Worker Secret (ADMIN_KEY). Tidak pernah masuk ke HTML formulir publik. Wajib untuk menarik data, mengunduh, & menghapus berkas privat di R2.'}{' '}
+                                    <strong>Tidak ikut sinkronisasi Cloud maupun backup JSON biasa (walau E2EE aktif)</strong> — saat pindah PC, salin manual dari PC utama atau gunakan <strong>Cadangan Terenkripsi</strong>.
                                 </p>
                             </div>
                         </div>

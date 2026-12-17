@@ -216,6 +216,14 @@ export const psbPanduan: PanduanSectionData = {
                             <li><strong>Supabase v3:</strong> Buat akun Admin panitia di <em>Authentication &gt; Users</em>, jalankan SQL Setup v3 di <em>SQL Editor</em> (membuat tabel <code>psb_admins</code>, fungsi <code>is_psb_admin()</code> &amp; <code>psb_is_admin_session()</code>, <code>psb_schema_version()</code> v3, serta bucket privat <code>psb-berkas</code>), jalankan perintah <code>INSERT INTO public.psb_admins</code> untuk mendaftarkan admin, matikan <em>Allow new users to sign up</em>, lalu masuk lewat tombol <strong>Login Admin Supabase</strong> dan uji koneksi.</li>
                         </ol>
                     </div>
+
+                    {/* Kebijakan Sinkronisasi Kunci Admin PSB */}
+                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-950 flex items-start gap-2.5">
+                        <i className="bi bi-shield-lock-fill text-rose-600 text-base shrink-0 mt-0.5"></i>
+                        <div className="leading-relaxed text-[11px]">
+                            <strong>Kunci Admin Tidak Ikut Sinkron Cloud:</strong> URL endpoint, pilihan penyedia, folder Drive/bucket, dan <code>PUBLIC_KEY</code> ikut tersinkron bersama Master Data. Namun <strong><code>ADMIN_KEY</code> dan <code>API_KEY</code> sengaja tidak ikut dikirim lewat Sinkronisasi Cloud maupun backup JSON biasa</strong> (walau E2EE aktif) demi keamanan. Di PC baru, buka <strong>Koneksi Cloud</strong> lalu tempel <code>ADMIN_KEY</code> lama dari PC utama (jangan klik <em>Acak Ulang</em> kecuali ingin mengganti kunci di server), atau pindahkan sekaligus menggunakan <strong>Cadangan Terenkripsi (dengan kata sandi)</strong>. Untuk Supabase, sesi login admin juga perlu masuk ulang di PC baru.
+                        </div>
+                    </div>
                 </div>
             )
         },

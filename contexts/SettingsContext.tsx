@@ -7,7 +7,7 @@ import { initialSettings, initialSantri } from '../data/mock';
 import { logActivity as logActivityHelper, resolveActiveUsername } from '../services/logService';
 import { CURRENT_PERMISSION_VERSION, migrateUserPermissions } from '../services/permissionMigrationService';
 import { encryptBackupPayload } from '../utils/encryptedBackup';
-import { sanitizeSettingsForPlainBackup } from '../utils/secretSanitizer';
+import { sanitizeSettingsForExternalSync, sanitizeSettingsForPlainBackup } from '../utils/secretSanitizer';
 import { triggerBlobDownload } from '../utils/blobDownload';
 import { serializeObjectToJsonParts } from '../utils/chunkedJson';
 import { compactAuditLogsList, DEFAULT_AUDIT_BACKUP_MAX_NON_WA } from '../utils/auditLogCompact';
@@ -36,8 +36,83 @@ export const prepareJsonBackupOutput = async (
     };
 };
 
+const stableSerializeSettings = (value: unknown): string => {
+    if (value === null || value === undefined) return 'null';
+    if (typeof value !== 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) {
+        return `[${value.map((item) => stableSerializeSettings(item)).join(',')}]`;
+    }
+    if (value instanceof Date) return JSON.stringify(value.toISOString());
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj)
+        .filter((k) => obj[k] !== undefined)
+        .sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableSerializeSettings(obj[k])}`).join(',')}}`;
+};
+
+const normalizeSettingsWithoutCloudSyncAndMeta = (
+    raw?: Partial<PondokSettingsWithId> | null
+): Record<string, unknown> => {
+    const base = raw || initialSettings;
+    const merged: Record<string, any> = {
+        ...initialSettings,
+        ...base,
+        psbConfig: { ...initialSettings.psbConfig, ...(base.psbConfig || {}) },
+        backupConfig: { ...initialSettings.backupConfig, ...(base.backupConfig || {}) },
+        aiConfig: { ...initialSettings.aiConfig, ...(base.aiConfig || {}) },
+        portalConfig: { ...initialSettings.portalConfig, ...(base.portalConfig || {}) },
+        perpusConfig: { ...initialSettings.perpusConfig, ...(base.perpusConfig || {}) },
+        nisSettings: {
+            ...initialSettings.nisSettings,
+            ...(base.nisSettings || {}),
+            jenjangConfig: base.nisSettings?.jenjangConfig || initialSettings.nisSettings.jenjangConfig,
+        },
+        jenjang: base.jenjang || [],
+        kelas: base.kelas || [],
+        rombel: base.rombel || [],
+        tenagaPengajar: base.tenagaPengajar || [],
+        mataPelajaran: base.mataPelajaran || [],
+        biaya: base.biaya || [],
+    };
+    delete merged.id;
+    delete merged.lastModified;
+    delete merged.cloudSyncConfig;
+    return merged;
+};
+
+export const isCloudSyncConfigOnlySettingsChange = (
+    previous?: Partial<PondokSettingsWithId> | null,
+    next?: Partial<PondokSettingsWithId> | null
+): boolean => {
+    return (
+        stableSerializeSettings(normalizeSettingsWithoutCloudSyncAndMeta(previous)) ===
+        stableSerializeSettings(normalizeSettingsWithoutCloudSyncAndMeta(next))
+    );
+};
+
+export const hasSyncableSettingsChanged = (
+    previous?: Partial<PondokSettingsWithId> | null,
+    next?: Partial<PondokSettingsWithId> | null
+): boolean => {
+    const prevSyncable = sanitizeSettingsForExternalSync(normalizeSettingsWithoutCloudSyncAndMeta(previous));
+    const nextSyncable = sanitizeSettingsForExternalSync(normalizeSettingsWithoutCloudSyncAndMeta(next));
+    return stableSerializeSettings(prevSyncable) !== stableSerializeSettings(nextSyncable);
+};
+
+export const computeNextSettingsLastModified = (
+    previous?: Partial<PondokSettingsWithId> | null,
+    next?: Partial<PondokSettingsWithId> | null,
+    nowMs: number = Date.now()
+): number | undefined => {
+    if (!hasSyncableSettingsChanged(previous, next)) {
+        return previous?.lastModified;
+    }
+    return nowMs;
+};
+
 interface SaveSettingsOptions {
     skipAudit?: boolean;
+    preserveLastModified?: boolean;
 }
 
 interface SettingsContextType {
@@ -173,10 +248,38 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, []);
 
     const onSaveSettings = useCallback(async (newSettings: PondokSettings, options?: SaveSettingsOptions) => {
-        const id = settings.id;
-        const previousSettings = settingsList[0] || null;
-        const settingsWithId = { ...newSettings, id, lastModified: Date.now() };
-        await db.settings.put(settingsWithId);
+        const latestDbRow = (await db.settings.toArray())[0] || null;
+        const previousSettings = settingsList[0] || latestDbRow || null;
+        const id = settings.id ?? latestDbRow?.id;
+        const onlyCloudSyncChanged =
+            isCloudSyncConfigOnlySettingsChange(previousSettings, newSettings) ||
+            (latestDbRow !== null && isCloudSyncConfigOnlySettingsChange(latestDbRow, newSettings));
+
+        if (onlyCloudSyncChanged && id !== undefined) {
+            await db.settings.update(id, { cloudSyncConfig: newSettings.cloudSyncConfig });
+        } else {
+            const syncBase =
+                latestDbRow !== null && !hasSyncableSettingsChanged(latestDbRow, newSettings)
+                    ? latestDbRow
+                    : previousSettings;
+            const preservedBase = latestDbRow?.lastModified !== undefined ? latestDbRow : previousSettings;
+            const nextLastModified = options?.preserveLastModified
+                ? preservedBase?.lastModified
+                : computeNextSettingsLastModified(syncBase, newSettings, Date.now());
+            const { lastModified: _ignoredLastModified, ...restNewSettings } = newSettings as PondokSettingsWithId;
+            const resolvedLastModified =
+                nextLastModified !== undefined
+                    ? nextLastModified
+                    : !hasSyncableSettingsChanged(syncBase, newSettings)
+                      ? latestDbRow?.lastModified
+                      : undefined;
+            const settingsWithId: PondokSettingsWithId = {
+                ...restNewSettings,
+                ...(id !== undefined ? { id } : {}),
+                ...(resolvedLastModified !== undefined ? { lastModified: resolvedLastModified } : {}),
+            };
+            await db.settings.put(settingsWithId);
+        }
         
         // Sync Firebase Custom Config to localStorage for firebase.ts
         if (newSettings.cloudSyncConfig?.firebaseApiKey && newSettings.cloudSyncConfig?.firebaseProjectId) {

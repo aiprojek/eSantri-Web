@@ -20,7 +20,7 @@ export const isNumericKeySyncTable = (tableName: string): boolean =>
 export const isSettingsCloudConfigOnlyUpdate = (mods: any): boolean => {
     if (!mods || typeof mods !== 'object') return false;
     const modKeys = Object.keys(mods);
-    return modKeys.length === 1 && modKeys[0] === 'cloudSyncConfig';
+    return modKeys.length > 0 && modKeys.every((key) => key === 'cloudSyncConfig' || key.startsWith('cloudSyncConfig.'));
 };
 
 export const getSyncTimeMs = (val: unknown): number => {

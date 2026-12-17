@@ -1022,9 +1022,15 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                                             </button>
                                         )}
                                     </div>
-                                    <p className="text-[11px] text-rose-700 mt-1">
-                                        Disimpan lokal di perangkat Admin saja (tidak masuk ke tautan/HTML). Wajib untuk sinkronisasi &amp; baca pendaftar.
+                                    <p className="text-[11px] text-rose-700 mt-1 leading-snug">
+                                        Disimpan lokal di perangkat Admin saja (tidak masuk ke tautan/HTML, serta <strong>tidak ikut sinkronisasi Cloud maupun backup JSON biasa</strong> walau E2EE aktif). Wajib untuk sinkronisasi &amp; baca pendaftar.
                                     </p>
+                                    {portalConfig.gasEndpoint?.trim() && !portalConfig.gasAdminKey?.trim() && (
+                                        <p className="text-[11px] text-amber-950 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-1.5 mt-1.5 leading-snug">
+                                            <i className="bi bi-exclamation-triangle-fill text-amber-600 mr-1"></i>
+                                            URL GAS sudah terisi tetapi <code>ADMIN_KEY</code> masih kosong di PC ini. Tempel <code>ADMIN_KEY</code> lama dari PC utama atau pulihkan <strong>Cadangan Terenkripsi</strong> (jangan klik <em>Acak Ulang</em> kecuali Anda akan deploy ulang GAS).
+                                        </p>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -1100,8 +1106,14 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                             </div>
                             <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed">
                                 <i className="bi bi-shield-lock-fill text-amber-700 mr-1.5"></i>
-                                Pastikan Anda memasang binding KV <code>PORTAL_KV</code> dan secret <code>ADMIN_KEY</code> di Cloudflare Worker (<strong>Settings &gt; Variables and Secrets</strong>) dengan nilai yang sama persis. Kunci ini hanya dipakai Admin untuk sinkronisasi (tidak pernah dikirim ke HTML/tautan publik).
+                                Pastikan Anda memasang binding KV <code>PORTAL_KV</code> dan secret <code>ADMIN_KEY</code> di Cloudflare Worker (<strong>Settings &gt; Variables and Secrets</strong>) dengan nilai yang sama persis. Kunci ini hanya dipakai Admin untuk sinkronisasi (tidak pernah dikirim ke HTML/tautan publik, serta <strong>tidak ikut sinkronisasi Cloud maupun backup JSON biasa</strong> walau E2EE aktif).
                             </p>
+                            {portalConfig.cloudflareWorkerUrl?.trim() && !portalConfig.cloudflareApiKey?.trim() && (
+                                <p className="text-[11px] text-amber-950 bg-amber-100/70 border border-amber-300 rounded-lg px-3 py-2 leading-snug">
+                                    <i className="bi bi-exclamation-triangle-fill text-amber-700 mr-1.5"></i>
+                                    URL Worker sudah terisi tetapi <code>ADMIN_KEY</code> masih kosong di PC ini. Tempel <code>ADMIN_KEY</code> lama dari PC utama atau pulihkan <strong>Cadangan Terenkripsi</strong> (jangan klik <em>Acak Ulang</em> kecuali Anda akan memperbarui secret di Cloudflare Worker).
+                                </p>
+                            )}
                         </div>
                     )}
 
@@ -1235,6 +1247,9 @@ export const TabPortal: React.FC<TabPortalProps> = ({
                                             </span>
                                         )}
                                     </div>
+                                    <p className="text-[10px] text-emerald-900/90 leading-snug">
+                                        URL Project &amp; Publishable/Anon Key ikut tersinkron bersama Master Data, sedangkan sesi login admin Supabase hanya tersimpan di browser ini dan perlu masuk ulang saat pindah PC.
+                                    </p>
 
                                     {activeSbSession ? (
                                         <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-emerald-200 rounded-xl p-2.5">

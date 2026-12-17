@@ -1557,6 +1557,13 @@ export const TabGeneratorFormulir: React.FC<TabGeneratorFormulirProps> = ({
                                     )}
                                 </div>
 
+                                <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[10px] text-slate-600 leading-relaxed flex items-start gap-2">
+                                    <i className="bi bi-cloud-check-fill text-teal-600 text-xs shrink-0 mt-0.5"></i>
+                                    <span>
+                                        <strong>Sinkronisasi Pengaturan:</strong> Setelah menekan <strong>Simpan Default Pondok</strong>, konfigurasi Cloud Rapor (penyedia, URL endpoint, mode tab, tujuan WA, dan key yang tersimpan) <strong>ikut tersinkron otomatis</strong> bersama Master Data. Tip: jika memakai <strong>Cloudflare D1/R2</strong> dengan <code>API_KEY</code> rahasia, aktifkan <strong>E2EE Sinkronisasi</strong> agar payload tetap terenkripsi di cloud.
+                                    </span>
+                                </div>
+
                                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                                     <button
                                         type="button"

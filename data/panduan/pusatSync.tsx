@@ -378,6 +378,71 @@ export const pusatSyncPanduan: PanduanSectionData = {
                     </div>
                 </div>
             )
+        },
+        {
+            title: '8. FAQ: Mengapa Kunci Admin PSB & Portal Kosong di PC Baru?',
+            color: 'amber',
+            content: (
+                <div className="space-y-3 text-sm text-gray-700">
+                    <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/80 text-xs text-amber-950 flex items-start gap-2.5">
+                        <i className="bi bi-shield-lock-fill text-amber-600 text-base shrink-0 mt-0.5"></i>
+                        <div className="leading-relaxed text-[11px]">
+                            <strong className="block mb-0.5">Demi keamanan, kunci rahasia admin sengaja tidak ikut dikirim ke cloud.</strong>
+                            Aturan ini berlaku di seluruh 6 penyedia sinkronisasi (Dropbox, WebDAV, Cloudflare R2, Firebase, Cloudflare D1, dan Supabase) — <strong>meskipun Enkripsi E2EE sedang aktif</strong> — serta pada file <strong>backup <code>.json</code> polos (tanpa password)</strong>. Tujuannya agar kunci berwenang tinggi tidak ikut tersebar ke perangkat staf atau terbaca bila akun penyimpanan cloud/file backup biasa bocor.
+                        </div>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                        <table className="w-full text-left border-collapse text-[11px]">
+                            <thead>
+                                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700">
+                                    <th className="py-2 px-3 font-bold">Fitur / Modul</th>
+                                    <th className="py-2 px-3 font-bold">Ikut Sinkron Otomatis</th>
+                                    <th className="py-2 px-3 font-bold">Tetap Lokal (Tidak Ikut Sync)</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-slate-600 align-top">
+                                <tr>
+                                    <td className="py-2 px-3 font-bold text-slate-800 whitespace-nowrap">PSB Cloud</td>
+                                    <td className="py-2 px-3">Pilihan penyedia, URL endpoint, <code>PUBLIC_KEY</code>, folder Drive / bucket Supabase, metode kirim, &amp; template formulir.</td>
+                                    <td className="py-2 px-3"><code>ADMIN_KEY</code> (<code>cloudAdminKey</code>), <code>API_KEY</code> (<code>cloudApiKey</code>), serta sesi login admin Supabase (sementara per browser).</td>
+                                </tr>
+                                <tr>
+                                    <td className="py-2 px-3 font-bold text-slate-800 whitespace-nowrap">Portal Wali</td>
+                                    <td className="py-2 px-3">Pilihan penyedia, URL endpoint, <code>PUBLIC_KEY</code>, Publishable/Anon Key Supabase, tema, &amp; pengumuman.</td>
+                                    <td className="py-2 px-3"><code>ADMIN_KEY</code> GAS (<code>gasAdminKey</code>), <code>ADMIN_KEY</code> Cloudflare Worker (<code>cloudflareApiKey</code>), serta sesi login admin Supabase (sementara per browser).</td>
+                                </tr>
+                                <tr>
+                                    <td className="py-2 px-3 font-bold text-slate-800 whitespace-nowrap">Rapor Cloud</td>
+                                    <td className="py-2 px-3">Pilihan penyedia, URL endpoint, mode tab, tujuan WA, &amp; key yang tersimpan setelah menekan <em>Simpan Default Pondok</em>.</td>
+                                    <td className="py-2 px-3">Tidak ada yang dibuang. <em>Tip:</em> jika memakai Cloudflare D1/R2 dengan <code>API_KEY</code> rahasia, aktifkan <strong>E2EE Sinkronisasi</strong>.</td>
+                                </tr>
+                                <tr>
+                                    <td className="py-2 px-3 font-bold text-slate-800 whitespace-nowrap">AI Assistant (BYOK)</td>
+                                    <td className="py-2 px-3">Pilihan penyedia &amp; model AI yang digunakan.</td>
+                                    <td className="py-2 px-3">API key pribadi (Gemini, OpenAI, OpenRouter).</td>
+                                </tr>
+                                <tr>
+                                    <td className="py-2 px-3 font-bold text-slate-800 whitespace-nowrap">Koneksi Sync Cloud</td>
+                                    <td className="py-2 px-3">Tidak ada (diatur mandiri per perangkat atau lewat kode pairing).</td>
+                                    <td className="py-2 px-3">Seluruh token/kunci koneksi sync (<code>cloudSyncConfig</code>). <em>Catatan:</em> backup <code>.json</code> polos juga membuang kunci D1/R2/Supabase.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl border border-teal-200 bg-teal-50/70 text-[11px] text-teal-950 space-y-1.5 leading-relaxed">
+                        <strong className="font-bold flex items-center gap-1.5 text-teal-900 text-xs">
+                            <i className="bi bi-pc-display-horizontal text-teal-600"></i> Cara Pindah PC / Mengisi Ulang Kunci Admin
+                        </strong>
+                        <ul className="list-disc pl-4 space-y-1">
+                            <li><strong>Cara Cepat (Sekali Jalan):</strong> Buat <strong>Cadangan Terenkripsi (<code>.json</code> dengan password AES-GCM)</strong> di <em>Pengaturan &gt; Backup &amp; Restore</em> pada PC utama, lalu restore di PC baru. Seluruh data sekaligus kunci admin ikut terbawa dengan aman.</li>
+                            <li><strong>Cara Manual via Cloud Sync:</strong> Tarik Master Data seperti biasa (URL &amp; pengaturan umum langsung terisi), lalu buka menu <strong>PSB &gt; Koneksi Cloud</strong> dan <strong>Portal Wali</strong> untuk menempel <code>ADMIN_KEY</code> lama dari PC utama.</li>
+                            <li><strong>Penting — Jangan Klik &ldquo;Acak Ulang&rdquo;:</strong> Jika URL endpoint sudah terhubung ke server yang aktif, <strong>jangan</strong> klik <em>Acak Ulang</em> kecuali Anda memang berencana mengganti kunci dan men-deploy ulang script GAS / Cloudflare Worker Anda.</li>
+                        </ul>
+                    </div>
+                </div>
+            )
         }
     ]
 };

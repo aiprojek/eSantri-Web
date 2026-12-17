@@ -4,7 +4,11 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../db';
 import { initialSettings } from '../data/mock';
-import { prepareJsonBackupOutput } from '../contexts/SettingsContext';
+import {
+    computeNextSettingsLastModified,
+    isCloudSyncConfigOnlySettingsChange,
+    prepareJsonBackupOutput,
+} from '../contexts/SettingsContext';
 import {
     ADMIN_PERMISSIONS,
     hashSecret,
@@ -27,6 +31,8 @@ import {
     DEFAULT_AUDIT_SNAPSHOT_MAX_CHARS,
 } from '../utils/auditLogCompact';
 import { parseLargeJsonBackupStream, readBackupOrSyncBlob } from '../utils/streamingJsonBackup';
+import { mergeSettingsPreservingLocalSecrets } from '../utils/secretSanitizer';
+import { isSettingsCloudConfigOnlyUpdate } from '../services/syncRecordDomainUtils';
 import {
     createVirtualSyncDevice,
     destroyVirtualSyncDevice,
@@ -682,6 +688,14 @@ describe('Streaming JSON/GZIP backup parser, audit log compaction & cross-provid
 
         expect(d1MockState.clearRecordStoreCursor).toHaveBeenCalledWith('cloudflare_d1', 'tenant-1');
         expect(d1MockState.pullRecordStoreChanges).toHaveBeenCalledTimes(1);
+        expect(d1MockState.pullRecordStoreChanges).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({
+                tenantId: 'tenant-1',
+                role: 'staff',
+                preferCloudSettings: true,
+            })
+        );
         expect(res).toEqual({
             provider: 'cloudflare_d1',
             status: 'synced',
@@ -728,5 +742,290 @@ describe('Streaming JSON/GZIP backup parser, audit log compaction & cross-provid
         const effectiveWmMs = Date.parse(mergeRes.effectiveWatermark || mergeRes.timestamp || '');
         const clientSettings = (await client.database.settings.toArray())[0];
         expect(clientSettings.lastModified || 0).toBeLessThanOrEqual(effectiveWmMs);
+    });
+});
+
+describe('Settings timestamp preservation and PSB/Portal/Rapor cloud config sync', () => {
+    const devicesToCleanup: VirtualSyncDevice[] = [];
+
+    beforeAll(() => {
+        installEnv();
+    });
+
+    afterEach(async () => {
+        while (devicesToCleanup.length > 0) {
+            const dev = devicesToCleanup.pop();
+            if (dev) await destroyVirtualSyncDevice(dev);
+        }
+    });
+
+    it('preserves lastModified on cloudSyncConfig-only and local-secret-only changes, and bumps on syncable edits', () => {
+        const nowMs = Date.parse('2026-07-01T12:00:00.000Z');
+        const prev = {
+            ...initialSettings,
+            id: 1,
+            lastModified: 1000,
+            cloudSyncConfig: { ...initialSettings.cloudSyncConfig, provider: 'none' as const },
+        };
+
+        const onlyCloudSync = {
+            ...prev,
+            cloudSyncConfig: {
+                ...prev.cloudSyncConfig,
+                provider: 'dropbox' as const,
+                dropboxAppKey: 'app-key-123',
+            },
+        };
+        expect(isCloudSyncConfigOnlySettingsChange(prev, onlyCloudSync)).toBe(true);
+        expect(computeNextSettingsLastModified(prev, onlyCloudSync, nowMs)).toBe(1000);
+
+        // Fresh device with no previous settings row and only cloudSyncConfig changed keeps lastModified undefined
+        const freshCloudOnly = {
+            ...initialSettings,
+            cloudSyncConfig: { ...initialSettings.cloudSyncConfig, provider: 'cloudflare_d1' as const },
+        };
+        expect(computeNextSettingsLastModified(null, freshCloudOnly, nowMs)).toBeUndefined();
+
+        // Local-only admin secrets do not bump lastModified, and are NOT treated as cloudSyncConfig-only
+        const basePortal = prev.portalConfig!;
+        const onlyAdminSecret = {
+            ...prev,
+            psbConfig: { ...prev.psbConfig, cloudAdminKey: 'adm_' + 'x'.repeat(36) },
+            portalConfig: { ...basePortal, gasAdminKey: 'adm_' + 'y'.repeat(36) },
+        };
+        expect(isCloudSyncConfigOnlySettingsChange(prev, onlyAdminSecret)).toBe(false);
+        expect(computeNextSettingsLastModified(prev, onlyAdminSecret, nowMs)).toBe(1000);
+
+        // Syncable PSB / Portal / Rapor endpoint changes MUST bump lastModified
+        expect(
+            computeNextSettingsLastModified(
+                prev,
+                { ...prev, psbConfig: { ...prev.psbConfig, googleScriptUrl: 'https://script.google.com/macros/s/abc/exec' } },
+                nowMs
+            )
+        ).toBe(nowMs);
+        expect(
+            computeNextSettingsLastModified(
+                prev,
+                {
+                    ...prev,
+                    portalConfig: { ...basePortal, gasEndpoint: 'https://script.google.com/macros/s/def/exec' },
+                },
+                nowMs
+            )
+        ).toBe(nowMs);
+        expect(
+            computeNextSettingsLastModified(
+                prev,
+                {
+                    ...prev,
+                    raporCloudConfig: {
+                        backendProvider: 'gas',
+                        googleScriptUrl: 'https://script.google.com/macros/s/ghi/exec',
+                    },
+                },
+                nowMs
+            )
+        ).toBe(nowMs);
+    });
+
+    it('recognizes dotted cloudSyncConfig.* Dexie diff paths as cloudSyncConfig-only updates', () => {
+        expect(isSettingsCloudConfigOnlyUpdate({ cloudSyncConfig: { provider: 'dropbox' } })).toBe(true);
+        expect(
+            isSettingsCloudConfigOnlyUpdate({
+                'cloudSyncConfig.provider': 'dropbox',
+                'cloudSyncConfig.lastPullAt': '2026-07-01T00:00:00.000Z',
+            })
+        ).toBe(true);
+        expect(isSettingsCloudConfigOnlyUpdate({})).toBe(false);
+        expect(isSettingsCloudConfigOnlyUpdate({ lastModified: 123 })).toBe(false);
+        expect(
+            isSettingsCloudConfigOnlyUpdate({
+                'cloudSyncConfig.provider': 'dropbox',
+                'psbConfig.googleScriptUrl': 'https://example.com',
+            })
+        ).toBe(false);
+    });
+
+    it('downloadAndMergeMaster syncs PSB/Portal/Rapor config when baseline > 0 after cloudSyncConfig-only save and with forceApplySettings', async () => {
+        const pc1 = await createVirtualSyncDevice({
+            name: 'cfg-pc1',
+            username: 'admin',
+            initialClockMs: Date.parse('2026-06-01T10:00:00.000Z'),
+        });
+        const pc2 = await createVirtualSyncDevice({
+            name: 'cfg-pc2',
+            username: 'admin',
+            initialClockMs: Date.parse('2026-06-02T10:00:00.000Z'),
+        });
+        devicesToCleanup.push(pc1, pc2);
+        const store = new InMemoryFileStoreAdapter({ serverNowFn: () => pc1.clockMs });
+
+        await pc1.database.settings.put({
+            ...initialSettings,
+            id: 1,
+            psbConfig: {
+                ...initialSettings.psbConfig,
+                googleScriptUrl: 'https://script.google.com/macros/s/psb-1/exec',
+                cloudPublicKey: 'pub_psb_1',
+                cloudAdminKey: 'adm_' + 'a'.repeat(36),
+            },
+            portalConfig: {
+                ...initialSettings.portalConfig,
+                gasEndpoint: 'https://script.google.com/macros/s/portal-1/exec',
+                gasAdminKey: 'adm_' + 'b'.repeat(36),
+            },
+            raporCloudConfig: {
+                backendProvider: 'gas',
+                googleScriptUrl: 'https://script.google.com/macros/s/rapor-1/exec',
+                tabMode: 'per_rombel',
+            },
+            cloudSyncConfig: pc1.config,
+            lastModified: pc1.clockMs,
+        } as any);
+        await publishMasterData(pc1.config, pc1.getDeps(store));
+
+        // PC 2 has a prior lastSync watermark (effectivePushBaseline > 0) and saved only cloudSyncConfig
+        const pc2PriorLm = pc1.clockMs - 60_000;
+        const pc2Prev = {
+            ...initialSettings,
+            id: 1,
+            cloudSyncConfig: { ...pc2.config, lastSync: '2026-05-30T00:00:00.000Z' },
+            lastModified: pc2PriorLm,
+        };
+        const pc2NextCloud = {
+            ...pc2Prev,
+            cloudSyncConfig: { ...pc2Prev.cloudSyncConfig, dropboxAppKey: 'reconnected-key' },
+        };
+        const pc2AfterCloudSave = {
+            ...pc2NextCloud,
+            lastModified: computeNextSettingsLastModified(pc2Prev, pc2NextCloud, pc2.clockMs),
+        };
+        await pc2.database.settings.put(pc2AfterCloudSave as any);
+
+        await downloadAndMergeMaster(pc2AfterCloudSave.cloudSyncConfig, {}, pc2.getDeps(store));
+        let merged = (await pc2.database.settings.toArray())[0];
+        expect(merged.psbConfig?.googleScriptUrl).toBe('https://script.google.com/macros/s/psb-1/exec');
+        expect(merged.psbConfig?.cloudAdminKey).toBeFalsy();
+        expect(merged.portalConfig?.gasEndpoint).toBe('https://script.google.com/macros/s/portal-1/exec');
+        expect(merged.portalConfig?.gasAdminKey).toBeFalsy();
+        expect(merged.raporCloudConfig?.googleScriptUrl).toBe('https://script.google.com/macros/s/rapor-1/exec');
+
+        // Also verify forceApplySettings overrides a stale future local lastModified while keeping local admin keys
+        await pc2.database.settings.put({
+            ...initialSettings,
+            id: 1,
+            psbConfig: { ...initialSettings.psbConfig, googleScriptUrl: '', cloudAdminKey: 'adm_local_keep_' + 'z'.repeat(24) },
+            cloudSyncConfig: pc2AfterCloudSave.cloudSyncConfig,
+            lastModified: pc2.clockMs + 999_999,
+        } as any);
+        await downloadAndMergeMaster(
+            pc2AfterCloudSave.cloudSyncConfig,
+            { forceApplySettings: true },
+            pc2.getDeps(store)
+        );
+        merged = (await pc2.database.settings.toArray())[0];
+        expect(merged.psbConfig?.googleScriptUrl).toBe('https://script.google.com/macros/s/psb-1/exec');
+        expect(merged.psbConfig?.cloudAdminKey).toBe('adm_local_keep_' + 'z'.repeat(24));
+    });
+
+    it('pullRecordStoreChanges applies older cloud settings when preferCloudSettings is true while preserving local secrets', async () => {
+        const actualRs = await vi.importActual<typeof import('../services/recordStoreSync')>('../services/recordStoreSync');
+        const dev = await createVirtualSyncDevice({ name: 'rs-pref', username: 'admin' });
+        devicesToCleanup.push(dev);
+        const storage = createMemoryStorage();
+        const cloudTs = Date.parse('2026-06-01T08:00:00.000Z');
+        const localTs = Date.parse('2026-06-05T08:00:00.000Z');
+
+        await dev.database.settings.put({
+            ...initialSettings,
+            id: 1,
+            psbConfig: { ...initialSettings.psbConfig, googleScriptUrl: '', cloudAdminKey: 'adm_local_' + 'k'.repeat(30) },
+            portalConfig: { ...initialSettings.portalConfig, gasEndpoint: '', gasAdminKey: 'adm_local_' + 'p'.repeat(30) },
+            lastModified: localTs,
+        } as any);
+
+        const cloudSettingsRecord = {
+            id: 'main',
+            table: 'settings',
+            lastModified: cloudTs,
+            deleted: false,
+            data: {
+                ...initialSettings,
+                psbConfig: {
+                    ...initialSettings.psbConfig,
+                    googleScriptUrl: 'https://script.google.com/macros/s/rs-psb/exec',
+                },
+                portalConfig: {
+                    ...initialSettings.portalConfig,
+                    gasEndpoint: 'https://script.google.com/macros/s/rs-portal/exec',
+                },
+                raporCloudConfig: {
+                    backendProvider: 'gas',
+                    googleScriptUrl: 'https://script.google.com/macros/s/rs-rapor/exec',
+                },
+                lastModified: cloudTs,
+            },
+        };
+
+        const adapter = {
+            providerId: 'cloudflare_d1',
+            pullChanges: vi.fn(async () => ({
+                records: [cloudSettingsRecord],
+                nextCursor: 1,
+                hasMore: false,
+                serverTime: localTs,
+            })),
+        } as any;
+
+        // Default pull skips older cloud settings
+        await actualRs.pullRecordStoreChanges(adapter, {
+            tenantId: 't-pref',
+            role: 'owner',
+            database: dev.database,
+            storage,
+        });
+        let row = (await dev.database.settings.toArray())[0];
+        expect(row.psbConfig?.googleScriptUrl || '').toBe('');
+
+        // Full-reset pull with preferCloudSettings applies cloud settings while keeping local admin secrets
+        actualRs.clearRecordStoreCursor('cloudflare_d1', 't-pref', storage);
+        await actualRs.pullRecordStoreChanges(adapter, {
+            tenantId: 't-pref',
+            role: 'owner',
+            database: dev.database,
+            storage,
+            preferCloudSettings: true,
+        });
+        row = (await dev.database.settings.toArray())[0];
+        expect(row.psbConfig?.googleScriptUrl).toBe('https://script.google.com/macros/s/rs-psb/exec');
+        expect(row.psbConfig?.cloudAdminKey).toBe('adm_local_' + 'k'.repeat(30));
+        expect(row.portalConfig?.gasEndpoint).toBe('https://script.google.com/macros/s/rs-portal/exec');
+        expect(row.portalConfig?.gasAdminKey).toBe('adm_local_' + 'p'.repeat(30));
+        expect(row.raporCloudConfig?.googleScriptUrl).toBe('https://script.google.com/macros/s/rs-rapor/exec');
+    });
+
+    it('mergeSettingsPreservingLocalSecrets retains local raporCloudConfig when incoming omits it', () => {
+        const local = {
+            raporCloudConfig: {
+                backendProvider: 'supabase' as const,
+                googleScriptUrl: 'https://xyz.supabase.co',
+                apiKey: 'sb_publishable_123',
+            },
+        };
+        const mergedOmitted = mergeSettingsPreservingLocalSecrets<Record<string, any>>(
+            { namaPondok: 'Ponpes X' },
+            local
+        );
+        expect(mergedOmitted.raporCloudConfig).toEqual(local.raporCloudConfig);
+
+        const mergedUpdated = mergeSettingsPreservingLocalSecrets(
+            {
+                namaPondok: 'Ponpes X',
+                raporCloudConfig: { backendProvider: 'gas' as const, googleScriptUrl: 'https://new.example/exec' },
+            },
+            local
+        );
+        expect(mergedUpdated.raporCloudConfig?.googleScriptUrl).toBe('https://new.example/exec');
     });
 });

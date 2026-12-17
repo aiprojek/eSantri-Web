@@ -1234,6 +1234,16 @@ export const TabCloud: React.FC<TabCloudProps> = ({ localSettings, setLocalSetti
                 </div>
             )}
 
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5 text-xs text-slate-700 flex items-start gap-3">
+                <i className="bi bi-shield-lock-fill text-teal-700 text-base mt-0.5 shrink-0"></i>
+                <div className="leading-relaxed">
+                    <div className="font-bold text-slate-900">Catatan Kunci Rahasia Saat Pindah PC / Tarik Master</div>
+                    <p className="mt-0.5 text-[11px] text-slate-600">
+                        URL endpoint &amp; pengaturan umum PSB, Portal Wali, serta konfigurasi Cloud Rapor ikut tersinkron bersama Master Data. Namun demi keamanan, <strong>kunci rahasia admin</strong> (<code>ADMIN_KEY</code> &amp; <code>API_KEY</code> PSB, <code>ADMIN_KEY</code> GAS &amp; Cloudflare Portal Wali, API key AI, serta sesi login admin Supabase PSB/Portal) <strong>sengaja tidak ikut disinkronkan ke cloud maupun backup JSON biasa</strong> (walau E2EE aktif). Atur ulang manual di menu fitur masing-masing, atau pindahkan sekaligus lewat <strong>Pengaturan &gt; Backup &amp; Restore &gt; Cadangan Terenkripsi (dengan password)</strong>.
+                    </p>
+                </div>
+            </div>
+
             {/* LANGKAH 1: PILIH MODEL KERJA SAMA MULTI-ADMIN */}
             <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">

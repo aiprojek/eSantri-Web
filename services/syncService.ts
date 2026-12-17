@@ -693,7 +693,7 @@ export const uploadStaffChanges = async (
 // ... downloadAndMergeMaster ...
 export const downloadAndMergeMaster = async (
     config: CloudSyncConfig,
-    options?: { allowPlaintext?: boolean; skipAutoReconcile?: boolean },
+    options?: { allowPlaintext?: boolean; skipAutoReconcile?: boolean; forceApplySettings?: boolean },
     deps?: SyncServiceDeps
 ) => {
     const adapter = resolveFileStoreAdapter(config, deps);
@@ -828,7 +828,7 @@ export const downloadAndMergeMaster = async (
                             const lSettings = localSettings[0];
                             const lTime = getTime(lSettings.lastModified || 0);
                             const mTime = getTime(mSettings.lastModified || 0);
-                            if (effectivePushBaseline === 0 || mTime >= lTime) {
+                            if (effectivePushBaseline === 0 || options?.forceApplySettings || mTime >= lTime) {
                                 const { id: _, ...rest } = mSettings;
                                 const mergedSettings = mergeSettingsPreservingLocalSecrets(rest, lSettings, mergePortalConfig);
                                 const nextSettingsTs = mTime > 0 ? Math.min(mTime, newWatermarkMs) : masterTimestampMs;
@@ -1720,6 +1720,7 @@ export const syncFullCloudDataForDevice = async (
             tenantId,
             role: who.role,
             database,
+            preferCloudSettings: Boolean(options?.resetCursor),
         });
         await persistSyncWatermarkAfterFullPull(database, {
             provider: 'cloudflare_d1',
@@ -1761,6 +1762,7 @@ export const syncFullCloudDataForDevice = async (
             tenantId,
             role: who.role,
             database,
+            preferCloudSettings: Boolean(options?.resetCursor),
         });
         await persistSyncWatermarkAfterFullPull(database, {
             provider: 'supabase',
@@ -1795,7 +1797,11 @@ export const syncFullCloudDataForDevice = async (
     }
 
     options?.onStep?.('downloading_data');
-    const masterRes = await downloadAndMergeMaster(config, { allowPlaintext: options?.allowPlaintext }, deps);
+    const masterRes = await downloadAndMergeMaster(
+        config,
+        { allowPlaintext: options?.allowPlaintext, forceApplySettings: Boolean(options?.resetCursor) },
+        deps
+    );
     if (masterRes.status === 'no_master' && accountMissing) {
         return {
             provider: validProvider,

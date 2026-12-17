@@ -107,6 +107,7 @@ export interface RecordStoreSyncOptions {
     batchSize?: number;
     auditLogBatchIntervalMs?: number;
     includeAuditLogs?: boolean;
+    preferCloudSettings?: boolean;
 }
 
 export interface PullRecordStoreSummary {
@@ -568,12 +569,13 @@ const applyRemoteEnvelopeToLocal = async (
         nowFn: () => number;
         rejectPlaintext: boolean;
         pendingMap: Map<string, PendingRecordOp>;
+        preferCloudSettings?: boolean;
     }
 ): Promise<{
     outcome: 'applied' | 'skipped' | 'quarantined' | 'locked';
     e2eeMeta?: E2eeConfig;
 }> => {
-    const { providerId, tenantId, database, nowFn, rejectPlaintext, pendingMap } = options;
+    const { providerId, tenantId, database, nowFn, rejectPlaintext, pendingMap, preferCloudSettings } = options;
     const tableName = rec.table;
     const docIdStr = String(rec.id);
 
@@ -598,7 +600,7 @@ const applyRemoteEnvelopeToLocal = async (
     clearRsQuarantineIfPresent(providerId, tenantId, tableName, docIdStr);
 
     const pendingLocal = pendingMap.get(`${tableName}::${docIdStr}`);
-    if (pendingLocal && pendingLocal.lastModified > rec.lastModified) {
+    if (pendingLocal && pendingLocal.lastModified > rec.lastModified && !(tableName === 'settings' && preferCloudSettings)) {
         // Mutasi lokal lebih baru & masih antre untuk dikirim: jangan ditimpa.
         return { outcome: 'skipped' };
     }
@@ -621,6 +623,7 @@ const applyRemoteEnvelopeToLocal = async (
                 mergePortalConfig
             );
             const shouldApply =
+                Boolean(preferCloudSettings) ||
                 cloudTime > localTime ||
                 (cloudTime === localTime &&
                     canonicalComparableRecordJson(candidate) > canonicalComparableRecordJson(localRows[0]));
@@ -751,6 +754,7 @@ const applyRemotePageToLocal = async (
         nowFn: () => number;
         localE2ee: E2eeConfig | undefined;
         pendingMap: Map<string, PendingRecordOp>;
+        preferCloudSettings?: boolean;
     }
 ): Promise<{
     appliedCount: number;
@@ -759,7 +763,7 @@ const applyRemotePageToLocal = async (
     discoveredLockedMeta?: E2eeConfig;
     touchedLedger: boolean;
 }> => {
-    const { providerId, tenantId, role, database, nowFn, localE2ee, pendingMap } = options;
+    const { providerId, tenantId, role, database, nowFn, localE2ee, pendingMap, preferCloudSettings } = options;
     let appliedCount = 0;
     let quarantinedCount = 0;
     let lockedCount = 0;
@@ -1004,6 +1008,7 @@ const applyRemotePageToLocal = async (
             nowFn,
             rejectPlaintext,
             pendingMap,
+            preferCloudSettings,
         });
         if (res.outcome === 'applied') {
             appliedCount += 1;
@@ -1100,6 +1105,7 @@ export const pullRecordStoreChanges = async (
                     nowFn,
                     localE2ee,
                     pendingMap,
+                    preferCloudSettings: options.preferCloudSettings,
                 });
                 appliedCount += pageRes.appliedCount;
                 quarantinedCount += pageRes.quarantinedCount;

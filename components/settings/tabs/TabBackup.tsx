@@ -753,73 +753,7 @@ export const TabBackup: React.FC<TabBackupProps> = ({ localSettings, setLocalSet
             >
                 <HealthDashboard />
 
-                {/* Banner Pemulihan Siap Pakai Al-Ittiba' Sumpiuh */}
-                <div className="rounded-2xl border-2 border-emerald-500/40 bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/70 p-5 shadow-sm space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex items-start gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md">
-                                <i className="bi bi-patch-check-fill text-xl"></i>
-                            </div>
-                            <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h4 className="text-base font-bold text-slate-900">
-                                        Pemulihan Siap Pakai: Pondok Pesantren Al Ittiba' Sumpiuh
-                                    </h4>
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                        Data Bersih & Utuh (5.3 MB)
-                                    </span>
-                                </div>
-                                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                                    Master data original Anda telah diekstrak dan dibersihkan dari tumpukan log audit (540 MB). Seluruh data lembaga, struktur akademik, guru, aset digital, dan 475 santri siap dipulihkan ke database lokal dalam 1-klik.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
 
-                    <div className="flex flex-wrap gap-2 text-xs">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100/70 text-emerald-900 font-semibold border border-emerald-200">
-                            <i className="bi bi-people-fill text-emerald-700"></i> 475 Santri
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-100/70 text-teal-900 font-semibold border border-teal-200">
-                            <i className="bi bi-mortarboard-fill text-teal-700"></i> 4 Jenjang
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-100/70 text-blue-900 font-semibold border border-blue-200">
-                            <i className="bi bi-door-open-fill text-blue-700"></i> 32 Kelas & 64 Rombel
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-100/70 text-purple-900 font-semibold border border-purple-200">
-                            <i className="bi bi-person-badge-fill text-purple-700"></i> 32 Guru / Pengajar
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-100/70 text-indigo-900 font-semibold border border-indigo-200">
-                            <i className="bi bi-book-fill text-indigo-700"></i> 52 Mata Pelajaran
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100/70 text-amber-900 font-semibold border border-amber-200">
-                            <i className="bi bi-calendar-event-fill text-amber-700"></i> 44 Agenda Kalender
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-100/70 text-rose-900 font-semibold border border-rose-200">
-                            <i className="bi bi-card-image text-rose-700"></i> 3 Aset Kop & Stempel Digital
-                        </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-emerald-200/60">
-                        <button
-                            type="button"
-                            disabled={isRestoringCleanMaster}
-                            onClick={handleRestoreCleanMaster}
-                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-all disabled:opacity-50 cursor-pointer"
-                        >
-                            <i className={isRestoringCleanMaster ? 'bi bi-arrow-repeat animate-spin' : 'bi bi-lightning-charge-fill'}></i>
-                            <span>{isRestoringCleanMaster ? 'Memuat dan Menerapkan Data...' : 'Pulihkan Database Al-Ittiba\' Sekarang'}</span>
-                        </button>
-                        <a
-                            href="/cadangan_esantri_al_ittiba.json"
-                            download="cadangan_esantri_al_ittiba_sumpiuh.json"
-                            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2.5 text-xs font-bold text-slate-700 shadow-xs transition-all"
-                        >
-                            <i className="bi bi-download text-slate-500"></i>
-                            <span>Unduh File Cadangan Bersih (.JSON 5.3 MB)</span>
-                        </a>
-                    </div>
-                </div>
 
                 <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                     <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col justify-between">

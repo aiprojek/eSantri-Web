@@ -618,15 +618,13 @@ export const uploadStaffChanges = async (
         .filter((item) => item.count > 0);
     const totalChanges = changedTableEntries.reduce((acc, item) => acc + item.count, 0);
 
-    if (data.settings.length === 0 && !forceFull) {
-        if (totalChanges === 0) {
-            return {
-                skipped: true,
-                timestamp: new Date(nowMs).toISOString(),
-                totalChanges: 0,
-                changedTables: [] as { table: string; count: number }[],
-            };
-        }
+    if (totalChanges === 0 && !forceFull) {
+        return {
+            skipped: true,
+            timestamp: new Date(nowMs).toISOString(),
+            totalChanges: 0,
+            changedTables: [] as { table: string; count: number }[],
+        };
     }
 
     const payload = {
@@ -1266,6 +1264,22 @@ export const publishMasterData = async (config: CloudSyncConfig, deps?: SyncServ
     const sanitizedSettingsRows = settingsRows.map((s) => sanitizeSettingsForExternalSync(s));
     const publishTimestamp = new Date(nowMs).toISOString();
 
+    const sanitizedAuditLogsRows = auditLogsRows.slice(-100).map((log: any) => {
+        if (!log || typeof log !== 'object') return log;
+        const clean = { ...log };
+        if (clean.details && typeof clean.details === 'object') {
+            try {
+                const detailsStr = JSON.stringify(clean.details);
+                if (detailsStr.length > 2000) {
+                    clean.details = { summary: 'Snapshot audit dipangkas untuk efisiensi sinkronisasi' };
+                }
+            } catch {
+                clean.details = null;
+            }
+        }
+        return clean;
+    });
+
     const masterData = {
         timestamp: publishTimestamp,
         santri: santriRows,
@@ -1283,7 +1297,7 @@ export const publishMasterData = async (config: CloudSyncConfig, deps?: SyncServ
         suratTemplates: suratTemplatesRows,
         arsipSurat: arsipSuratRows,
         pendaftar: pendaftarRows,
-        auditLogs: auditLogsRows,
+        auditLogs: sanitizedAuditLogsRows,
         raporRecords: raporRecordsRows,
         absensi: absensiRows,
         jurnalMengajar: jurnalMengajarRows,

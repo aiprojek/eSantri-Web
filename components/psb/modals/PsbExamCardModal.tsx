@@ -15,7 +15,6 @@ import {
     DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS,
     DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE,
     DEFAULT_PSB_EXAM_WA_TEMPLATE,
-    PSB_WA_FOOTER_BLOCK,
     PsbExamCardColorMode,
     PsbExamCardPaperSize,
     PsbPrintScaleMode,
@@ -1190,31 +1189,21 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                                 <div>
                                     <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                                        Isi Template Pesan (tidak termasuk footer)
+                                        Isi Template Pesan
                                     </label>
                                     <textarea
-                                        rows={7}
+                                        rows={8}
                                         value={waTemplate}
                                         onChange={e => setWaTemplate(e.target.value)}
-                                        className="w-full border border-slate-300 border-b-0 rounded-t-lg p-2 text-[11px] font-mono text-slate-900 focus:ring-1 focus:ring-emerald-500 outline-none block"
+                                        className="w-full border border-slate-300 rounded-lg p-2 text-[11px] font-mono text-slate-900 focus:ring-1 focus:ring-emerald-500 outline-none block"
                                         placeholder="Tulis isi pesan jadwal ujian WA..."
                                     />
-                                    <div
-                                        className="w-full border border-slate-300 bg-slate-100 rounded-b-lg px-2.5 py-2 text-[10.5px] font-mono text-slate-500 select-none"
-                                        title="Footer otomatis ini dikunci dan akan selalu disertakan di akhir pesan"
-                                    >
-                                        <div className="flex items-center gap-1 text-[9.5px] font-sans font-semibold text-slate-500 mb-1">
-                                            <i className="bi bi-lock-fill text-slate-400"></i>
-                                            Footer otomatis (dikunci, tidak dapat diubah)
-                                        </div>
-                                        <div className="whitespace-pre-wrap leading-tight">{PSB_WA_FOOTER_BLOCK}</div>
-                                    </div>
                                 </div>
                                 <div>
                                     <label className="block text-[10px] font-bold text-slate-600 mb-1">
                                         Pratinjau Pesan ({firstPendaftar.namaLengkap})
                                     </label>
-                                    <div className="w-full h-[196px] overflow-y-auto whitespace-pre-wrap break-words bg-emerald-50/40 border border-emerald-200 rounded-lg p-2 text-[11px] text-slate-800">
+                                    <div className="w-full h-[148px] overflow-y-auto whitespace-pre-wrap break-words bg-emerald-50/40 border border-emerald-200 rounded-lg p-2 text-[11px] text-slate-800">
                                         {buildExamWaMessageFor(firstPendaftar)}
                                     </div>
                                 </div>

@@ -895,17 +895,20 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                          </div>
                          <div class="flex items-start gap-2.5 text-xs text-gray-700 bg-gray-50 p-2.5 rounded-xl border border-gray-100">
                              <span class="w-5 h-5 rounded-full bg-green-600 text-white font-bold flex items-center justify-center shrink-0 text-[10px] mt-0.5">2</span>
-                             <div><strong>Kirim Pesan ke Admin:</strong> Klik tombol <em>"Kirim Pesan"</em> untuk membuka aplikasi WhatsApp ke nomor Admin lengkap dengan pesan konfirmasi pendaftaran.</div>
+                             <div><strong>Kirim Pesan ke Admin:</strong> Klik tombol <em>"Kirim Pesan"</em> untuk membuka WhatsApp Admin lengkap dengan data pendaftaran.</div>
                          </div>
                          <div class="flex items-start gap-2.5 text-xs text-amber-900 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
                              <span class="w-5 h-5 rounded-full bg-amber-600 text-white font-bold flex items-center justify-center shrink-0 text-[10px] mt-0.5">3</span>
-                             <div><strong>Jika Diblokir Browser / Pesan Kosong di WA:</strong> Tempel (<em>paste</em>) pesan yang sudah Anda salin tadi langsung ke kolom chat WhatsApp Admin lalu tekan <strong>Kirim</strong>. Jangan ubah atau hapus baris <code>PSB_START ... PSB_END</code>.</div>
+                             <div><strong>Jika Pesan Terpotong / Gagal Disalin:</strong> Klik <em>"Unduh Cadangan (.txt)"</em> lalu kirim file tersebut sebagai dokumen ke WhatsApp Admin. Jangan ubah atau hapus baris <code>PSB_START ... PSB_END</code>.</div>
                          </div>
+                     </div>
+                     <div id="waLengthWarning" class="hidden text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-2.5 mb-2 leading-relaxed">
+                         <strong>Perhatian:</strong> Panjang pesan cukup besar sehingga sebagian browser ponsel dapat memotong teks saat membuka WhatsApp. Disarankan klik <strong>Unduh Cadangan (.txt)</strong> dan kirim file tersebut langsung ke WhatsApp Admin.
                      </div>
                      <div class="space-y-2 my-3">
                          <div>
                              <label class="block font-bold text-gray-700 text-[11px] mb-1">Pesan Konfirmasi Pendaftaran:</label>
-                             <textarea id="waModalMessage" rows="4" readonly class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 font-mono text-[11px] text-gray-800 select-all outline-none" placeholder="Menyiapkan pesan..."></textarea>
+                             <textarea id="waModalMessage" rows="4" readonly class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 font-mono text-[11px] text-gray-800 outline-none" placeholder="Menyiapkan pesan..."></textarea>
                          </div>
                      </div>
                      <div class="mt-4 flex flex-col gap-2">
@@ -917,6 +920,9 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                                  <i class="bi bi-whatsapp text-base"></i> Kirim Pesan
                              </button>
                          </div>
+                         <button type="button" id="waDownloadTxtBtn" onclick="downloadWaBackupTxt()" class="w-full bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs transition">
+                             <i class="bi bi-file-earmark-arrow-down-fill text-teal-700"></i> Unduh Cadangan (.txt)
+                         </button>
                          <button type="button" onclick="closeWaModal()" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-1.5 rounded-xl text-xs transition">
                              Tutup / Periksa Kembali
                          </button>
@@ -987,38 +993,50 @@ async function submitForm(){
         formData.forEach((value,key)=>{
             if(value instanceof File) return;
             if(key==='_hp'||key==='website_hp') return;
+            const trimmedVal = typeof value === 'string' ? value.trim() : value;
+            if(trimmedVal === '' || trimmedVal === null || trimmedVal === undefined) return;
             if(key.startsWith('custom_')){
                 const labelKey=resolveCustomKey(key);
                 if(customData[labelKey]){
-                    customData[labelKey]=customData[labelKey]+', '+value;
+                    customData[labelKey]=customData[labelKey]+', '+trimmedVal;
                 }else{
-                    customData[labelKey]=value;
+                    customData[labelKey]=trimmedVal;
                 }
             }else if(key==='docs[]'){
                 const docLabel='Checklist Berkas Persyaratan';
-                customData[docLabel]=customData[docLabel]?(customData[docLabel]+', '+value):value;
+                customData[docLabel]=customData[docLabel]?(customData[docLabel]+', '+trimmedVal):trimmedVal;
             }else{
-                data[key]=value;
+                data[key]=trimmedVal;
             }
         });
-        data.customData=JSON.stringify(customData);
-
-        let payloadBlock=data;
-        const isE2ee=(typeof window.__esantriEncryptHybrid==='function');
-        if(isE2ee){
-            payloadBlock=await window.__esantriEncryptHybrid(data);
+        if(Object.keys(customData).length > 0){
+            data.customData=JSON.stringify(customData);
         }
 
-        const displayNama=isE2ee?'[TERENKRIPSI E2EE]':data.namaLengkap;
-        const noReg = data.nomorRegistrasi || 'PSB-' + new Date().getFullYear() + '-' + Math.random().toString(36).substring(2, 8).toUpperCase();
-        const tglDaftarStr = new Date(data.tanggalDaftar || Date.now()).toLocaleDateString('id-ID');
+        const cleanData={};
+        Object.keys(data).forEach(k=>{
+            const v=data[k];
+            if(v===undefined||v===null) return;
+            if(typeof v==='string'&&v.trim()==='') return;
+            cleanData[k]=v;
+        });
+
+        let payloadBlock=cleanData;
+        const isE2ee=(typeof window.__esantriEncryptHybrid==='function');
+        if(isE2ee){
+            payloadBlock=await window.__esantriEncryptHybrid(cleanData);
+        }
+
+        const displayNama=isE2ee?'[TERENKRIPSI E2EE]':(cleanData.namaLengkap||'-');
+        const noReg = cleanData.nomorRegistrasi || 'PSB-' + new Date().getFullYear() + '-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+        const tglDaftarStr = new Date(cleanData.tanggalDaftar || Date.now()).toLocaleDateString('id-ID');
 
         let message="*BUKTI PENDAFTARAN SANTRI BARU*\\n*"+${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n\\n";
         message+="Assalamu'alaikum Warahmatullahi Wabarakatuh,\\n";
         message+="Berikut bukti data pendaftaran PSB untuk:\\n\\n";
         message+="• No. Registrasi: *"+noReg+"*\\n";
         message+="• Nama Lengkap: *"+displayNama+"*\\n";
-        message+="• Jenjang: *"+${JSON.stringify(jenjangName)}+"* ("+(data.jalurPendaftaran||'Reguler')+")\\n";
+        message+="• Jenjang: *"+${JSON.stringify(jenjangName)}+"* ("+(cleanData.jalurPendaftaran||'Reguler')+")\\n";
         message+="• Status: *Baru*\\n";
         message+="• Tanggal Daftar: "+tglDaftarStr+"\\n\\n";
         message+="Lembar formulir fisik telah tercatat di posko penerimaan. Mohon simpan bukti nomor registrasi ini.\\n";
@@ -1029,8 +1047,19 @@ async function submitForm(){
         message+="di kirim dari eSantri Web by AI Projek | aiprojek01.my.id";
 
         window.__generatedPsbWaMessage = message;
+        window.__generatedPsbWaFileName = ('Cadangan_PSB_' + noReg + '.txt').replace(/[^a-zA-Z0-9._-]/g, '_');
         const ta = document.getElementById('waModalMessage');
         if(ta) ta.value = message;
+
+        const lenWarn = document.getElementById('waLengthWarning');
+        if(lenWarn){
+            const encodedLen = encodeURIComponent(message).length;
+            if(encodedLen > 3500){
+                lenWarn.classList.remove('hidden');
+            }else{
+                lenWarn.classList.add('hidden');
+            }
+        }
 
         const modal=document.getElementById('waModal');
         if(modal){
@@ -1055,24 +1084,81 @@ function closeWaModal(){
         modal.classList.remove('flex');
     }
 }
-function copyWaMessage(){
-    const ta = document.getElementById('waModalMessage');
-    const btn = document.getElementById('waCopyBtn');
-    if(!ta) return;
-    ta.select();
-    ta.setSelectionRange(0, 99999);
+async function copyPsbTextSafely(text){
+    if(!text) return false;
+    if(navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && window.isSecureContext){
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch(e) {}
+    }
+    const helper=document.createElement('textarea');
+    helper.value=text;
+    helper.setAttribute('aria-hidden','true');
+    helper.style.position='fixed';
+    helper.style.top='0';
+    helper.style.left='-9999px';
+    helper.style.width='1px';
+    helper.style.height='1px';
+    helper.style.opacity='0.01';
+    helper.style.fontSize='16px';
+    document.body.appendChild(helper);
+    let copied=false;
     try {
-        navigator.clipboard.writeText(ta.value).then(()=>{
-            const orig = btn.innerHTML;
-            btn.innerHTML = '<i class="bi bi-check2-all text-emerald-300"></i> Berhasil Disalin ke Clipboard!';
-            setTimeout(()=>{ btn.innerHTML = orig; }, 3000);
-        }).catch(()=>{
-            document.execCommand('copy');
-            alert('Pesan berhasil disalin!');
-        });
+        helper.focus({preventScroll:true});
     } catch(e) {
-        document.execCommand('copy');
-        alert('Pesan berhasil disalin!');
+        try { helper.focus(); } catch(err) {}
+    }
+    try {
+        helper.select();
+        helper.setSelectionRange(0, text.length);
+        copied=Boolean(document.execCommand && document.execCommand('copy'));
+    } catch(e) {
+        copied=false;
+    } finally {
+        try { document.body.removeChild(helper); } catch(e) {}
+    }
+    return copied;
+}
+function downloadPsbTextFile(filename, content){
+    if(!content) return false;
+    try {
+        const blob=new Blob([content],{type:'text/plain;charset=utf-8'});
+        const url=URL.createObjectURL(blob);
+        const a=document.createElement('a');
+        a.href=url;
+        a.download=filename||'Cadangan_PSB.txt';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(()=>{ try { URL.revokeObjectURL(url); } catch(e) {} }, 1500);
+        return true;
+    } catch(e) {
+        return false;
+    }
+}
+async function copyWaMessage(){
+    const text = window.__generatedPsbWaMessage || document.getElementById('waModalMessage')?.value || '';
+    const btn = document.getElementById('waCopyBtn');
+    if(!text) return;
+    const ok = await copyPsbTextSafely(text);
+    if(ok && btn){
+        const orig = btn.innerHTML;
+        btn.innerHTML = '<i class="bi bi-check2-all text-emerald-300"></i> Tersalin!';
+        setTimeout(()=>{ btn.innerHTML = orig; }, 3000);
+    } else if(!ok) {
+        alert('Browser perangkat ini membatasi fitur salin otomatis (terutama untuk pesan panjang). Silakan klik tombol "Unduh Cadangan (.txt)" lalu kirim file tersebut ke WhatsApp Admin.');
+    }
+}
+function downloadWaBackupTxt(){
+    const text = window.__generatedPsbWaMessage || document.getElementById('waModalMessage')?.value || '';
+    if(!text){
+        alert('Pesan cadangan belum siap. Silakan ulangi proses kirim formulir.');
+        return;
+    }
+    const ok = downloadPsbTextFile(window.__generatedPsbWaFileName || 'Cadangan_PSB.txt', text);
+    if(!ok){
+        alert('Gagal mengunduh file cadangan di browser ini. Silakan gunakan tombol Salin Pesan.');
     }
 }
 async function proceedWaSubmit(){
@@ -1087,7 +1173,6 @@ async function proceedWaSubmit(){
             window.open('https://wa.me/${adminPhone}?text='+encodeURIComponent(message),'_blank');
             btn.disabled=false;
             btn.innerHTML=originalText;
-            closeWaModal();
         },400);
     } catch (err) {
         alert("Gagal membuka WhatsApp: " + (err && err.message ? err.message : "Error"));
@@ -1283,9 +1368,9 @@ function openGsHelpWa(){
                              <div class="p-3 bg-green-50/80 border border-green-200 rounded-xl space-y-1">
                                  <div class="flex items-center gap-2 text-xs font-bold text-green-900">
                                      <span class="w-5 h-5 rounded-full bg-green-600 text-white flex items-center justify-center text-[10px] shrink-0">2</span>
-                                     <span>Langkah 2: Konfirmasi Otomatis ke WhatsApp Admin</span>
+                                     <span>Langkah 2: Konfirmasi Ringkas ke WhatsApp Admin</span>
                                  </div>
-                                 <p class="text-xs text-green-800 pl-7 leading-relaxed">Setelah data tersimpan, WhatsApp Admin akan terbuka secara otomatis dengan pesan konfirmasi resmi. <strong>Cukup tekan tombol KIRIM di WhatsApp</strong> (jangan menghapus kode pendaftaran).</p>
+                                 <p class="text-xs text-green-800 pl-7 leading-relaxed">Setelah data tersimpan, WhatsApp Admin akan terbuka dengan pesan konfirmasi ringkas. Unduh juga file cadangan <code>.txt</code> — file hanya perlu dikirim jika Admin menyatakan data belum masuk di server.</p>
                              </div>
                          </div>
                          <div class="mt-6 flex flex-col gap-2">
@@ -1310,12 +1395,22 @@ function openGsHelpWa(){
                              <h4 class="text-base font-bold text-gray-800">Data Siap Dikonfirmasi ke WhatsApp Admin</h4>
                              <p id="hybridDoneDesc" class="text-xs text-gray-600 mt-1 leading-relaxed"></p>
                          </div>
-                         <div class="bg-amber-50 border border-amber-200 text-amber-900 text-xs p-2.5 rounded-xl mt-3 leading-relaxed">
-                             <strong>Petunjuk:</strong> Salin pesan terlebih dahulu jika browser memblokir pembukaan otomatis, lalu klik <strong>Kirim Pesan</strong> untuk membuka WhatsApp Admin dan tekan <strong>Kirim</strong> (atau tempel pesan jika kolom WA kosong).
+                         <div class="bg-amber-50 border border-amber-200 text-amber-950 text-[11px] p-2.5 rounded-xl mt-3 space-y-1 leading-relaxed">
+                             <div class="font-bold text-amber-900">Panduan Konfirmasi (Admin &amp; Pendaftar):</div>
+                             <ol class="list-decimal pl-4 space-y-0.5">
+                                 <li>Klik <strong>Kirim Pesan</strong> untuk mengirim konfirmasi ringkas ke WhatsApp Admin.</li>
+                                 <li>Klik <strong>Unduh Cadangan (.txt)</strong> untuk menyimpan arsip pendaftaran di perangkat Anda.</li>
+                                 <li>Tunggu pengecekan dari Admin:
+                                     <ul class="list-disc pl-4 mt-0.5 space-y-0.5">
+                                         <li><strong>Jika data sudah masuk ke Cloud:</strong> file <code>.txt</code> <strong>tidak perlu dikirim</strong>.</li>
+                                         <li><strong>Jika data belum masuk ke Cloud:</strong> Anda <strong>wajib mengirim file <code>.txt</code></strong> tersebut ke WhatsApp Admin agar dapat diimpor manual.</li>
+                                     </ul>
+                                 </li>
+                             </ol>
                          </div>
                          <div class="mt-2.5">
-                             <label class="block font-bold text-gray-700 text-[11px] mb-1">Pesan Konfirmasi Pendaftaran:</label>
-                             <textarea id="hybridWaMessage" rows="3" readonly class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 font-mono text-[11px] text-gray-800 select-all outline-none"></textarea>
+                             <label class="block font-bold text-gray-700 text-[11px] mb-1">Pesan Konfirmasi Ringkas:</label>
+                             <textarea id="hybridWaMessage" rows="5" readonly class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 font-mono text-[11px] text-gray-800 outline-none"></textarea>
                          </div>
                          <div class="grid grid-cols-2 gap-2 mt-3">
                              <button type="button" id="hybridCopyBtn" onclick="copyHybridWaMessage()" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs transition">
@@ -1325,6 +1420,9 @@ function openGsHelpWa(){
                                  <i class="bi bi-whatsapp"></i> Kirim Pesan
                              </button>
                          </div>
+                         <button type="button" id="hybridDownloadTxtBtn" onclick="downloadHybridBackupTxt()" class="w-full mt-2 bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs transition">
+                             <i class="bi bi-file-earmark-arrow-down-fill text-teal-700"></i> Unduh Cadangan (.txt)
+                         </button>
                          <button type="button" onclick="finishHybridSubmit()" class="w-full mt-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 rounded-xl text-xs transition">
                              Selesai &amp; Tutup
                          </button>
@@ -1449,7 +1547,13 @@ async function proceedHybridSubmit(){
         statusTitle.textContent="Langkah 3: Menyiapkan Konfirmasi WhatsApp...";
         statusDesc.textContent="Data tersimpan! Menyiapkan konfirmasi otomatis ke Admin...";
 
-        const textOnlyData={...collected.data};
+        const textOnlyData={};
+        Object.keys(collected.data || {}).forEach(k=>{
+            const v=collected.data[k];
+            if(v===undefined||v===null) return;
+            if(typeof v==='string'&&v.trim()==='') return;
+            textOnlyData[k]=v;
+        });
         const fileCount=collected.pendingFiles.length;
         for(let i=0;i<fileCount;i++){
             textOnlyData[collected.pendingFiles[i].targetKey+'_status']="[Tersimpan di Cloud]";
@@ -1463,33 +1567,45 @@ async function proceedHybridSubmit(){
 
         if(doneDesc){
             doneDesc.textContent = fileCount > 0
-                ? ("Alhamdulillah, data pendaftaran dan " + fileCount + " berkas persyaratan Anda telah berhasil diterima dan tersimpan di sistem server panitia. Silakan tekan tombol Kirim Pesan di bawah untuk konfirmasi otomatis ke WhatsApp Panitia PSB.")
-                : "Alhamdulillah, data pendaftaran Anda telah berhasil diterima dan tersimpan di sistem server panitia (tanpa lampiran berkas). Silakan tekan tombol Kirim Pesan di bawah untuk konfirmasi otomatis ke WhatsApp Panitia PSB.";
+                ? ("Alhamdulillah, data pendaftaran dan " + fileCount + " berkas persyaratan Anda telah berhasil diterima dan tersimpan di sistem server panitia. Kirim konfirmasi ringkas ke WhatsApp Panitia PSB dan simpan file cadangan (.txt) sebagai arsip.")
+                : "Alhamdulillah, data pendaftaran Anda telah berhasil diterima dan tersimpan di sistem server panitia (tanpa lampiran berkas). Kirim konfirmasi ringkas ke WhatsApp Panitia PSB dan simpan file cadangan (.txt) sebagai arsip.";
         }
 
         let displayNama=(typeof window.__esantriEncryptHybrid==='function') ? '[TERENKRIPSI E2EE]' : (textOnlyData.namaLengkap || textOnlyData.namaSantri || '-');
         let displayWali=(typeof window.__esantriEncryptHybrid==='function') ? '[TERENKRIPSI E2EE]' : (textOnlyData.namaWali || textOnlyData.namaAyah || textOnlyData.namaIbu || '-');
         let regNo=textOnlyData.nomorRegistrasi || '-';
         let fileStatusLine = fileCount > 0
-            ? ("• Status Berkas: *✅ Berhasil Terunggah ke Server (" + fileCount + " berkas)*\\n\\n")
-            : "• Status Berkas: *Tidak Ada Berkas Dilampirkan*\\n\\n";
+            ? ("• Status Berkas: *✅ Berhasil Terunggah ke Server (" + fileCount + " berkas)*\\n")
+            : "• Status Berkas: *Tidak Ada Berkas Dilampirkan*\\n";
 
         let message="*BUKTI PENDAFTARAN SANTRI BARU (PSB ONLINE)*\\n*"+${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n\\n";
         message+="Assalamu'alaikum Admin Panitia PSB,\\n";
-        message+="Saya telah berhasil mengisi dan mengirim formulir pendaftaran santri baru secara online.\\n\\n";
+        message+="Saya telah berhasil mengirim formulir pendaftaran santri baru secara online.\\n\\n";
         message+="*Detail Pendaftar:*\\n";
         message+="• No. Registrasi: *"+regNo+"*\\n";
         message+="• Nama Calon Santri: *"+displayNama+"*\\n";
         message+="• Jenjang: *"+${JSON.stringify(jenjangName)}+"*\\n";
         message+="• Nama Wali: "+displayWali+"\\n";
-        message+=fileStatusLine;
-        message+="*KODE VERIFIKASI RESMI (JANGAN DIHAPUS):*\\n";
-        message+="PSB_BACKUP_START\\n"+encodedBackup+"\\nPSB_BACKUP_END\\n\\n";
-        message+="Mohon konfirmasi tanda terima dari Panitia PSB. Terima kasih.\\n";
+        message+="• Status Server: *✅ Data Terkirim ke Cloud*\\n";
+        message+=fileStatusLine+"\\n";
+        message+="Mohon konfirmasi apakah data pendaftaran sudah masuk di sistem panitia.\\n";
+        message+="_Catatan: Jika data belum masuk, saya akan mengirimkan file cadangan (.txt) melalui WhatsApp ini._\\n\\n";
         message+="--------------------------------------------------\\n";
         message+="dikirim dari eSantri Web by AI Projek | aiprojek01.my.id";
 
+        let backupTxt="*CADANGAN DATA PENDAFTARAN SANTRI BARU (PSB ONLINE)*\\n*"+${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n";
+        backupTxt+="No. Registrasi: "+regNo+"\\n";
+        backupTxt+="Jenjang: "+${JSON.stringify(jenjangName)}+"\\n";
+        backupTxt+="Waktu Simpan: "+new Date().toLocaleString('id-ID')+"\\n\\n";
+        backupTxt+="PENTING: Kirim file .txt ini ke WhatsApp Admin HANYA JIKA Admin mengonfirmasi data belum masuk di server Cloud.\\n";
+        backupTxt+="Jangan mengubah atau menghapus baris di antara PSB_BACKUP_START dan PSB_BACKUP_END.\\n\\n";
+        backupTxt+="PSB_BACKUP_START\\n"+encodedBackup+"\\nPSB_BACKUP_END\\n\\n";
+        backupTxt+="--------------------------------------------------\\n";
+        backupTxt+="dikirim dari eSantri Web by AI Projek | aiprojek01.my.id";
+
         window.__generatedHybridWaMessage = message;
+        window.__generatedHybridBackupTxt = backupTxt;
+        window.__generatedHybridBackupFileName = ('Cadangan_PSB_' + regNo + '.txt').replace(/[^a-zA-Z0-9._-]/g, '_');
         const hta = document.getElementById('hybridWaMessage');
         if(hta) hta.value = message;
 
@@ -1504,6 +1620,7 @@ async function proceedHybridSubmit(){
 
         // Pastikan tidak ada pesan sukses palsu
         window.__generatedHybridWaMessage = '';
+        window.__generatedHybridBackupTxt = '';
         const hta = document.getElementById('hybridWaMessage');
         if(hta) hta.value = '';
         if(doneBox) doneBox.classList.add('hidden');
@@ -1513,24 +1630,81 @@ async function proceedHybridSubmit(){
         if(errorBox) errorBox.classList.remove('hidden');
     }
 }
-function copyHybridWaMessage(){
-    const ta = document.getElementById('hybridWaMessage');
-    const btn = document.getElementById('hybridCopyBtn');
-    if(!ta) return;
-    ta.select();
-    ta.setSelectionRange(0, 99999);
+async function copyHybridTextSafely(text){
+    if(!text) return false;
+    if(navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && window.isSecureContext){
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch(e) {}
+    }
+    const helper=document.createElement('textarea');
+    helper.value=text;
+    helper.setAttribute('aria-hidden','true');
+    helper.style.position='fixed';
+    helper.style.top='0';
+    helper.style.left='-9999px';
+    helper.style.width='1px';
+    helper.style.height='1px';
+    helper.style.opacity='0.01';
+    helper.style.fontSize='16px';
+    document.body.appendChild(helper);
+    let copied=false;
     try {
-        navigator.clipboard.writeText(ta.value).then(()=>{
-            const orig = btn.innerHTML;
-            btn.innerHTML = '<i class="bi bi-check2-all text-emerald-300"></i> Tersalin!';
-            setTimeout(()=>{ btn.innerHTML = orig; }, 3000);
-        }).catch(()=>{
-            document.execCommand('copy');
-            alert('Pesan berhasil disalin!');
-        });
+        helper.focus({preventScroll:true});
     } catch(e) {
-        document.execCommand('copy');
-        alert('Pesan berhasil disalin!');
+        try { helper.focus(); } catch(err) {}
+    }
+    try {
+        helper.select();
+        helper.setSelectionRange(0, text.length);
+        copied=Boolean(document.execCommand && document.execCommand('copy'));
+    } catch(e) {
+        copied=false;
+    } finally {
+        try { document.body.removeChild(helper); } catch(e) {}
+    }
+    return copied;
+}
+function downloadHybridTextFile(filename, content){
+    if(!content) return false;
+    try {
+        const blob=new Blob([content],{type:'text/plain;charset=utf-8'});
+        const url=URL.createObjectURL(blob);
+        const a=document.createElement('a');
+        a.href=url;
+        a.download=filename||'Cadangan_PSB.txt';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(()=>{ try { URL.revokeObjectURL(url); } catch(e) {} }, 1500);
+        return true;
+    } catch(e) {
+        return false;
+    }
+}
+async function copyHybridWaMessage(){
+    const text = window.__generatedHybridWaMessage || document.getElementById('hybridWaMessage')?.value || '';
+    const btn = document.getElementById('hybridCopyBtn');
+    if(!text) return;
+    const ok = await copyHybridTextSafely(text);
+    if(ok && btn){
+        const orig = btn.innerHTML;
+        btn.innerHTML = '<i class="bi bi-check2-all text-emerald-300"></i> Tersalin!';
+        setTimeout(()=>{ btn.innerHTML = orig; }, 3000);
+    } else if(!ok) {
+        alert('Browser perangkat ini membatasi fitur salin otomatis. Silakan tekan tombol "Kirim Pesan" atau "Unduh Cadangan (.txt)".');
+    }
+}
+function downloadHybridBackupTxt(){
+    const txt = window.__generatedHybridBackupTxt || '';
+    if(!txt){
+        alert('File cadangan belum siap. Pastikan pendaftaran sudah berhasil dikirim ke server.');
+        return;
+    }
+    const ok = downloadHybridTextFile(window.__generatedHybridBackupFileName || 'Cadangan_PSB.txt', txt);
+    if(!ok){
+        alert('Gagal mengunduh file cadangan di browser ini.');
     }
 }
 function openHybridWaManual(){

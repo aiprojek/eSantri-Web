@@ -9,6 +9,9 @@ import {
     DEFAULT_PSB_EXAM_WA_TEMPLATE,
     DEFAULT_PSB_PRINT_WA_TEMPLATE,
     PSB_EXAM_CARD_FOOTER_CREDIT,
+    PSB_WA_FOOTER_BLOCK,
+    PSB_WA_FOOTER_CREDIT,
+    appendPsbWaFooter,
     extractLocalIsoDate,
     formatIndonesianDateSafe,
     formatPsbExamCardFooterText,
@@ -20,6 +23,7 @@ import {
     normalizePsbExamCardVerifikasiItems,
     parsePsbExamCardRules,
     renderPsbTemplatePlaceholders,
+    stripPsbWaFooter,
 } from '../components/psb/utils/psbExamCardUtils';
 import { generatePsbExamScheduleMessage, parsePsbCustomDataSafe } from '../components/psb/utils/psbUtils';
 
@@ -244,6 +248,30 @@ describe('psbExamCardUtils', () => {
         expect(message).toContain('1. Hadir tepat waktu\n2. Berpakaian sopan');
         expect(message).toContain('_Catatan Tambahan:_ Bawa mushaf pribadi');
         expect(message).toContain('Wali: Bapak Harits');
+        expect(message.endsWith(PSB_WA_FOOTER_BLOCK)).toBe(true);
+        expect(message.split(PSB_WA_FOOTER_CREDIT).length - 1).toBe(1);
+    });
+
+    it('keeps default WA templates body-only and locks footer without duplication', () => {
+        expect(DEFAULT_PSB_PRINT_WA_TEMPLATE).not.toContain(PSB_WA_FOOTER_CREDIT);
+        expect(DEFAULT_PSB_EXAM_WA_TEMPLATE).not.toContain(PSB_WA_FOOTER_CREDIT);
+
+        const legacyWithDoubleFooter = `Assalamu'alaikum {namaLengkap}\n\n${PSB_WA_FOOTER_BLOCK}\n\n${PSB_WA_FOOTER_BLOCK}`;
+        expect(stripPsbWaFooter(legacyWithDoubleFooter)).toBe("Assalamu'alaikum {namaLengkap}");
+
+        const appended = appendPsbWaFooter(legacyWithDoubleFooter);
+        expect(appended).toBe(`Assalamu'alaikum {namaLengkap}\n\n${PSB_WA_FOOTER_BLOCK}`);
+        expect(appended.split(PSB_WA_FOOTER_CREDIT).length - 1).toBe(1);
+
+        const settingsWithLegacySavedWa = createBaseSettings({
+            psbConfig: {
+                tahunAjaranAktif: '2026/2027',
+                printWaTemplateDefault: `Bukti daftar {noReg}\n\n${PSB_WA_FOOTER_BLOCK}`,
+                examCardWaTemplateDefault: `Info ujian {noReg}\n\n${PSB_WA_FOOTER_BLOCK}`,
+            } as unknown as PondokSettings['psbConfig'],
+        });
+        expect(getPsbPrintFormDefaults(settingsWithLegacySavedWa).waTemplate).toBe('Bukti daftar {noReg}');
+        expect(getPsbExamCardDefaults(settingsWithLegacySavedWa).waTemplate).toBe('Info ujian {noReg}');
     });
 });
 

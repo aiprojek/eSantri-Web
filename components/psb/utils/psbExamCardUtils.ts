@@ -35,6 +35,27 @@ export const DEFAULT_PSB_EXAM_CARD_RULES = [
     'Hadir minimal 15 menit sebelum pelaksanaan ujian dimulai.',
 ].join('\n');
 
+export const PSB_WA_FOOTER_DIVIDER = '--------------------------------------------------';
+export const PSB_WA_FOOTER_CREDIT = 'di kirim dari eSantri Web by AI Projek | aiprojek01.my.id';
+export const PSB_WA_FOOTER_BLOCK = `${PSB_WA_FOOTER_DIVIDER}\n${PSB_WA_FOOTER_CREDIT}`;
+
+const PSB_WA_FOOTER_REGEX =
+    /(?:\r?\n\s*)*(?:-{3,}\s*\r?\n\s*)?di\s*kirim\s+dari\s+eSantri\s+Web\s+by\s+AI\s+Projek\s*\|\s*aiprojek01\.my\.id\s*$/i;
+
+export const stripPsbWaFooter = (rawTemplate?: string | null): string => {
+    let text = String(rawTemplate || '').trimEnd();
+    // Strip repeatedly in case a legacy template accidentally saved duplicate footers
+    while (PSB_WA_FOOTER_REGEX.test(text)) {
+        text = text.replace(PSB_WA_FOOTER_REGEX, '').trimEnd();
+    }
+    return text.trim();
+};
+
+export const appendPsbWaFooter = (body?: string | null): string => {
+    const cleanBody = stripPsbWaFooter(body);
+    return cleanBody ? `${cleanBody}\n\n${PSB_WA_FOOTER_BLOCK}` : PSB_WA_FOOTER_BLOCK;
+};
+
 export const DEFAULT_PSB_PRINT_WA_TEMPLATE = `*BUKTI PENDAFTARAN SANTRI BARU*
 *{namaPonpes}*
 
@@ -49,10 +70,7 @@ Berikut bukti data pendaftaran PSB untuk:
 
 Lembar formulir fisik telah tercatat di posko penerimaan. Mohon simpan bukti nomor registrasi ini.
 Terima kasih.
-_Panitia PSB {namaPonpes}_
-
---------------------------------------------------
-di kirim dari eSantri Web by AI Projek | aiprojek01.my.id`;
+_Panitia PSB {namaPonpes}_`;
 
 export const DEFAULT_PSB_EXAM_WA_TEMPLATE = `*PEMBERITAHUAN JADWAL UJIAN SELEKSI MASUK*
 *{namaPonpesUpper}*
@@ -87,10 +105,7 @@ Diberitahukan bahwa berkas pendaftaran calon santri telah terverifikasi. Berikut
 {catatanBlock}Mohon hadir 15 menit sebelum pelaksanaan dengan berpakaian rapi, sopan, dan menutup aurat.
 
 Wassalamu'alaikum Warahmatullahi Wabarakatuh.
-_Panitia PSB {namaPonpes}_
-
---------------------------------------------------
-di kirim dari eSantri Web by AI Projek | aiprojek01.my.id`;
+_Panitia PSB {namaPonpes}_`;
 
 export const PSB_EXAM_CARD_FOOTER_CREDIT = 'dicetak dari eSantri Web by AI Projek | aiprojek01.my.id';
 
@@ -216,10 +231,8 @@ export const getPsbPrintFormDefaults = (settings: PondokSettings): PsbPrintFormD
         settings.kabupatenKota?.trim() ||
         settings.alamat?.split(',')[0]?.trim() ||
         'Posko Panitia';
-    const waTemplate =
-        typeof cfg?.printWaTemplateDefault === 'string' && cfg.printWaTemplateDefault.trim().length > 0
-            ? cfg.printWaTemplateDefault
-            : DEFAULT_PSB_PRINT_WA_TEMPLATE;
+    const cleanedSavedWa = stripPsbWaFooter(cfg?.printWaTemplateDefault);
+    const waTemplate = cleanedSavedWa.length > 0 ? cleanedSavedWa : DEFAULT_PSB_PRINT_WA_TEMPLATE;
     return {
         paperSize: normalizeFormPaperSize(cfg?.printPaperSizeDefault),
         scaleMode: normalizePsbScaleMode(cfg?.printScaleModeDefault),
@@ -279,10 +292,8 @@ export const getPsbExamCardDefaults = (
             ? cfg.examCardVerifikasiTitleDefault.trim()
             : DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE;
     const verifikasiItems = normalizePsbExamCardVerifikasiItems(cfg?.examCardVerifikasiItemsDefault);
-    const waTemplate =
-        typeof cfg?.examCardWaTemplateDefault === 'string' && cfg.examCardWaTemplateDefault.trim().length > 0
-            ? cfg.examCardWaTemplateDefault
-            : DEFAULT_PSB_EXAM_WA_TEMPLATE;
+    const cleanedSavedWa = stripPsbWaFooter(cfg?.examCardWaTemplateDefault);
+    const waTemplate = cleanedSavedWa.length > 0 ? cleanedSavedWa : DEFAULT_PSB_EXAM_WA_TEMPLATE;
 
     return {
         paperSize: normalizeExamCardPaperSize(cfg?.examCardPaperSizeDefault),

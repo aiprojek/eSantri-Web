@@ -17,7 +17,10 @@ import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeade
 import { isAttachmentRefValue } from '../../../services/santriBerkasService';
 import {
     DEFAULT_PSB_PRINT_WA_TEMPLATE,
+    PSB_WA_FOOTER_BLOCK,
+    appendPsbWaFooter,
     renderPsbTemplatePlaceholders,
+    stripPsbWaFooter,
 } from '../utils/psbExamCardUtils';
 
 type PsbPrintScaleMode = 'fit_1_page' | 'auto' | '95' | '90' | '85' | '80' | '75';
@@ -870,14 +873,10 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
     const defaultScaleMode: PsbPrintScaleMode = ['fit_1_page', 'auto', '95', '90', '85', '80', '75'].includes(settings.psbConfig?.printScaleModeDefault as any)
         ? (settings.psbConfig!.printScaleModeDefault as PsbPrintScaleMode)
         : 'fit_1_page';
-    const defaultWaTemplate = useMemo(
-        () =>
-            typeof settings.psbConfig?.printWaTemplateDefault === 'string' &&
-            settings.psbConfig.printWaTemplateDefault.trim().length > 0
-                ? settings.psbConfig.printWaTemplateDefault
-                : DEFAULT_PSB_PRINT_WA_TEMPLATE,
-        [settings.psbConfig?.printWaTemplateDefault]
-    );
+    const defaultWaTemplate = useMemo(() => {
+        const cleaned = stripPsbWaFooter(settings.psbConfig?.printWaTemplateDefault);
+        return cleaned.length > 0 ? cleaned : DEFAULT_PSB_PRINT_WA_TEMPLATE;
+    }, [settings.psbConfig?.printWaTemplateDefault]);
 
     const [paperSize, setPaperSize] = useState<'A4' | 'F4' | 'A5'>(defaultPaperSize);
     const [scaleMode, setScaleMode] = useState<PsbPrintScaleMode>(defaultScaleMode);
@@ -927,7 +926,7 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                     printScaleModeDefault: scaleMode,
                     printTempatTtdDefault: tempatTtd.trim(),
                     printColorModeDefault: colorMode,
-                    printWaTemplateDefault: waTemplate.trim() || DEFAULT_PSB_PRINT_WA_TEMPLATE,
+                    printWaTemplateDefault: stripPsbWaFooter(waTemplate) || DEFAULT_PSB_PRINT_WA_TEMPLATE,
                 },
             });
             showToast('Pengaturan cetak & template pesan WA formulir disimpan sebagai default.', 'success');
@@ -945,7 +944,7 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                 ...settings,
                 psbConfig: {
                     ...settings.psbConfig,
-                    printWaTemplateDefault: waTemplate.trim() || DEFAULT_PSB_PRINT_WA_TEMPLATE,
+                    printWaTemplateDefault: stripPsbWaFooter(waTemplate) || DEFAULT_PSB_PRINT_WA_TEMPLATE,
                 },
             });
             showToast('Template pesan konfirmasi WA pendaftaran disimpan sebagai default.', 'success');
@@ -988,8 +987,8 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
     const buildWaMessageFor = (pendaftar: Pendaftar) => {
         const jenjang = settings.jenjang.find(j => j.id === pendaftar.jenjangId)?.nama || '-';
         const noReg = pendaftar.nomorRegistrasi || getPsbRegistrationNumber(pendaftar, jenjang);
-        const template = waTemplate.trim() || DEFAULT_PSB_PRINT_WA_TEMPLATE;
-        return renderPsbTemplatePlaceholders(template, {
+        const template = stripPsbWaFooter(waTemplate) || DEFAULT_PSB_PRINT_WA_TEMPLATE;
+        const body = renderPsbTemplatePlaceholders(template, {
             namaPonpes: settings.namaPonpes || 'PONDOK PESANTREN',
             noReg,
             namaLengkap: pendaftar.namaLengkap || '-',
@@ -1001,6 +1000,7 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
             tahunAjaran: String(settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()),
             gelombang: String(pendaftar.gelombang || settings.psbConfig?.activeGelombang || '1'),
         });
+        return appendPsbWaFooter(body);
     };
 
     const handleSendWa = (pendaftar: Pendaftar) => {
@@ -1239,20 +1239,32 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                             </div>
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                                 <div>
-                                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Isi Template Pesan</label>
+                                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                                        Isi Template Pesan (tidak termasuk footer)
+                                    </label>
                                     <textarea
-                                        rows={8}
+                                        rows={7}
                                         value={waTemplate}
                                         onChange={e => setWaTemplate(e.target.value)}
-                                        className="w-full border border-slate-300 rounded-lg p-2 text-[11px] font-mono text-slate-900 focus:ring-1 focus:ring-emerald-500 outline-none"
-                                        placeholder="Tulis pesan konfirmasi WA..."
+                                        className="w-full border border-slate-300 border-b-0 rounded-t-lg p-2 text-[11px] font-mono text-slate-900 focus:ring-1 focus:ring-emerald-500 outline-none block"
+                                        placeholder="Tulis isi pesan konfirmasi WA..."
                                     />
+                                    <div
+                                        className="w-full border border-slate-300 bg-slate-100 rounded-b-lg px-2.5 py-2 text-[10.5px] font-mono text-slate-500 select-none"
+                                        title="Footer otomatis ini dikunci dan akan selalu disertakan di akhir pesan"
+                                    >
+                                        <div className="flex items-center gap-1 text-[9.5px] font-sans font-semibold text-slate-500 mb-1">
+                                            <i className="bi bi-lock-fill text-slate-400"></i>
+                                            Footer otomatis (dikunci, tidak dapat diubah)
+                                        </div>
+                                        <div className="whitespace-pre-wrap leading-tight">{PSB_WA_FOOTER_BLOCK}</div>
+                                    </div>
                                 </div>
                                 <div>
                                     <label className="block text-[10px] font-bold text-slate-600 mb-1">
                                         Pratinjau Pesan ({firstPendaftar.namaLengkap})
                                     </label>
-                                    <div className="w-full h-[148px] overflow-y-auto whitespace-pre-wrap break-words bg-emerald-50/40 border border-emerald-200 rounded-lg p-2 text-[11px] text-slate-800">
+                                    <div className="w-full h-[196px] overflow-y-auto whitespace-pre-wrap break-words bg-emerald-50/40 border border-emerald-200 rounded-lg p-2 text-[11px] text-slate-800">
                                         {buildWaMessageFor(firstPendaftar)}
                                     </div>
                                 </div>

@@ -21,11 +21,19 @@ export {
     withPsbCloudSubmissionId,
 };
 
+import {
+    appendPsbWaFooter,
+    extractLocalIsoDate,
+    formatIndonesianDateSafe,
+    getTodayIsoDateLocal,
+    stripPsbWaFooter,
+} from './psbExamCardUtils';
+
 export {
     extractLocalIsoDate,
     formatIndonesianDateSafe,
     getTodayIsoDateLocal,
-} from './psbExamCardUtils';
+};
 
 export const parsePsbCustomDataSafe = (raw: unknown): Record<string, any> => {
     if (!raw) return {};
@@ -1089,6 +1097,7 @@ export const generatePsbExamScheduleMessage = (
               : '';
 
     if (activeTemplate) {
+        const cleanBody = stripPsbWaFooter(activeTemplate);
         const vars: Record<string, string> = {
             namaPonpes,
             namaPonpesUpper: namaPonpes.toUpperCase(),
@@ -1105,9 +1114,10 @@ export const generatePsbExamScheduleMessage = (
             catatan: catatanClean,
             catatanBlock,
         };
-        return activeTemplate.replace(/\{(\w+)\}/g, (match, key) =>
+        const rendered = cleanBody.replace(/\{(\w+)\}/g, (match, key) =>
             Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
         );
+        return appendPsbWaFooter(rendered);
     }
 
     return `*PEMBERITAHUAN JADWAL UJIAN SELEKSI MASUK*

@@ -814,11 +814,11 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
 
                 {/* Control Bar (No Print) */}
                 <div className="p-3 bg-teal-50/70 border-b border-teal-100/80 no-print flex flex-col gap-2 text-xs">
-                    {/* Baris 1: 1 Baris Rapi — Kertas, Zoom, Tgl Ujian, Ruang Tes & Warna/BW */}
+                    {/* Baris 1: 1 Baris Rapi — Kertas, Zoom, Tgl Ujian, Ruang Tes, Warna/BW & Set Default */}
                     <div className="flex items-center justify-between gap-2 flex-nowrap overflow-x-auto pb-0.5">
                         <div className="flex items-center gap-1.5 shrink-0">
                             {isBulk && (
-                                <span className="bg-purple-700 text-white px-2 py-0.5 rounded-full font-bold text-[11px] shrink-0">
+                                <span className="bg-purple-700 text-white px-2 py-0.5 rounded-full font-bold text-[11px] shrink-0 whitespace-nowrap">
                                     {items.length} Peserta
                                 </span>
                             )}
@@ -853,136 +853,136 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                 </select>
                             </div>
 
-                            <label className="flex items-center gap-1 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs shrink-0">
+                            <label className="flex items-center gap-1 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs shrink-0 whitespace-nowrap">
                                 <i className="bi bi-calendar-check text-teal-700"></i>
                                 <span className="font-semibold text-slate-600">Tgl Ujian:</span>
                                 <input
                                     type="date"
                                     value={tanggalUjian}
                                     onChange={(e) => setTanggalUjian(e.target.value)}
-                                    className="font-semibold text-slate-900 bg-transparent outline-none w-[112px]"
+                                    className="font-semibold text-slate-900 bg-transparent outline-none w-[108px]"
                                 />
                             </label>
 
-                            <label className="flex items-center gap-1 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs shrink-0">
+                            <label className="flex items-center gap-1 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs shrink-0 whitespace-nowrap">
                                 <i className="bi bi-door-open-fill text-teal-700"></i>
                                 <span className="font-semibold text-slate-600">Ruang:</span>
                                 <input
                                     type="text"
                                     value={ruangUjian}
                                     onChange={(e) => setRuangUjian(e.target.value)}
-                                    className="font-semibold text-slate-900 bg-transparent outline-none w-28 sm:w-32"
+                                    className="font-semibold text-slate-900 bg-transparent outline-none w-24 sm:w-28"
                                     placeholder="Ruang Seleksi"
                                 />
                             </label>
                         </div>
 
-                        <div className="flex items-center bg-white border border-teal-200 rounded-lg p-0.5 shadow-2xs shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex items-center bg-white border border-teal-200 rounded-lg p-0.5 shadow-2xs shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => setColorMode('color')}
+                                    className={`px-2 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+                                        colorMode === 'color'
+                                            ? 'bg-teal-700 text-white'
+                                            : 'text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    <i className="bi bi-palette-fill"></i>
+                                    Warna
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setColorMode('bw')}
+                                    className={`px-2 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+                                        colorMode === 'bw'
+                                            ? 'bg-slate-900 text-white'
+                                            : 'text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    <i className="bi bi-circle-half"></i>
+                                    B&amp;W
+                                </button>
+                            </div>
+
                             <button
                                 type="button"
-                                onClick={() => setColorMode('color')}
-                                className={`px-2 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
-                                    colorMode === 'color'
-                                        ? 'bg-teal-700 text-white'
-                                        : 'text-slate-600 hover:bg-slate-100'
-                                }`}
+                                onClick={() => void handleSaveDefaults()}
+                                disabled={isSavingDefault}
+                                className="px-2.5 py-1 bg-white hover:bg-teal-100 text-teal-900 border border-teal-300 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50 whitespace-nowrap shrink-0"
+                                title="Simpan semua pengaturan kartu ujian, tata tertib, lembar verifikasi & nilai, dan template pesan WA sebagai default"
                             >
-                                <i className="bi bi-palette-fill"></i>
-                                Warna
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setColorMode('bw')}
-                                className={`px-2 py-1 rounded-md font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
-                                    colorMode === 'bw'
-                                        ? 'bg-slate-900 text-white'
-                                        : 'text-slate-600 hover:bg-slate-100'
-                                }`}
-                            >
-                                <i className="bi bi-circle-half"></i>
-                                Hitam Putih
+                                <i className={`bi ${isSavingDefault ? 'bi-arrow-repeat animate-spin' : 'bi-bookmark-check-fill'}`}></i>
+                                Set sebagai Default
                             </button>
                         </div>
                     </div>
 
-                    {/* Baris 2: Pengaturan Tempat TTD, Tanggal TTD, Edit Tata Tertib & Simpan Default */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-teal-200/70">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <label className="flex items-center gap-1.5 bg-white border border-teal-200 rounded-lg px-2.5 py-1 shadow-2xs">
-                                <i className="bi bi-geo-alt-fill text-teal-700"></i>
-                                <span className="font-semibold text-slate-600">Tempat TTD:</span>
-                                <input
-                                    type="text"
-                                    value={tempatKartu}
-                                    onChange={(e) => setTempatKartu(e.target.value)}
-                                    placeholder="Contoh: Banyumas"
-                                    className="font-semibold text-slate-900 bg-transparent outline-none w-28 sm:w-36"
-                                />
-                            </label>
+                    {/* Baris 2: 1 Baris Rapi — Tempat TTD, Tgl TTD, Edit Verifikasi & Nilai, Edit Tata Tertib & Edit Pesan WA */}
+                    <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto pt-2 pb-0.5 border-t border-teal-200/70">
+                        <label className="flex items-center gap-1 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs shrink-0 whitespace-nowrap">
+                            <i className="bi bi-geo-alt-fill text-teal-700"></i>
+                            <span className="font-semibold text-slate-600">Tempat TTD:</span>
+                            <input
+                                type="text"
+                                value={tempatKartu}
+                                onChange={(e) => setTempatKartu(e.target.value)}
+                                placeholder="Contoh: Banyumas"
+                                className="font-semibold text-slate-900 bg-transparent outline-none w-24 sm:w-28"
+                            />
+                        </label>
 
-                            <label className="flex items-center gap-1.5 bg-white border border-teal-200 rounded-lg px-2.5 py-1 shadow-2xs">
-                                <i className="bi bi-calendar-event-fill text-teal-700"></i>
-                                <span className="font-semibold text-slate-600">Tanggal TTD:</span>
-                                <input
-                                    type="date"
-                                    value={tanggalKartu}
-                                    onChange={(e) => setTanggalKartu(e.target.value)}
-                                    className="font-semibold text-slate-900 bg-transparent outline-none"
-                                />
-                            </label>
-
-                            <button
-                                type="button"
-                                onClick={() => togglePanel('verifikasi')}
-                                className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 transition-colors shadow-2xs ${
-                                    activeEditorPanel === 'verifikasi'
-                                        ? 'bg-indigo-100 border-indigo-400 text-indigo-950'
-                                        : 'bg-white border-teal-200 text-slate-700 hover:bg-slate-50'
-                                }`}
-                            >
-                                <i className="bi bi-pencil-square text-indigo-700"></i>
-                                Edit Verifikasi &amp; Nilai ({showVerifikasi ? activeVerifikasiItems.length : 'Sembunyi'})
-                                <i className={`bi bi-chevron-${activeEditorPanel === 'verifikasi' ? 'up' : 'down'} text-[10px]`}></i>
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => togglePanel('rules')}
-                                className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 transition-colors shadow-2xs ${
-                                    activeEditorPanel === 'rules'
-                                        ? 'bg-amber-100 border-amber-400 text-amber-950'
-                                        : 'bg-white border-teal-200 text-slate-700 hover:bg-slate-50'
-                                }`}
-                            >
-                                <i className="bi bi-list-check text-amber-700"></i>
-                                Edit Tata Tertib ({showTataTertib ? rulesList.length : 'Sembunyi'})
-                                <i className={`bi bi-chevron-${activeEditorPanel === 'rules' ? 'up' : 'down'} text-[10px]`}></i>
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => togglePanel('wa')}
-                                className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 transition-colors shadow-2xs ${
-                                    activeEditorPanel === 'wa'
-                                        ? 'bg-emerald-100 border-emerald-400 text-emerald-950'
-                                        : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
-                                }`}
-                            >
-                                <i className="bi bi-chat-square-text-fill text-emerald-700"></i>
-                                Edit Pesan WA
-                                <i className={`bi bi-chevron-${activeEditorPanel === 'wa' ? 'up' : 'down'} text-[10px]`}></i>
-                            </button>
-                        </div>
+                        <label className="flex items-center gap-1 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs shrink-0 whitespace-nowrap">
+                            <i className="bi bi-calendar-event-fill text-teal-700"></i>
+                            <span className="font-semibold text-slate-600">Tgl TTD:</span>
+                            <input
+                                type="date"
+                                value={tanggalKartu}
+                                onChange={(e) => setTanggalKartu(e.target.value)}
+                                className="font-semibold text-slate-900 bg-transparent outline-none w-[108px]"
+                            />
+                        </label>
 
                         <button
                             type="button"
-                            onClick={() => void handleSaveDefaults()}
-                            disabled={isSavingDefault}
-                            className="px-3 py-1 bg-white hover:bg-teal-100 text-teal-900 border border-teal-300 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50"
-                            title="Simpan semua pengaturan kartu ujian, tata tertib, lembar verifikasi & nilai, dan template pesan WA sebagai default"
+                            onClick={() => togglePanel('verifikasi')}
+                            className={`px-2 py-1 rounded-lg border font-semibold flex items-center gap-1 transition-colors shadow-2xs shrink-0 whitespace-nowrap ${
+                                activeEditorPanel === 'verifikasi'
+                                    ? 'bg-indigo-100 border-indigo-400 text-indigo-950'
+                                    : 'bg-white border-teal-200 text-slate-700 hover:bg-slate-50'
+                            }`}
                         >
-                            <i className={`bi ${isSavingDefault ? 'bi-arrow-repeat animate-spin' : 'bi-bookmark-check-fill'}`}></i>
-                            Set sebagai Default
+                            <i className="bi bi-pencil-square text-indigo-700"></i>
+                            Edit Verifikasi &amp; Nilai ({showVerifikasi ? activeVerifikasiItems.length : 'Sembunyi'})
+                            <i className={`bi bi-chevron-${activeEditorPanel === 'verifikasi' ? 'up' : 'down'} text-[10px]`}></i>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => togglePanel('rules')}
+                            className={`px-2 py-1 rounded-lg border font-semibold flex items-center gap-1 transition-colors shadow-2xs shrink-0 whitespace-nowrap ${
+                                activeEditorPanel === 'rules'
+                                    ? 'bg-amber-100 border-amber-400 text-amber-950'
+                                    : 'bg-white border-teal-200 text-slate-700 hover:bg-slate-50'
+                            }`}
+                        >
+                            <i className="bi bi-list-check text-amber-700"></i>
+                            Edit Tata Tertib ({showTataTertib ? rulesList.length : 'Sembunyi'})
+                            <i className={`bi bi-chevron-${activeEditorPanel === 'rules' ? 'up' : 'down'} text-[10px]`}></i>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => togglePanel('wa')}
+                            className={`px-2 py-1 rounded-lg border font-semibold flex items-center gap-1 transition-colors shadow-2xs shrink-0 whitespace-nowrap ${
+                                activeEditorPanel === 'wa'
+                                    ? 'bg-emerald-100 border-emerald-400 text-emerald-950'
+                                    : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                            }`}
+                        >
+                            <i className="bi bi-chat-square-text-fill text-emerald-700"></i>
+                            Edit Pesan WA
+                            <i className={`bi bi-chevron-${activeEditorPanel === 'wa' ? 'up' : 'down'} text-[10px]`}></i>
                         </button>
                     </div>
 

@@ -93,10 +93,6 @@ export const TabTentang: React.FC = () => {
             
             <SectionCard title="Dukung & Jelajahi Proyek" description="Bantu pengembangan eSantri atau lihat repositori dan kanal diskusi resminya." contentClassName="p-6">
                 <div className="flex flex-col sm:flex-row flex-wrap justify-center items-center gap-3">
-                    <a href="/landing" target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto app-button-secondary px-4 py-2 text-sm">
-                        <i className="bi bi-window-sidebar"></i>
-                        <span>Halaman Landing</span>
-                    </a>
                     <a href="https://lynk.id/aiprojek/s/bvBJvdA" target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto app-button-primary px-4 py-2 text-sm" >
                         <i className="bi bi-cup-hot-fill"></i>
                         <span>Traktir Kopi</span>

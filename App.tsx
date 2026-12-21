@@ -289,12 +289,12 @@ const QUICK_HELP_SLIDES: QuickHelpSlide[] = [
   },
   {
     icon: 'bi-info-circle',
-    title: 'Panduan Lengkap & Landing Page',
-    body: 'Untuk mempelajari alur kerja harian per divisi, SOP pembagian akun multi-admin, serta FAQ lengkap, buka menu Tentang Aplikasi atau kunjungi Landing Page.',
+    title: 'Panduan Lengkap & Informasi Aplikasi',
+    body: 'Untuk mempelajari alur kerja harian per divisi, SOP pembagian akun multi-admin, serta FAQ lengkap, buka menu Tentang Aplikasi atau lihat profil aplikasi lewat menu profil Anda.',
     points: [
       'Baca Panduan interaktif per modul untuk onboarding operator baru.',
       'Cek menu Tentang untuk catatan rilis versi terbaru, uji sinkronisasi, dan dukungan proyek.',
-      'Gunakan tombol Landing Page di atas untuk melihat profil ringkas eSantri Web.'
+      'Gunakan menu Landing Page di dropdown profil (pojok kanan atas) untuk melihat profil ringkas eSantri Web.'
     ],
     ctaLabel: 'Buka Halaman Tentang'
   }
@@ -937,20 +937,6 @@ const AppContent: React.FC = () => {
                             </div>
                         </div>
                         <div className="flex items-center gap-2">
-                            <a
-                                href="/landing"
-                                onClick={(event) => {
-                                    event.preventDefault();
-                                    window.history.pushState({}, '', '/landing');
-                                    window.dispatchEvent(new PopStateEvent('popstate'));
-                                }}
-                                className="hidden h-11 items-center gap-2 rounded-full border border-app-border bg-white px-3 text-sm font-semibold text-app-text shadow-soft transition-colors hover:border-teal-200 hover:bg-teal-50/60 xl:flex"
-                                aria-label="Buka Landing Page eSantri Web"
-                                title="Landing Page"
-                            >
-                                <i className="bi bi-window-sidebar text-teal-700"></i>
-                                <span>Landing Page</span>
-                            </a>
                             <button
                                 type="button"
                                 onClick={openQuickHelp}
@@ -1216,19 +1202,6 @@ const AppContent: React.FC = () => {
                                 <p className="truncate text-xs app-text-muted">Ringkasan fitur &amp; arsitektur terbaru aplikasi</p>
                             </div>
                             <div className="flex shrink-0 items-center gap-2">
-                                <a
-                                    href="/landing"
-                                    onClick={(event) => {
-                                        event.preventDefault();
-                                        closeQuickHelp();
-                                        window.history.pushState({}, '', '/landing');
-                                        window.dispatchEvent(new PopStateEvent('popstate'));
-                                    }}
-                                    className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-app-border bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 shadow-2xs transition-colors hover:border-teal-200 hover:bg-teal-50"
-                                >
-                                    <i className="bi bi-window-sidebar text-teal-700"></i>
-                                    <span>Landing Page</span>
-                                </a>
                                 <button onClick={closeQuickHelp} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-app-border bg-white text-app-textMuted hover:bg-teal-50 hover:text-app-text" aria-label="Tutup Quick Help">
                                     <i className="bi bi-x-lg"></i>
                                 </button>

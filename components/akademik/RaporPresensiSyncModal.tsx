@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Santri, PondokSettings } from '../../types';
 import { getSemesterDateRange, syncPresensiFromDb, PresensiSyncResult } from '../../services/raporExcelService';
 import { useAppContext } from '../../AppContext';
+import { DateInput } from '../common/DateInput';
 
 interface RaporPresensiSyncModalProps {
     isOpen: boolean;
@@ -130,8 +131,7 @@ export const RaporPresensiSyncModal: React.FC<RaporPresensiSyncModalProps> = ({
                                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
                                     Mulai (Dari)
                                 </label>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={startDate}
                                     onChange={e => {
                                         setStartDate(e.target.value);
@@ -144,8 +144,7 @@ export const RaporPresensiSyncModal: React.FC<RaporPresensiSyncModalProps> = ({
                                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
                                     Sampai (Hingga)
                                 </label>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={endDate}
                                     onChange={e => {
                                         setEndDate(e.target.value);

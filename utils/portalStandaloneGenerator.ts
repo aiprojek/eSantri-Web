@@ -1085,8 +1085,14 @@ ${buildStandalonePortalCryptoJsHelper()}
                 '<input id="inp-nis" type="text" class="form-input" placeholder="Contoh: 2024001" value="' + esc(state.nisInput) + '" required />' +
               '</div>' +
               '<div class="form-group">' +
-                '<label class="form-label">Tanggal Lahir Santri</label>' +
-                '<input id="inp-dob" type="date" class="form-input" value="' + esc(state.dobInput) + '" required />' +
+                '<label class="form-label">Tanggal Lahir Santri (dd/mm/yyyy)</label>' +
+                '<div style="position:relative;display:flex;align-items:center;">' +
+                  '<input id="inp-dob-display" type="text" inputmode="numeric" maxlength="10" autocomplete="off" class="form-input" style="padding-right:40px;" placeholder="dd/mm/yyyy" value="' + esc(isoToDmy(state.dobInput)) + '" required />' +
+                  '<div style="position:absolute;top:0;bottom:0;right:0;width:38px;display:flex;align-items:center;justify-content:center;overflow:hidden;" title="Pilih tanggal dari kalender">' +
+                    '<span style="pointer-events:none;color:#64748b;font-size:14px;"><i class="bi bi-calendar3"></i></span>' +
+                    '<input id="inp-dob" type="date" tabindex="-1" aria-hidden="true" value="' + esc(state.dobInput) + '" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;" />' +
+                  '</div>' +
+                '</div>' +
               '</div>' +
               '<div class="form-group">' +
                 '<label class="form-label">PIN Portal Santri ' + (cfg.portalRequirePin || __PORTAL_META__.portalRequirePin ? '(Wajib)' : '(Opsional)') + '</label>' +
@@ -1112,12 +1118,63 @@ ${buildStandalonePortalCryptoJsHelper()}
               'Terhubung Aman (Encrypted Bridge) • eSantri Web' +
             '</div>';
 
+          function isoToDmy(iso) {
+            var m = String(iso || "").trim().match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+            return m ? (m[3] + "/" + m[2] + "/" + m[1]) : "";
+          }
+          function dmyToIso(raw) {
+            var t = String(raw || "").trim();
+            var im = t.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+            if (im) return t;
+            var dm = t.match(/^(\\d{1,2})[/\\-.](\\d{1,2})[/\\-.](\\d{4})$/);
+            if (!dm) return "";
+            var d = Number(dm[1]), mo = Number(dm[2]), y = Number(dm[3]);
+            var dt = new Date(y, mo - 1, d);
+            if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return "";
+            return String(y).padStart(4, "0") + "-" + String(mo).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+          }
+          function maskDmy(raw) {
+            var t = String(raw || "").trim();
+            var im = t.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+            if (im) return im[3] + "/" + im[2] + "/" + im[1];
+            var digits = t.replace(/\\D/g, "").slice(0, 8);
+            if (digits.length <= 2) return digits;
+            if (digits.length <= 4) return digits.slice(0, 2) + "/" + digits.slice(2);
+            return digits.slice(0, 2) + "/" + digits.slice(2, 4) + "/" + digits.slice(4);
+          }
+
           const form = document.getElementById("portal-login-form");
           const inpNis = document.getElementById("inp-nis");
+          const inpDobDisplay = document.getElementById("inp-dob-display");
           const inpDob = document.getElementById("inp-dob");
           const inpPin = document.getElementById("inp-pin");
           if (inpNis) inpNis.addEventListener("input", function(ev) { state.nisInput = ev.target.value; });
-          if (inpDob) inpDob.addEventListener("input", function(ev) { state.dobInput = ev.target.value; });
+          if (inpDobDisplay) {
+            inpDobDisplay.addEventListener("input", function(ev) {
+              var masked = maskDmy(ev.target.value);
+              if (ev.target.value !== masked) ev.target.value = masked;
+              if (!masked) { state.dobInput = ""; if (inpDob) inpDob.value = ""; inpDobDisplay.setCustomValidity(""); return; }
+              if (masked.length === 10) {
+                var iso = dmyToIso(masked);
+                if (!iso) { inpDobDisplay.setCustomValidity("Tanggal tidak valid. Gunakan format dd/mm/yyyy."); state.dobInput = ""; }
+                else { inpDobDisplay.setCustomValidity(""); state.dobInput = iso; if (inpDob) inpDob.value = iso; }
+              } else { inpDobDisplay.setCustomValidity(""); }
+            });
+            inpDobDisplay.addEventListener("blur", function() {
+              if (inpDobDisplay.value && inpDobDisplay.value.length < 10) {
+                inpDobDisplay.setCustomValidity("Lengkapi tanggal lahir dengan format dd/mm/yyyy.");
+              }
+            });
+          }
+          if (inpDob) {
+            inpDob.addEventListener("change", function(ev) {
+              state.dobInput = ev.target.value;
+              if (inpDobDisplay) { inpDobDisplay.value = isoToDmy(ev.target.value); inpDobDisplay.setCustomValidity(""); }
+            });
+            inpDob.addEventListener("click", function() {
+              try { if (typeof inpDob.showPicker === "function") inpDob.showPicker(); } catch (_) {}
+            });
+          }
           if (inpPin) inpPin.addEventListener("input", function(ev) { state.pinInput = ev.target.value; });
           if (form) form.addEventListener("submit", handleLogin);
           return;

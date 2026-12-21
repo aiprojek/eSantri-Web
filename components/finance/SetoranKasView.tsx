@@ -6,6 +6,7 @@ import { useFinanceContext } from '../../contexts/FinanceContext';
 import { formatRupiah } from '../../utils/formatters';
 import { SectionCard } from '../common/SectionCard';
 import { EmptyState } from '../common/EmptyState';
+import { DateInput } from '../common/DateInput';
 
 interface SetoranKasViewProps {
     canWrite: boolean;
@@ -176,8 +177,7 @@ export const SetoranKasView: React.FC<SetoranKasViewProps> = ({ canWrite }) => {
                             Semua Tanggal
                         </button>
                         {!semuaTanggal && (
-                            <input 
-                                type="date" 
+                            <DateInput 
                                 value={filterTanggal} 
                                 onChange={e => { setFilterTanggal(e.target.value); setSelectedIds([]); }} 
                                 className="app-input h-10 rounded-md px-3 text-sm"

@@ -146,7 +146,7 @@ const HealthDashboard: React.FC = () => {
 
             setStats({
                 dbStatus,
-                checkTime: new Date().toLocaleString(),
+                checkTime: new Date().toLocaleString('id-ID'),
                 used,
                 quota,
                 isPersisted,

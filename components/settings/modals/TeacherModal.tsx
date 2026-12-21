@@ -6,6 +6,7 @@ import { useAppContext } from '../../../AppContext';
 import { SignatureDropzone } from '../../common/SignatureDropzone';
 import { findStrictTeacherTtdAsset } from '../../../utils/digitalAssetUtils';
 import { generateSyncSafeId } from '../../../utils/idGenerator';
+import { DateInput } from '../../common/DateInput';
 
 export interface TeacherTtdPayload {
     action: 'upsert' | 'remove' | 'unchanged';
@@ -528,11 +529,11 @@ export const TeacherModal: React.FC<TeacherModalProps> = ({ isOpen, onClose, onS
                                             <div className="grid grid-cols-2 gap-3 text-gray-800">
                                                 <div>
                                                     <label className="block mb-1 text-xs font-bold text-gray-600 uppercase tracking-wider">Tanggal Mulai</label>
-                                                    <input type="date" value={riwayat.tanggalMulai} onChange={e => handleRiwayatChange(index, 'tanggalMulai', e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2" />
+                                                    <DateInput value={riwayat.tanggalMulai} onChange={e => handleRiwayatChange(index, 'tanggalMulai', e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2" />
                                                 </div>
                                                 <div>
                                                     <label className="block mb-1 text-xs font-bold text-gray-600 uppercase tracking-wider">Tanggal Selesai</label>
-                                                    <input type="date" value={riwayat.tanggalSelesai || ''} onChange={e => handleRiwayatChange(index, 'tanggalSelesai', e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2" placeholder="Masih Aktif" />
+                                                    <DateInput value={riwayat.tanggalSelesai || ''} onChange={e => handleRiwayatChange(index, 'tanggalSelesai', e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2" placeholder="Masih Aktif" />
                                                 </div>
                                             </div>
                                         </div>

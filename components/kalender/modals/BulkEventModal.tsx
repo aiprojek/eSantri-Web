@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { CalendarEvent } from '../../../types';
 import { useAppContext } from '../../../AppContext';
+import { DateInput } from '../../common/DateInput';
 
 interface BulkEventModalProps {
     isOpen: boolean;
@@ -275,8 +276,7 @@ export const BulkEventModal: React.FC<BulkEventModalProps> = ({ isOpen, onClose,
                                         </td>
                                         
                                         <td className="px-2 py-2">
-                                            <input 
-                                                type="date" 
+                                            <DateInput 
                                                 value={row.startDate} 
                                                 onChange={e => updateRow(row.tempId, 'startDate', e.target.value)} 
                                                 className="w-full border-gray-300 rounded text-sm h-9 px-2" 
@@ -284,8 +284,7 @@ export const BulkEventModal: React.FC<BulkEventModalProps> = ({ isOpen, onClose,
                                         </td>
                                         
                                         <td className="px-2 py-2">
-                                            <input 
-                                                type="date" 
+                                            <DateInput 
                                                 value={row.endDate} 
                                                 onChange={e => updateRow(row.tempId, 'endDate', e.target.value)} 
                                                 className="w-full border-gray-300 rounded text-sm h-9 px-2" 

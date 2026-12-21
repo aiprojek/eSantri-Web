@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, Controller } from 'react-hook-form';
 import { useAppContext } from '../AppContext';
 import { useFinanceData } from '../contexts/FinanceContext';
 import { TransaksiKas, ChartOfAccount } from '../types';
@@ -14,6 +14,7 @@ import { Pagination } from './common/Pagination';
 import { PageHeader } from './common/PageHeader';
 import { SectionCard } from './common/SectionCard';
 import { EmptyState } from './common/EmptyState';
+import { DateInput } from './common/DateInput';
 
 const DEFAULT_REKENING_LIST = [
     'Kas Tunai Bendahara',
@@ -84,7 +85,7 @@ interface TransaksiModalProps {
 }
 
 const TransaksiModal: React.FC<TransaksiModalProps> = ({ isOpen, onClose, onSave, existingKategori, coaList, defaultPj, editingTx }) => {
-    const { register, handleSubmit, formState: { errors, isSubmitting }, watch, reset, setValue } = useForm<TransaksiFormValues>({
+    const { register, handleSubmit, formState: { errors, isSubmitting }, watch, reset, setValue, control } = useForm<TransaksiFormValues>({
         defaultValues: {
             tanggalInput: toDateInputValue(),
             jenis: 'Pemasukan',
@@ -170,7 +171,14 @@ const TransaksiModal: React.FC<TransaksiModalProps> = ({ isOpen, onClose, onSave
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div>
                                 <label className="block mb-1 text-xs font-semibold uppercase text-gray-600">Tanggal Nota</label>
-                                <input type="date" {...register('tanggalInput', { required: 'Tanggal wajib diisi' })} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
+                                <Controller
+                                    name="tanggalInput"
+                                    control={control}
+                                    rules={{ required: 'Tanggal wajib diisi' }}
+                                    render={({ field }) => (
+                                        <DateInput value={field.value || ''} onValueChange={field.onChange} onBlur={field.onBlur} required className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
+                                    )}
+                                />
                             </div>
                             <div>
                                 <label className="block mb-1 text-xs font-semibold uppercase text-gray-600">Jenis Transaksi</label>
@@ -299,7 +307,7 @@ const MutasiKasModal: React.FC<MutasiModalProps> = ({ isOpen, onClose, onMutasi,
                     <div className="p-5 space-y-4">
                         <div>
                             <label className="block mb-1 text-xs font-semibold uppercase text-slate-600">Tanggal Mutasi</label>
-                            <input type="date" value={tanggalInput} onChange={e => setTanggalInput(e.target.value)} required className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" />
+                            <DateInput value={tanggalInput} onChange={e => setTanggalInput(e.target.value)} required className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" />
                         </div>
                         <div>
                             <div className="flex items-center justify-between mb-1">
@@ -1108,11 +1116,11 @@ const BukuKas: React.FC = () => {
                     <div className="grid w-full grid-cols-1 gap-3 lg:grid-cols-5">
                         <div>
                             <label className="app-label mb-1.5 block pl-1">Tanggal Mulai</label>
-                            <input type="date" value={filters.startDate} onChange={e => setFilters(f => ({...f, startDate: e.target.value}))} className="app-input h-10 w-full rounded-md px-3 text-sm"/>
+                            <DateInput value={filters.startDate} onChange={e => setFilters(f => ({...f, startDate: e.target.value}))} className="app-input h-10 w-full rounded-md px-3 text-sm"/>
                         </div>
                         <div>
                             <label className="app-label mb-1.5 block pl-1">Tanggal Akhir</label>
-                            <input type="date" value={filters.endDate} onChange={e => setFilters(f => ({...f, endDate: e.target.value}))} className="app-input h-10 w-full rounded-md px-3 text-sm"/>
+                            <DateInput value={filters.endDate} onChange={e => setFilters(f => ({...f, endDate: e.target.value}))} className="app-input h-10 w-full rounded-md px-3 text-sm"/>
                         </div>
                         <div>
                             <label className="app-label mb-1.5 block pl-1">Pos Kas / Rekening</label>

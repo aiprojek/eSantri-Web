@@ -7,6 +7,7 @@ import { formatRupiah } from '../../utils/formatters';
 import { printThermalReceipt, generateKoperasiId } from './Shared';
 import { exportToExcel } from '../../utils/exportUtils';
 import { logActivity } from '../../services/logService';
+import { DateInput } from '../common/DateInput';
 
 export const TransactionHistory: React.FC = () => {
     const { settings: pondokSettings, currentUser, showToast } = useAppContext();
@@ -271,11 +272,11 @@ export const TransactionHistory: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap gap-3 items-end flex-grow">
                     <div>
                         <label className="block text-xs font-bold text-slate-500 mb-1">Dari Tanggal</label>
-                        <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2 min-h-[40px] text-xs sm:text-sm"/>
+                        <DateInput value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2 min-h-[40px] text-xs sm:text-sm"/>
                     </div>
                     <div>
                         <label className="block text-xs font-bold text-slate-500 mb-1">Sampai Tanggal</label>
-                        <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2 min-h-[40px] text-xs sm:text-sm"/>
+                        <DateInput value={endDate} onChange={e => setEndDate(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2 min-h-[40px] text-xs sm:text-sm"/>
                     </div>
                     <div>
                         <label className="block text-xs font-bold text-slate-500 mb-1">Metode Bayar</label>

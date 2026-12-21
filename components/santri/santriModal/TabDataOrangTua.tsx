@@ -6,6 +6,7 @@ import { FormSection } from './FormSection';
 import { FormError } from './FormError';
 import { AlamatFields } from './AlamatFields';
 import { PSB_PENDIDIKAN_OPTIONS, PSB_PEKERJAAN_OPTIONS, PSB_PENGHASILAN_OPTIONS, withCurrentOption } from '../../psb/utils/psbUtils';
+import { DateInput as StandardizedDateInput } from '../../common/DateInput';
 
 // Helper component to avoid repetition
 const DateInput: React.FC<{
@@ -19,7 +20,7 @@ const DateInput: React.FC<{
         validate: value => {
             if (!value) return true; // Allow empty
             if (!/^\d{4}-\d{2}-\d{2}$/.test(value as string) || isNaN(new Date(value as string).getTime())) {
-                return 'Format tanggal harus valid (YYYY-MM-DD atau pilih kalender).';
+                return 'Format tanggal harus valid (dd/mm/yyyy atau pilih kalender).';
             }
             return true;
         }
@@ -31,8 +32,7 @@ const DateInput: React.FC<{
     return (
         <div>
             <label className="block mb-1 text-sm font-medium text-gray-700">{label}</label>
-            <input
-                type="date"
+            <StandardizedDateInput
                 value={formValue ? formValue.split('T')[0] : ''}
                 onChange={e => {
                     setValue(fieldName, e.target.value as any, { shouldDirty: true });

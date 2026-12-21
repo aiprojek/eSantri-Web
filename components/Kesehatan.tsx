@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLiveQuery } from "dexie-react-hooks";
-import { useForm } from 'react-hook-form';
+import { useForm, Controller } from 'react-hook-form';
 import { db } from '../db';
 import { useAppContext } from '../AppContext';
 import { useSantriContext } from '../contexts/SantriContext';
@@ -11,6 +11,7 @@ import { PageHeader } from './common/PageHeader';
 import { HeaderTabs } from './common/HeaderTabs';
 import { EmptyState } from './common/EmptyState';
 import { MobileFilterDrawer } from './common/MobileFilterDrawer';
+import { DateInput } from './common/DateInput';
 import { KesehatanDashboard } from './kesehatan/KesehatanDashboard';
 import {
     SuratSakitTemplate,
@@ -40,7 +41,7 @@ const StokObatView: React.FC<{ canWrite: boolean; initialFilter?: string | null 
         }
     }, [initialFilter]);
 
-    const { register, handleSubmit, reset } = useForm<Obat>();
+    const { register, handleSubmit, reset, control } = useForm<Obat>();
 
     const openModal = (obat: Obat | null) => {
         if (obat) {
@@ -458,10 +459,17 @@ const StokObatView: React.FC<{ canWrite: boolean; initialFilter?: string | null 
                                 <label className="block font-bold text-gray-700 mb-1">
                                     Tanggal Kadaluarsa (Expired Date)
                                 </label>
-                                <input
-                                    type="date"
-                                    {...register('tglKadaluarsa')}
-                                    className="w-full border border-gray-300 rounded-lg p-2 text-xs focus:ring-2 focus:ring-teal-500 outline-hidden"
+                                <Controller
+                                    name="tglKadaluarsa"
+                                    control={control}
+                                    render={({ field }) => (
+                                        <DateInput
+                                            value={field.value || ''}
+                                            onValueChange={field.onChange}
+                                            onBlur={field.onBlur}
+                                            className="w-full border border-gray-300 rounded-lg p-2 text-xs focus:ring-2 focus:ring-teal-500 outline-hidden"
+                                        />
+                                    )}
                                 />
                                 <p className="text-[10px] text-gray-500 mt-0.5">Sistem akan memberi peringatan jika obat kadaluarsa dalam 60 hari.</p>
                             </div>
@@ -549,7 +557,7 @@ const RekamMedisView: React.FC<{ canWrite: boolean; initialFilter?: string | nul
     const [jumlahObat, setJumlahObat] = useState(1);
     const [dosisObat, setDosisObat] = useState('3x1');
 
-    const { register, handleSubmit, reset, watch } = useForm<KesehatanRecord>();
+    const { register, handleSubmit, reset, watch, control } = useForm<KesehatanRecord>();
     const watchStatus = watch('status', 'Rawat Jalan');
 
     const getStatusBadgeClass = (status: KesehatanRecord['status']) => {
@@ -1465,10 +1473,19 @@ const RekamMedisView: React.FC<{ canWrite: boolean; initialFilter?: string | nul
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block font-bold text-gray-700 mb-1">Tanggal Periksa</label>
-                                    <input
-                                        type="date"
-                                        {...register('tanggal', { required: true })}
-                                        className="w-full border border-gray-300 rounded-lg p-2 text-xs focus:ring-2 focus:ring-teal-500 outline-hidden"
+                                    <Controller
+                                        name="tanggal"
+                                        control={control}
+                                        rules={{ required: true }}
+                                        render={({ field }) => (
+                                            <DateInput
+                                                value={field.value || ''}
+                                                onValueChange={field.onChange}
+                                                onBlur={field.onBlur}
+                                                required
+                                                className="w-full border border-gray-300 rounded-lg p-2 text-xs focus:ring-2 focus:ring-teal-500 outline-hidden"
+                                            />
+                                        )}
                                     />
                                 </div>
                                 <div>

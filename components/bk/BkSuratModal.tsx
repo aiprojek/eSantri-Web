@@ -4,6 +4,7 @@ import { PrintHeader } from '../common/PrintHeader';
 import { useAppContext } from '../../AppContext';
 import { BkWaModal } from './BkWaModal';
 import { printToPdfNative } from '../../utils/pdfGenerator';
+import { DateInput } from '../common/DateInput';
 
 interface BkSuratModalProps {
     isOpen: boolean;
@@ -157,8 +158,7 @@ export const BkSuratModal: React.FC<BkSuratModalProps> = ({
                         </div>
                         <div>
                             <label className="block text-[11px] font-semibold text-gray-600 mb-1">Tanggal Rencana</label>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={tanggalPertemuan}
                                 onChange={e => setTanggalPertemuan(e.target.value)}
                                 className="w-full border border-gray-300 rounded-lg p-2 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-hidden"

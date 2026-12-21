@@ -29,6 +29,7 @@ import {
 import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { useAppContext } from '../../../AppContext';
 import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
+import { DateInput } from '../../common/DateInput';
 
 interface PsbExamCardModalProps {
     isOpen: boolean;
@@ -855,11 +856,10 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                             <label className="flex items-center gap-1 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs shrink-0 whitespace-nowrap">
                                 <i className="bi bi-calendar-check text-teal-700"></i>
                                 <span className="font-semibold text-slate-600">Tgl Ujian:</span>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={tanggalUjian}
                                     onChange={(e) => setTanggalUjian(e.target.value)}
-                                    className="font-semibold text-slate-900 bg-transparent outline-none w-[108px]"
+                                    className="font-semibold text-slate-900 bg-transparent outline-none w-[104px] text-[11px]"
                                 />
                             </label>
 
@@ -934,11 +934,10 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                         <label className="flex items-center gap-1 bg-white border border-teal-200 rounded-lg px-2 py-1 shadow-2xs shrink-0 whitespace-nowrap">
                             <i className="bi bi-calendar-event-fill text-teal-700"></i>
                             <span className="font-semibold text-slate-600">Tgl TTD:</span>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={tanggalKartu}
                                 onChange={(e) => setTanggalKartu(e.target.value)}
-                                className="font-semibold text-slate-900 bg-transparent outline-none w-[108px]"
+                                className="font-semibold text-slate-900 bg-transparent outline-none w-[104px] text-[11px]"
                             />
                         </label>
 

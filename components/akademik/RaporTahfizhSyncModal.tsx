@@ -3,6 +3,7 @@ import { Santri, PondokSettings, TahfizhRecord } from '../../types';
 import { getSemesterDateRange, ExtractedTemplateKey } from '../../services/raporExcelService';
 import { db } from '../../db';
 import { useAppContext } from '../../AppContext';
+import { DateInput } from '../common/DateInput';
 
 export interface StudentTahfizhAggregate {
     totalSetoran: number;
@@ -255,8 +256,7 @@ export const RaporTahfizhSyncModal: React.FC<RaporTahfizhSyncModalProps> = ({
                             <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
                                 Dari Tanggal
                             </label>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={startDate}
                                 onChange={e => {
                                     setStartDate(e.target.value);
@@ -269,8 +269,7 @@ export const RaporTahfizhSyncModal: React.FC<RaporTahfizhSyncModalProps> = ({
                             <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
                                 Sampai Tanggal
                             </label>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={endDate}
                                 onChange={e => {
                                     setEndDate(e.target.value);

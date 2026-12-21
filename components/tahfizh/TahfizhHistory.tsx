@@ -15,6 +15,7 @@ import { buildStandardExportFileName } from '../../utils/exportFileName';
 import { DateFormatMode, formatTanggalDokumen } from '../../utils/formatters';
 import { TAHFIZH_CATATAN_PRESETS } from '../../data/tahfizhCatatanPresets';
 import { triggerBlobDownload } from '../../utils/blobDownload';
+import { DateInput } from '../common/DateInput';
 
 type BatchReportType = 'rapor-semester' | 'perkembangan' | 'ujian' | 'syahadah' | 'rekap-rombel' | 'rekap-muhaffizh';
 type ExportAction = 'print' | 'pdf-image' | 'pdf-table' | 'excel' | 'html';
@@ -624,11 +625,11 @@ export const TahfizhHistory: React.FC = () => {
                     </div>
                     <div>
                         <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-gray-400">Dari Tanggal (Periode)</label>
-                        <input type="date" value={startDate} onChange={event => setStartDate(event.target.value)} className="w-full rounded-xl border border-gray-200 bg-gray-50 p-2.5 text-xs font-semibold" />
+                        <DateInput value={startDate} onChange={event => setStartDate(event.target.value)} className="w-full rounded-xl border border-gray-200 bg-gray-50 p-2.5 text-xs font-semibold" />
                     </div>
                     <div>
                         <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-gray-400">Sampai Tanggal (Periode)</label>
-                        <input type="date" value={endDate} onChange={event => setEndDate(event.target.value)} className="w-full rounded-xl border border-gray-200 bg-gray-50 p-2.5 text-xs font-semibold" />
+                        <DateInput value={endDate} onChange={event => setEndDate(event.target.value)} className="w-full rounded-xl border border-gray-200 bg-gray-50 p-2.5 text-xs font-semibold" />
                     </div>
                     <div className="relative">
                         <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-gray-400">Aksi Cetak / Unduh</label>
@@ -703,8 +704,7 @@ export const TahfizhHistory: React.FC = () => {
 
                             <div>
                                 <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Tanggal Dokumen / Rapor</label>
-                                <input 
-                                    type="date" 
+                                <DateInput 
                                     value={batchTanggalRapor} 
                                     onChange={e => setBatchTanggalRapor(e.target.value)} 
                                     className="w-full p-2 bg-white border border-gray-300 rounded-xl text-xs font-medium"

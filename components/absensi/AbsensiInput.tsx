@@ -11,6 +11,7 @@ import { AbsensiWarningBanner } from './AbsensiWarningBanner';
 import { MobileFilterDrawer } from '../common/MobileFilterDrawer';
 import { JurnalMengajarModal } from '../akademik/modals/JurnalMengajarModal';
 import { generateSyncSafeId } from '../../utils/idGenerator';
+import { DateInput } from '../common/DateInput';
 
 export const AbsensiInput: React.FC = () => {
     const { settings, showToast, currentUser } = useAppContext();
@@ -378,8 +379,7 @@ export const AbsensiInput: React.FC = () => {
                         {/* Tanggal */}
                         <div>
                             <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Tanggal</label>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={selectedDate}
                                 onChange={(e) => setSelectedDate(e.target.value)}
                                 className="w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:ring-2 focus:ring-teal-500 outline-none"

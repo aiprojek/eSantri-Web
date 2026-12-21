@@ -8,6 +8,7 @@ import { printExportFacade } from '../../utils/printExportFacade';
 import { AbsensiBkModal } from './AbsensiBkModal';
 import { MobileFilterDrawer } from '../common/MobileFilterDrawer';
 import { normalizePhoneNumber, openExternalLinkSafe } from '../../services/waService';
+import { DateInput } from '../common/DateInput';
 
 export const AbsensiSuratPeringatan: React.FC = () => {
     const { settings, showToast, currentUser, onSaveArsipSurat } = useAppContext();
@@ -792,8 +793,7 @@ _Wassalamu'alaikum Warahmatullahi Wabarakatuh_
                                         </div>
                                         <div>
                                             <label className="block text-[11px] font-semibold text-gray-600 mb-1">Tanggal Surat</label>
-                                            <input
-                                                type="date"
+                                            <DateInput
                                                 value={tanggalSurat}
                                                 onChange={e => setTanggalSurat(e.target.value)}
                                                 className="w-full text-xs p-2 bg-gray-50 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-teal-500"

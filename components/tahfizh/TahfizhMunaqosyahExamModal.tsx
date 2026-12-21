@@ -5,6 +5,7 @@ import { useSantriContext } from '../../contexts/SantriContext';
 import { QURAN_JUZ_DATA, getSurahsInJuz } from '../../data/quran';
 import { TahfizhBeritaAcaraTemplate, MunaqosyahScoreBreakdown } from './TahfizhBeritaAcaraTemplate';
 import { printToPdfNative } from '../../utils/pdfGenerator';
+import { DateInput } from '../common/DateInput';
 
 interface TahfizhMunaqosyahExamModalProps {
     isOpen: boolean;
@@ -330,8 +331,7 @@ export const TahfizhMunaqosyahExamModal: React.FC<TahfizhMunaqosyahExamModalProp
 
                                 <div>
                                     <label className="block text-[11px] font-bold text-gray-700 mb-1">Tanggal Ujian:</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={tanggal}
                                         onChange={(e) => setTanggal(e.target.value)}
                                         className="w-full p-2 bg-white border border-gray-300 rounded-lg text-xs font-bold"

@@ -55,6 +55,7 @@ import {
     RaporPageScalePreset,
     RaporPageSetupInput
 } from '../../utils/raporPageLayout';
+import { DateInput } from '../common/DateInput';
 
 export interface TabCetakRaporProps {
     onNavigateToTab?: (tab: string, rombelId?: number, period?: { tahunAjaran: string; semester: 'Ganjil' | 'Genap' }) => void;
@@ -2276,8 +2277,7 @@ export const TabCetakRapor: React.FC<TabCetakRaporProps> = ({ onNavigateToTab, i
                                         title="Kota / Tempat Ditetapkannya Rapor (=TEMPAT_RAPOR() / =TITIMANGSA())"
                                     />
                                     <span className="text-slate-400 font-bold shrink-0">,</span>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={tanggalRapor}
                                         onChange={e => setTanggalRapor(e.target.value)}
                                         className="flex-1 sm:flex-initial sm:w-36 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 min-w-[130px]"
@@ -3681,8 +3681,7 @@ export const TabCetakRapor: React.FC<TabCetakRaporProps> = ({ onNavigateToTab, i
                         </div>
                         <div>
                             <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tanggal Rapor</label>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={tanggalRapor}
                                 onChange={e => setTanggalRapor(e.target.value)}
                                 className="w-full border border-slate-200 rounded-xl p-2.5 text-sm font-semibold bg-white"

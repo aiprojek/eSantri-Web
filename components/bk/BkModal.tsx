@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, Controller } from 'react-hook-form';
 import { BkSession, BkKategori, Santri } from '../../types';
 import { useAppContext } from '../../AppContext';
 import { useSantriContext } from '../../contexts/SantriContext';
+import { DateInput } from '../common/DateInput';
 
 interface BkModalProps {
     isOpen: boolean;
@@ -30,7 +31,7 @@ export const BkModal: React.FC<BkModalProps> = ({
 }) => {
     const { santriList } = useSantriContext();
     const { currentUser, showToast } = useAppContext();
-    const { register, handleSubmit, reset, setValue, watch } = useForm<BkSession>();
+    const { register, handleSubmit, reset, setValue, watch, control } = useForm<BkSession>();
 
     const [searchSantri, setSearchSantri] = useState('');
     const [selectedSantriId, setSelectedSantriId] = useState<number | null>(null);
@@ -209,10 +210,19 @@ export const BkModal: React.FC<BkModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-[11px] font-bold text-gray-700 mb-1">Tanggal Konseling</label>
-                            <input
-                                type="date"
-                                {...register('tanggal', { required: true })}
-                                className="w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-hidden"
+                            <Controller
+                                name="tanggal"
+                                control={control}
+                                rules={{ required: true }}
+                                render={({ field }) => (
+                                    <DateInput
+                                        value={field.value || ''}
+                                        onValueChange={(iso) => field.onChange(iso)}
+                                        onBlur={field.onBlur}
+                                        required
+                                        className="w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-hidden"
+                                    />
+                                )}
                             />
                         </div>
                         <div>
@@ -318,10 +328,17 @@ export const BkModal: React.FC<BkModalProps> = ({
                                 <i className="bi bi-calendar-check mr-1 text-emerald-600"></i>
                                 Rencana Jadwal Kontrol Berikutnya (Opsional)
                             </label>
-                            <input
-                                type="date"
-                                {...register('tanggalBerikutnya')}
-                                className="w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-hidden"
+                            <Controller
+                                name="tanggalBerikutnya"
+                                control={control}
+                                render={({ field }) => (
+                                    <DateInput
+                                        value={field.value || ''}
+                                        onValueChange={(iso) => field.onChange(iso)}
+                                        onBlur={field.onBlur}
+                                        className="w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-hidden"
+                                    />
+                                )}
                             />
                         </div>
                     </div>

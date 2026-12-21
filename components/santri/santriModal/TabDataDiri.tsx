@@ -1,6 +1,6 @@
 
 import React, { useMemo, useState, useEffect } from 'react';
-import { UseFormReturn } from 'react-hook-form';
+import { UseFormReturn, Controller } from 'react-hook-form';
 import { Santri } from '../../../types';
 import { useAppContext } from '../../../AppContext';
 import { useSantriContext } from '../../../contexts/SantriContext';
@@ -8,6 +8,7 @@ import { FormSection } from './FormSection';
 import { FormError } from './FormError';
 import { AlamatFields } from './AlamatFields';
 import { PhotoUploader } from './PhotoUploader';
+import { DateInput } from '../../common/DateInput';
 
 interface TabDataDiriProps {
   formMethods: UseFormReturn<Santri>;
@@ -17,7 +18,7 @@ interface TabDataDiriProps {
 export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerateNis }) => {
   const { settings } = useAppContext();
   const { santriList } = useSantriContext();
-  const { register, formState: { errors }, watch, setValue, trigger, getValues } = formMethods;
+  const { register, control, formState: { errors }, watch, setValue, trigger, getValues } = formMethods;
 
   const watchJenjangId = watch('jenjangId');
   const watchKelasId = watch('kelasId');
@@ -29,7 +30,7 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
       validate: value => {
           if (!value) return true;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || isNaN(new Date(value).getTime())) {
-              return 'Format tanggal harus valid (YYYY-MM-DD atau pilih kalender).';
+              return 'Format tanggal harus valid (dd/mm/yyyy atau pilih kalender).';
           }
           return true;
       }
@@ -96,8 +97,7 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
           </div>
             <div className="lg:col-span-2">
               <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Lahir</label>
-              <input
-                  type="date"
+              <DateInput
                   value={formTanggalLahir ? formTanggalLahir.split('T')[0] : ''}
                   onChange={e => handleDateChange(e.target.value)}
                   className={`bg-gray-50 border text-gray-900 text-sm rounded-lg w-full p-2.5 ${errors.tanggalLahir ? 'border-red-500' : 'border-gray-300'}`}
@@ -209,7 +209,19 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
           </div>
           <div className="lg:col-span-2">
               <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Masuk</label>
-              <input type="date" {...register('tanggalMasuk', { required: 'Tanggal masuk wajib diisi.' })} className={`bg-gray-50 border text-gray-900 text-sm rounded-lg w-full p-2.5 ${errors.tanggalMasuk ? 'border-red-500' : 'border-gray-300'}`} />
+              <Controller
+                  name="tanggalMasuk"
+                  control={control}
+                  rules={{ required: 'Tanggal masuk wajib diisi.' }}
+                  render={({ field }) => (
+                      <DateInput
+                          value={field.value ? String(field.value).split('T')[0] : ''}
+                          onValueChange={(iso) => field.onChange(iso)}
+                          onBlur={field.onBlur}
+                          className={`bg-gray-50 border text-gray-900 text-sm rounded-lg w-full p-2.5 ${errors.tanggalMasuk ? 'border-red-500' : 'border-gray-300'}`}
+                      />
+                  )}
+              />
               <FormError error={errors.tanggalMasuk} />
           </div>
             <div className="lg:col-span-2">
@@ -226,7 +238,19 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
             {watchStatus !== 'Aktif' && (
               <div className="lg:col-span-2">
                   <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Status</label>
-                  <input type="date" {...register('tanggalStatus', { required: 'Tanggal status wajib diisi untuk status selain Aktif.' })} className={`bg-gray-50 border text-gray-900 text-sm rounded-lg w-full p-2.5 ${errors.tanggalStatus ? 'border-red-500' : 'border-gray-300'}`} />
+                  <Controller
+                      name="tanggalStatus"
+                      control={control}
+                      rules={{ required: 'Tanggal status wajib diisi untuk status selain Aktif.' }}
+                      render={({ field }) => (
+                          <DateInput
+                              value={field.value ? String(field.value).split('T')[0] : ''}
+                              onValueChange={(iso) => field.onChange(iso)}
+                              onBlur={field.onBlur}
+                              className={`bg-gray-50 border text-gray-900 text-sm rounded-lg w-full p-2.5 ${errors.tanggalStatus ? 'border-red-500' : 'border-gray-300'}`}
+                          />
+                      )}
+                  />
                   <FormError error={errors.tanggalStatus} />
               </div>
           )}

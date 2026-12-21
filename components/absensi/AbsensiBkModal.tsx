@@ -4,6 +4,7 @@ import { db } from '../../db';
 import { useAppContext } from '../../AppContext';
 import { logActivity } from '../../services/logService';
 import { generateSyncSafeId } from '../../utils/idGenerator';
+import { DateInput } from '../common/DateInput';
 
 interface AbsensiBkModalProps {
     isOpen: boolean;
@@ -102,8 +103,7 @@ export const AbsensiBkModal: React.FC<AbsensiBkModalProps> = ({
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className="block font-bold text-gray-700 mb-1">Tanggal Rujukan</label>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={tanggal}
                                 onChange={(e) => setTanggal(e.target.value)}
                                 className="w-full border rounded-xl p-2.5 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none text-xs"

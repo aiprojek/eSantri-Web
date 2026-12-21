@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Inventaris, SarprasMaintenanceLog, SarprasBorrowLog } from '../../types';
 import { formatRupiah, formatDate } from '../../utils/formatters';
 import { generateSyncSafeId } from '../../utils/idGenerator';
+import { DateInput } from '../common/DateInput';
 
 export const generateSarprasId = (): number => generateSyncSafeId();
 
@@ -113,8 +114,7 @@ export const MaintenanceModal: React.FC<MaintenanceModalProps> = ({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                             <div>
                                 <label className="block font-bold text-gray-700 mb-1">Tanggal Servis</label>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={tanggal}
                                     onChange={e => setTanggal(e.target.value)}
                                     required
@@ -494,8 +494,7 @@ export const BorrowModal: React.FC<BorrowModalProps> = ({
                                 </div>
                                 <div>
                                     <label className="block font-bold text-gray-700 mb-1">Tanggal Pinjam</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={tanggalPinjam}
                                         onChange={e => setTanggalPinjam(e.target.value)}
                                         required
@@ -504,8 +503,7 @@ export const BorrowModal: React.FC<BorrowModalProps> = ({
                                 </div>
                                 <div>
                                     <label className="block font-bold text-gray-700 mb-1">Estimasi Kembali</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={estimasiKembali}
                                         onChange={e => setEstimasiKembali(e.target.value)}
                                         required

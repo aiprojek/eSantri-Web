@@ -4,6 +4,7 @@ import { PsbConfig, PondokSettings, PsbDesignStyle, PsbFormTemplate, PsbSubmissi
 import { CustomFieldEditor } from './common/CustomFieldEditor';
 import { getStandaloneDocumentStylesSync } from '../../utils/standaloneStyles';
 import { triggerBlobDownload } from '../../utils/blobDownload';
+import { DateInput } from '../common/DateInput';
 import {
     PSB_STANDARD_FIELD_GROUPS,
     PSB_DEFAULT_FIELD_HINTS,
@@ -525,11 +526,16 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             const reqAttr = required ? 'required' : '';
             const hintHtml = safeHint ? `<p class="text-[11px] text-gray-500 mb-1.5 italic font-normal print:text-gray-600 print:text-[10px] leading-snug">${safeHint}</p>` : '';
             const isPhone = isPhoneFieldKey(name) || type === 'tel';
+            const isDate = !isPhone && type === 'date';
             const actualType = isPhone ? 'tel' : type;
             const phoneAttrs = isPhone
                 ? `inputmode="numeric" pattern="^08[0-9]{7,13}$" title="Wajib angka saja diawali 08 tanpa spasi (Contoh: 081234567890)" oninput="this.value = window.sanitizePhoneInput ? window.sanitizePhoneInput(this.value) : this.value"`
+                : isDate
+                ? `data-psb-date="true" title="Format tanggal: dd/mm/yyyy (Hari/Bulan/Tahun)"`
                 : '';
-            const actualPlaceholder = escapePsbHtml(placeholder || (isPhone ? 'Contoh: 081234567890 (Tanpa spasi/strip)' : ''));
+            const actualPlaceholder = escapePsbHtml(
+                placeholder || (isPhone ? 'Contoh: 081234567890 (Tanpa spasi/strip)' : isDate ? 'dd/mm/yyyy' : '')
+            );
 
             // Handling file input logic
             if (type === 'file') {
@@ -1952,6 +1958,197 @@ window.sanitizePhoneInput = function(val) {
     if (digits.indexOf('8') === 0) return '0' + digits;
     return digits;
 };
+(function initPsbDdMmYyyyInputs() {
+    var ISO_RE = /^(\\d{4})-(\\d{2})-(\\d{2})(?:[T\\s].*)?$/;
+    var DMY_RE = /^(\\d{1,2})[/\\-.](\\d{1,2})[/\\-.](\\d{4})$/;
+    function isValidDateParts(d, m, y) {
+        if (y < 1000 || y > 9999 || m < 1 || m > 12 || d < 1) return false;
+        var probe = new Date(y, m - 1, d);
+        return probe.getFullYear() === y && probe.getMonth() === m - 1 && probe.getDate() === d;
+    }
+    function isoToDmy(iso) {
+        if (!iso) return '';
+        var match = String(iso).trim().match(ISO_RE);
+        if (!match) return '';
+        var y = Number(match[1]), m = Number(match[2]), d = Number(match[3]);
+        if (!isValidDateParts(d, m, y)) return '';
+        return String(d).padStart(2, '0') + '/' + String(m).padStart(2, '0') + '/' + y;
+    }
+    function dmyToIso(raw) {
+        if (!raw) return '';
+        var t = String(raw).trim();
+        var im = t.match(ISO_RE);
+        if (im) {
+            var iy = Number(im[1]), imo = Number(im[2]), id = Number(im[3]);
+            return isValidDateParts(id, imo, iy)
+                ? String(iy).padStart(4, '0') + '-' + String(imo).padStart(2, '0') + '-' + String(id).padStart(2, '0')
+                : '';
+        }
+        var dm = t.match(DMY_RE);
+        if (dm) {
+            var d = Number(dm[1]), m = Number(dm[2]), y = Number(dm[3]);
+            return isValidDateParts(d, m, y)
+                ? String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')
+                : '';
+        }
+        return '';
+    }
+    function maskDmy(raw) {
+        var t = String(raw || '').trim();
+        if (!t) return '';
+        var im = t.match(ISO_RE);
+        if (im) {
+            var iy = Number(im[1]), imo = Number(im[2]), id = Number(im[3]);
+            if (isValidDateParts(id, imo, iy)) {
+                return String(id).padStart(2, '0') + '/' + String(imo).padStart(2, '0') + '/' + iy;
+            }
+        }
+        var digits = String(raw || '').replace(/\\D/g, '').slice(0, 8);
+        if (digits.length <= 2) return digits;
+        if (digits.length <= 4) return digits.slice(0, 2) + '/' + digits.slice(2);
+        return digits.slice(0, 2) + '/' + digits.slice(2, 4) + '/' + digits.slice(4);
+    }
+
+    var inputs = document.querySelectorAll('input[type="date"], input[data-psb-date="true"]');
+    var bindings = [];
+    var isDarkStyle = ${JSON.stringify(style === 'dark')};
+
+    inputs.forEach(function(orig) {
+        if (orig.dataset.psbDateEnhanced === '1') return;
+        var fieldName = orig.getAttribute('name') || '';
+        var initialIso = dmyToIso(orig.value || '');
+        var isRequired = orig.hasAttribute('required');
+        var origClass = orig.className || '';
+        var parent = orig.parentNode;
+        if (!parent) return;
+
+        var wrap = document.createElement('div');
+        wrap.className = 'relative flex items-center w-full';
+
+        var visible = document.createElement('input');
+        visible.type = 'text';
+        visible.setAttribute('inputmode', 'numeric');
+        visible.setAttribute('autocomplete', 'off');
+        visible.setAttribute('maxlength', '10');
+        visible.setAttribute('placeholder', 'dd/mm/yyyy');
+        visible.setAttribute('title', 'Format tanggal: dd/mm/yyyy (Hari/Bulan/Tahun)');
+        visible.setAttribute('data-date-format', 'dd/mm/yyyy');
+        visible.setAttribute('data-psb-date-enhanced', '1');
+        visible.className = origClass + ' pr-9';
+        if (isRequired) visible.required = true;
+        if (orig.id) visible.id = orig.id;
+        if (orig.disabled) visible.disabled = true;
+        visible.value = isoToDmy(initialIso);
+
+        var hidden = document.createElement('input');
+        hidden.type = 'hidden';
+        if (fieldName) hidden.name = fieldName;
+        hidden.value = initialIso;
+
+        var pickerWrap = document.createElement('div');
+        pickerWrap.className = 'no-print absolute inset-y-0 right-0 flex items-center justify-center w-9 overflow-hidden';
+        pickerWrap.title = 'Pilih tanggal dari kalender';
+
+        var iconBtn = document.createElement('button');
+        iconBtn.type = 'button';
+        iconBtn.tabIndex = -1;
+        iconBtn.className = 'pointer-events-none flex items-center justify-center w-full h-full ' + (isDarkStyle ? 'text-slate-300' : 'text-gray-500');
+        iconBtn.innerHTML = '<i class="bi bi-calendar3 text-sm"></i>';
+
+        var nativePicker = document.createElement('input');
+        nativePicker.type = 'date';
+        nativePicker.tabIndex = -1;
+        nativePicker.setAttribute('aria-hidden', 'true');
+        nativePicker.setAttribute('data-psb-date-enhanced', '1');
+        nativePicker.className = 'absolute inset-0 w-full h-full opacity-0 cursor-pointer';
+        nativePicker.value = initialIso;
+        if (orig.min) nativePicker.min = orig.min;
+        if (orig.max) nativePicker.max = orig.max;
+        if (orig.disabled) nativePicker.disabled = true;
+
+        function setInvalid(msg) {
+            visible.setCustomValidity(msg || '');
+            if (msg) {
+                visible.classList.add('border-red-500', 'ring-1', 'ring-red-400');
+            } else {
+                visible.classList.remove('border-red-500', 'ring-1', 'ring-red-400');
+            }
+        }
+
+        function syncFromVisible(strict) {
+            var masked = maskDmy(visible.value);
+            if (visible.value !== masked) visible.value = masked;
+            if (!masked) {
+                hidden.value = '';
+                nativePicker.value = '';
+                setInvalid('');
+                return;
+            }
+            if (masked.length === 10) {
+                var iso = dmyToIso(masked);
+                if (!iso) {
+                    hidden.value = '';
+                    nativePicker.value = '';
+                    setInvalid('Tanggal tidak valid. Gunakan format dd/mm/yyyy.');
+                } else {
+                    hidden.value = iso;
+                    nativePicker.value = iso;
+                    setInvalid('');
+                }
+            } else if (strict) {
+                hidden.value = '';
+                nativePicker.value = '';
+                setInvalid('Lengkapi tanggal dengan format dd/mm/yyyy.');
+            } else {
+                setInvalid('');
+            }
+        }
+
+        visible.addEventListener('input', function() { syncFromVisible(false); });
+        visible.addEventListener('blur', function() { syncFromVisible(true); });
+        visible.addEventListener('paste', function(e) {
+            var txt = (e.clipboardData || window.clipboardData) ? (e.clipboardData || window.clipboardData).getData('text') : '';
+            if (!txt) return;
+            e.preventDefault();
+            visible.value = maskDmy(txt);
+            syncFromVisible(true);
+        });
+        nativePicker.addEventListener('change', function() {
+            var iso = dmyToIso(nativePicker.value);
+            hidden.value = iso;
+            visible.value = isoToDmy(iso);
+            setInvalid('');
+        });
+        nativePicker.addEventListener('click', function() {
+            try {
+                if (typeof nativePicker.showPicker === 'function') nativePicker.showPicker();
+            } catch (_) {}
+        });
+
+        pickerWrap.appendChild(iconBtn);
+        pickerWrap.appendChild(nativePicker);
+        wrap.appendChild(visible);
+        wrap.appendChild(hidden);
+        wrap.appendChild(pickerWrap);
+        parent.replaceChild(wrap, orig);
+
+        bindings.push({ visible: visible, hidden: hidden, nativePicker: nativePicker, setInvalid: setInvalid });
+    });
+
+    var psbForm = document.getElementById('psbForm');
+    if (psbForm && bindings.length > 0) {
+        psbForm.addEventListener('reset', function() {
+            setTimeout(function() {
+                bindings.forEach(function(b) {
+                    b.visible.value = '';
+                    b.hidden.value = '';
+                    b.nativePicker.value = '';
+                    b.setInvalid('');
+                });
+            }, 0);
+        });
+    }
+})();
 </script>
 ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
     };
@@ -2271,11 +2468,10 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                 )}
                             </div>
                             <div className="flex items-center gap-1.5">
-                                <input 
-                                    type="date" 
-                                    value={localConfig.registrationDeadline || ''} 
-                                    onChange={e => setLocalConfig({...localConfig, registrationDeadline: e.target.value})} 
-                                    className="flex-1 border border-red-300 rounded p-2 text-sm bg-white" 
+                                <DateInput
+                                    value={localConfig.registrationDeadline || ''}
+                                    onChange={e => setLocalConfig({...localConfig, registrationDeadline: e.target.value})}
+                                    className="flex-1 border border-red-300 rounded p-2 text-sm bg-white"
                                 />
                                 {localConfig.registrationDeadline && (
                                     <button

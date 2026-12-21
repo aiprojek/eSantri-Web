@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLiveQuery } from "dexie-react-hooks";
-import { useForm } from 'react-hook-form';
+import { useForm, Controller } from 'react-hook-form';
 import { db } from '../db';
+import { DateInput } from './common/DateInput';
 import { useAppContext } from '../AppContext';
 import { useFinanceContext } from '../contexts/FinanceContext';
 import { logActivity } from '../services/logService';
@@ -339,7 +340,7 @@ const InventarisModal: React.FC<InventarisModalProps> = ({
     existingLocations,
     teacherNames
 }) => {
-    const { register, handleSubmit, watch, reset } = useForm<Inventaris>();
+    const { register, handleSubmit, watch, reset, control } = useForm<Inventaris>();
     const watchJenis = watch('jenis', 'Bergerak');
     const watchSumber = watch('sumber', 'Beli Sendiri');
     const watchHarga = watch('hargaPerolehan', 0);
@@ -533,7 +534,13 @@ const InventarisModal: React.FC<InventarisModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t pt-4">
                         <div>
                             <label className="block text-xs font-bold text-gray-700 mb-1">Tanggal Perolehan</label>
-                            <input type="date" {...register('tanggalPerolehan')} className="w-full border rounded-lg p-2 text-sm" />
+                            <Controller
+                                name="tanggalPerolehan"
+                                control={control}
+                                render={({ field }) => (
+                                    <DateInput value={field.value || ''} onValueChange={field.onChange} onBlur={field.onBlur} className="w-full border rounded-lg p-2 text-sm" />
+                                )}
+                            />
                         </div>
                         <div>
                             <label className="block text-xs font-bold text-gray-700 mb-1">Sumber Perolehan</label>

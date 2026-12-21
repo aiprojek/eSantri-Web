@@ -11,6 +11,7 @@ import { TahfizhSemesterRaporTemplate } from './TahfizhSemesterRaporTemplate';
 import { printToPdfNative } from '../../utils/pdfGenerator';
 import { formatTanggalDokumen, DateFormatMode } from '../../utils/formatters';
 import { TAHFIZH_CATATAN_PRESETS } from '../../data/tahfizhCatatanPresets';
+import { DateInput } from '../common/DateInput';
 
 interface TahfizhDetailModalProps {
     isOpen: boolean;
@@ -605,11 +606,11 @@ export const TahfizhDetailModal: React.FC<TahfizhDetailModalProps> = ({ isOpen, 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                                 <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Dari Tanggal</label>
-                                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full text-xs border border-gray-300 rounded-lg p-2 bg-white"/>
+                                <DateInput value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full text-xs border border-gray-300 rounded-lg p-2 bg-white"/>
                             </div>
                             <div>
                                 <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Sampai Tanggal</label>
-                                <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="w-full text-xs border border-gray-300 rounded-lg p-2 bg-white"/>
+                                <DateInput value={endDate} onChange={e => setEndDate(e.target.value)} className="w-full text-xs border border-gray-300 rounded-lg p-2 bg-white"/>
                             </div>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -946,8 +947,7 @@ export const TahfizhDetailModal: React.FC<TahfizhDetailModalProps> = ({ isOpen, 
                                         </div>
                                         <div>
                                             <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-0.5">Tanggal Diresmikan</label>
-                                            <input
-                                                type="date"
+                                            <DateInput
                                                 value={raporTanggal}
                                                 onChange={(e) => setRaporTanggal(e.target.value)}
                                                 className="w-full p-2 bg-white border border-teal-300 rounded-lg text-xs font-semibold text-gray-800 focus:ring-2 focus:ring-teal-500"
@@ -2156,8 +2156,7 @@ export const TahfizhDetailModal: React.FC<TahfizhDetailModalProps> = ({ isOpen, 
                                         </div>
                                         <div>
                                             <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-0.5">Tanggal Diresmikan</label>
-                                            <input
-                                                type="date"
+                                            <DateInput
                                                 value={syahadahTanggal}
                                                 onChange={(e) => setSyahadahTanggal(e.target.value)}
                                                 className="w-full p-2 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-gray-800 focus:ring-2 focus:ring-amber-500"

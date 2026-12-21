@@ -3,6 +3,7 @@ import { KesehatanRecord, Santri, PondokSettings } from '../../types';
 import { PrintHeader } from '../common/PrintHeader';
 import { formatDate } from '../../utils/formatters';
 import { printToPdfNative } from '../../utils/pdfGenerator';
+import { DateInput } from '../common/DateInput';
 
 export type MedicalDocumentType = 'surat-sakit' | 'surat-rujukan' | 'surat-pulang';
 
@@ -299,8 +300,7 @@ export const MedicalPrintPreviewModal: React.FC<MedicalPrintPreviewModalProps> =
                                 </div>
                                 <div>
                                     <label className="block text-[11px] font-semibold text-gray-600 mb-1">Tanggal Surat</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={config.tanggalSurat}
                                         onChange={e => setConfig(prev => ({ ...prev, tanggalSurat: e.target.value }))}
                                         className="w-full text-xs p-2 bg-gray-50 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-teal-500"
@@ -417,8 +417,7 @@ export const MedicalPrintPreviewModal: React.FC<MedicalPrintPreviewModalProps> =
                                     </div>
                                     <div>
                                         <label className="block text-[11px] font-semibold text-amber-900 mb-1">Estimasi Selesai / Kembali</label>
-                                        <input
-                                            type="date"
+                                        <DateInput
                                             value={config.tanggalKembali}
                                             onChange={e => setConfig(prev => ({ ...prev, tanggalKembali: e.target.value }))}
                                             className="w-full text-xs p-2 bg-white border border-amber-300 rounded-lg outline-none focus:ring-2 focus:ring-amber-500"

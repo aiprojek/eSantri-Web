@@ -22,6 +22,7 @@ import {
     normalizePortalNis,
     normalizePortalPin,
 } from '../../services/e2eeService';
+import { DateInput } from '../common/DateInput';
 
 const PORTAL_THEMES: Record<string, {
     bgGradient: string;
@@ -996,8 +997,7 @@ export const PublicPortal: React.FC = () => {
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wide">Tanggal Lahir Santri</label>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={dobInput}
                                     onChange={(e) => setDobInput(e.target.value)}
                                     required

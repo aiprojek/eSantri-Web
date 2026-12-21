@@ -2,6 +2,7 @@
 import React, { Suspense, lazy } from 'react';
 import { PondokSettings, ReportType, Santri, Jenjang, Kelas, Rombel } from '../../types';
 import { formatAcademicYearDisplay } from '../../utils/academicYear';
+import { DateInput } from '../common/DateInput';
 
 const ReportOptions = lazy(() =>
     import('./ReportOptions').then((module) => ({ default: module.ReportOptions }))
@@ -204,8 +205,8 @@ export const ReportFilterPanel: React.FC<ReportFilterPanelProps> = ({
                     <div className="space-y-3">
                         <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider border-b pb-2">Periode Mutasi</h4>
                         <div className="grid grid-cols-2 gap-3">
-                            <div><label className="block mb-1 text-xs">Dari</label><input type="date" value={reportConfig.options.mutasiStartDate} onChange={e => reportConfig.options.setMutasiStartDate(e.target.value)} className="w-full border rounded p-2 text-sm"/></div>
-                            <div><label className="block mb-1 text-xs">Sampai</label><input type="date" value={reportConfig.options.mutasiEndDate} onChange={e => reportConfig.options.setMutasiEndDate(e.target.value)} className="w-full border rounded p-2 text-sm"/></div>
+                            <div><label className="block mb-1 text-xs">Dari</label><DateInput value={reportConfig.options.mutasiStartDate} onChange={e => reportConfig.options.setMutasiStartDate(e.target.value)} className="w-full border rounded p-2 text-sm"/></div>
+                            <div><label className="block mb-1 text-xs">Sampai</label><DateInput value={reportConfig.options.mutasiEndDate} onChange={e => reportConfig.options.setMutasiEndDate(e.target.value)} className="w-full border rounded p-2 text-sm"/></div>
                         </div>
                     </div>
                 )}

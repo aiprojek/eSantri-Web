@@ -4,6 +4,7 @@ import { useAppContext } from '../../../AppContext';
 import { useFinanceContext } from '../../../contexts/FinanceContext';
 import { Santri } from '../../../types';
 import { formatRupiah } from '../../../utils/formatters';
+import { DateInput } from '../../common/DateInput';
 
 interface PembayaranModalProps {
     isOpen: boolean;
@@ -255,7 +256,7 @@ export const PembayaranModal: React.FC<PembayaranModalProps> = ({ isOpen, onClos
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t">
                         <div>
                             <label className="block mb-1 text-xs font-semibold uppercase text-slate-600">Tanggal Bayar</label>
-                            <input type="date" value={tanggal} onChange={e => setTanggal(e.target.value)} className="w-full bg-gray-50 border border-slate-300 p-2.5 rounded-lg text-sm" />
+                            <DateInput value={tanggal} onChange={e => setTanggal(e.target.value)} className="w-full bg-gray-50 border border-slate-300 p-2.5 rounded-lg text-sm" />
                         </div>
                         <div>
                             <label className="block mb-1 text-xs font-semibold uppercase text-slate-600">Metode Pembayaran</label>

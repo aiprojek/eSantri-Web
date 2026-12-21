@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Pendaftar, Alamat } from '../../../types';
 import { useAppContext } from '../../../AppContext';
+import { DateInput } from '../../common/DateInput';
 
 interface BulkPendaftarEditorProps {
     isOpen: boolean;
@@ -212,7 +213,7 @@ export const BulkPendaftarEditor: React.FC<BulkPendaftarEditorProps> = ({ isOpen
                                         <td className="px-2 py-2 bg-blue-50/10"><input type="text" value={row.nisn} onChange={e => updateRow(row.tempId, 'nisn', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-2" /></td>
                                         <td className="px-2 py-2 bg-blue-50/10"><input type="text" value={row.nik} onChange={e => updateRow(row.tempId, 'nik', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-2" /></td>
                                         <td className="px-2 py-2 bg-blue-50/10"><input type="text" value={row.tempatLahir} onChange={e => updateRow(row.tempId, 'tempatLahir', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-2" /></td>
-                                        <td className="px-2 py-2 bg-blue-50/10"><input type="date" value={row.tanggalLahir} onChange={e => updateRow(row.tempId, 'tanggalLahir', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-1" /></td>
+                                        <td className="px-2 py-2 bg-blue-50/10"><DateInput value={row.tanggalLahir} onChange={e => updateRow(row.tempId, 'tanggalLahir', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-1" /></td>
                                         <td className="px-2 py-2 bg-blue-50/10"><input type="text" value={row.asalSekolah} onChange={e => updateRow(row.tempId, 'asalSekolah', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-2" /></td>
                                         
                                         <td className="px-2 py-2 bg-yellow-50/10"><input type="text" value={row.alamatDetail} onChange={e => updateRow(row.tempId, 'alamatDetail', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-2" placeholder="Jalan" /></td>

@@ -1,7 +1,7 @@
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useLiveQuery } from "dexie-react-hooks";
-import { useForm } from 'react-hook-form';
+import { useForm, Controller } from 'react-hook-form';
 import { db } from '../db';
 import { useAppContext } from '../AppContext';
 import { CalendarEvent, PondokSettings, PiketSchedule, Santri, PiketPrintConfig } from '../types';
@@ -17,6 +17,7 @@ import { useSantriContext } from '../contexts/SantriContext';
 import { PageHeader } from './common/PageHeader';
 import { HeaderTabs } from './common/HeaderTabs';
 import { MobileFilterDrawer } from './common/MobileFilterDrawer';
+import { DateInput } from './common/DateInput';
 import { downloadIcsFile } from '../utils/icsExport';
 import { exportPiketSchedulePdf } from '../utils/piketPdfExport';
 import { generateSyncSafeId } from '../utils/idGenerator';
@@ -35,7 +36,7 @@ interface EventModalProps {
 }
 
 const EventModal: React.FC<EventModalProps> = ({ isOpen, onClose, onSave, onUpdate, onDelete, eventData, selectedDate, settings }) => {
-    const { register, handleSubmit, reset, setValue, watch } = useForm<CalendarEvent>();
+    const { register, handleSubmit, reset, setValue, watch, control } = useForm<CalendarEvent>();
     const [selectedJenjang, setSelectedJenjang] = useState<number>(0);
     const [selectedKelas, setSelectedKelas] = useState<number>(0);
     const [selectedRombel, setSelectedRombel] = useState<number>(0);
@@ -128,11 +129,25 @@ const EventModal: React.FC<EventModalProps> = ({ isOpen, onClose, onSave, onUpda
                     <div className="grid grid-cols-2 gap-4">
                         <div>
                             <label className="block text-xs font-bold text-gray-700 mb-1">Mulai <span className="text-red-500">*</span></label>
-                            <input type="date" {...register('startDate', { required: true })} className="w-full border rounded-lg p-2 text-sm" />
+                            <Controller
+                                name="startDate"
+                                control={control}
+                                rules={{ required: true }}
+                                render={({ field }) => (
+                                    <DateInput value={field.value || ''} onValueChange={field.onChange} onBlur={field.onBlur} required className="w-full border rounded-lg p-2 text-sm" />
+                                )}
+                            />
                         </div>
                         <div>
                              <label className="block text-xs font-bold text-gray-700 mb-1">Selesai <span className="text-red-500">*</span></label>
-                            <input type="date" {...register('endDate', { required: true })} className="w-full border rounded-lg p-2 text-sm" />
+                            <Controller
+                                name="endDate"
+                                control={control}
+                                rules={{ required: true }}
+                                render={({ field }) => (
+                                    <DateInput value={field.value || ''} onValueChange={field.onChange} onBlur={field.onBlur} required className="w-full border rounded-lg p-2 text-sm" />
+                                )}
+                            />
                         </div>
                     </div>
                     
@@ -1472,8 +1487,7 @@ const JadwalPiketView: React.FC = () => {
                                     Besok
                                 </button>
                             </div>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={selectedDate}
                                 onChange={e => setSelectedDate(e.target.value)}
                                 className="border border-gray-300 rounded-xl px-3 py-1.5 text-xs font-semibold bg-white focus:ring-2 focus:ring-teal-500 outline-none shadow-2xs"

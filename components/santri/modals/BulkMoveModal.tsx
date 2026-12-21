@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../../../AppContext';
+import { DateInput } from '../../common/DateInput';
 
 interface BulkMoveModalProps {
     isOpen: boolean;
@@ -83,7 +84,7 @@ export const BulkMoveModal: React.FC<BulkMoveModalProps> = ({ isOpen, onClose, o
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
                 <label className="block mb-1 text-xs font-bold text-gray-700">Tanggal Efektif</label>
-                <input type="date" value={tanggalMove} onChange={e => setTanggalMove(e.target.value)} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2" />
+                <DateInput value={tanggalMove} onChange={e => setTanggalMove(e.target.value)} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2" />
               </div>
               <div>
                 <label className="block mb-1 text-xs font-bold text-gray-700">Catatan / TA (Opsional)</label>

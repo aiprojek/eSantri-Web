@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Pelanggaran } from '../../../types';
 import { useAppContext } from '../../../AppContext';
+import { DateInput } from '../../common/DateInput';
 
 interface PelanggaranModalProps {
   isOpen: boolean;
@@ -44,7 +45,7 @@ export const PelanggaranModal: React.FC<PelanggaranModalProps> = ({ isOpen, onCl
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal</label>
-                            <input type="date" value={pelanggaran.tanggal} onChange={e => handleChange('tanggal', e.target.value)} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-teal-500 focus:border-teal-500 block w-full p-2.5" />
+                            <DateInput value={pelanggaran.tanggal} onChange={e => handleChange('tanggal', e.target.value)} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-teal-500 focus:border-teal-500 block w-full p-2.5" />
                         </div>
                         <div>
                             <label className="block mb-1 text-sm font-medium text-gray-700">Jenis Pelanggaran</label>

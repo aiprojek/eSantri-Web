@@ -37,6 +37,7 @@ import { db } from '../db';
 import { loadXLSX } from '../utils/lazyClientLibs';
 import { generateSyncSafeId } from '../utils/idGenerator';
 import { esc, processSuratContent } from '../utils/suratTemplateUtils';
+import { DateInput } from './common/DateInput';
 export { esc, processSuratContent };
 
 const TEXT_ALIGN_CLASS: Record<'left' | 'center' | 'right', string> = {
@@ -2434,8 +2435,7 @@ const SuratMenyurat: React.FC = () => {
 
                             <div className="flex items-center gap-2">
                                 <span className="text-xs text-slate-500 whitespace-nowrap">Dari:</span>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={filterDateStart}
                                     onChange={e => setFilterDateStart(e.target.value)}
                                     className="app-input w-full py-1.5 px-2.5 text-xs rounded-xl"
@@ -2444,8 +2444,7 @@ const SuratMenyurat: React.FC = () => {
 
                             <div className="flex items-center gap-2">
                                 <span className="text-xs text-slate-500 whitespace-nowrap">Sampai:</span>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={filterDateEnd}
                                     onChange={e => setFilterDateEnd(e.target.value)}
                                     className="app-input w-full py-1.5 px-2.5 text-xs rounded-xl"

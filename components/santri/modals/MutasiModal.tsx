@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RiwayatStatus } from '../../../types';
 import { useAppContext } from '../../../AppContext';
+import { DateInput } from '../../common/DateInput';
 
 interface MutasiModalProps {
     isOpen: boolean;
@@ -34,7 +35,7 @@ export const MutasiModal: React.FC<MutasiModalProps> = ({ isOpen, onClose, onSav
                     <p className="text-sm text-gray-600">Status santri diubah menjadi <strong className="font-semibold text-teal-700">{newStatus}</strong>. Harap isi keterangan untuk melengkapi catatan riwayat.</p>
                     <div>
                         <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Perubahan Status</label>
-                        <input type="date" value={tanggal} onChange={e => setTanggal(e.target.value)} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-teal-500 focus:border-teal-500 block w-full p-2.5" />
+                        <DateInput value={tanggal} onChange={e => setTanggal(e.target.value)} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-teal-500 focus:border-teal-500 block w-full p-2.5" />
                     </div>
                     <div>
                         <label className="block mb-1 text-sm font-medium text-gray-700">Keterangan (Wajib)</label>

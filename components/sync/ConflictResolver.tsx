@@ -128,7 +128,7 @@ export const ConflictResolver: React.FC<ConflictResolverProps> = ({ isOpen, conf
                                     <i className="bi bi-laptop"></i>
                                     <span>Versi Lokal</span>
                                 </div>
-                                <span className="text-[10px] font-normal opacity-80">{new Date(currentConflict.localData.lastModified).toLocaleString()}</span>
+                                <span className="text-[10px] font-normal opacity-80">{new Date(currentConflict.localData.lastModified).toLocaleString('id-ID')}</span>
                             </div>
                             <div className="p-4 space-y-4 flex-grow overflow-auto custom-scrollbar">
                                 {diffKeys.map(key => (
@@ -159,7 +159,7 @@ export const ConflictResolver: React.FC<ConflictResolverProps> = ({ isOpen, conf
                                     <i className="bi bi-cloud-check"></i>
                                     <span>Versi Staff</span>
                                 </div>
-                                <span className="text-[10px] font-normal opacity-80">{new Date(currentConflict.cloudData.lastModified).toLocaleString()}</span>
+                                <span className="text-[10px] font-normal opacity-80">{new Date(currentConflict.cloudData.lastModified).toLocaleString('id-ID')}</span>
                             </div>
                             <div className="p-4 space-y-4 flex-grow overflow-auto custom-scrollbar">
                                 {diffKeys.map(key => (

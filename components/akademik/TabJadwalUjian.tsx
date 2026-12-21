@@ -11,6 +11,7 @@ import { generateSyncSafeId } from '../../utils/idGenerator';
 import { printHtmlViaIframe } from '../../utils/printExportFacade';
 import { logActivity } from '../../services/logService';
 import { getKopContactItems, getKopIdentityLines } from '../common/PrintHeader';
+import { DateInput } from '../common/DateInput';
 
 const HARI_NAMES = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
@@ -2074,8 +2075,7 @@ export const TabJadwalUjian: React.FC = () => {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block font-bold text-gray-700 mb-1">Tanggal Mulai Pelaksanaan</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={genTanggalMulai}
                                         onChange={e => setGenTanggalMulai(e.target.value)}
                                         className="w-full border border-gray-300 rounded-lg p-2 font-bold"
@@ -2236,8 +2236,7 @@ export const TabJadwalUjian: React.FC = () => {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div>
                                     <label className="block font-bold text-gray-600 mb-1">Tanggal</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={editingSlot.tanggal}
                                         onChange={e => setEditingSlot({ ...editingSlot, tanggal: e.target.value })}
                                         className="w-full border rounded-lg p-2 font-bold"

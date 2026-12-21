@@ -7,6 +7,7 @@ import {
     isAttachmentBackendOfflineSupported,
 } from '../../../services/santriBerkasService';
 import { getPsbRegistrationNumber, openWhatsappChat, generatePsbAcceptanceMessage, healPendaftarRecord, getPendaftarPhone, getPendaftarWaliName, getTodayIsoDateLocal } from '../utils/psbUtils';
+import { DateInput } from '../../common/DateInput';
 
 export interface PsbPlacementOption {
     jenjangId: number;
@@ -531,8 +532,7 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                                         <label className="block font-semibold text-gray-700 mb-1">
                                             Batas Waktu Pelunasan:
                                         </label>
-                                        <input
-                                            type="date"
+                                        <DateInput
                                             value={batasDaftarUlang}
                                             onChange={e => setBatasDaftarUlang(e.target.value)}
                                             className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"

@@ -14,6 +14,7 @@ import { RekapBukuTamuPrintModal } from './bukutamu/RekapBukuTamuPrintModal';
 import { exportBukuTamuToExcel } from '../services/excelService';
 import { generateSyncSafeId } from '../utils/idGenerator';
 import { logActivity } from '../services/logService';
+import { DateInput } from './common/DateInput';
 
 interface BukuTamuModalProps {
     isOpen: boolean;
@@ -1309,8 +1310,7 @@ export const BukuTamu: React.FC = () => {
 
                         <div>
                             <label className="block text-[11px] font-bold text-gray-600 mb-1">Dari Tanggal:</label>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={dateRangeStart}
                                 onChange={(e) => setDateRangeStart(e.target.value)}
                                 className="w-full border rounded-xl p-2.5 text-xs bg-white"
@@ -1319,8 +1319,7 @@ export const BukuTamu: React.FC = () => {
 
                         <div>
                             <label className="block text-[11px] font-bold text-gray-600 mb-1">Sampai Tanggal:</label>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={dateRangeEnd}
                                 onChange={(e) => setDateRangeEnd(e.target.value)}
                                 className="w-full border rounded-xl p-2.5 text-xs bg-white"

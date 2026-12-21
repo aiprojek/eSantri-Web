@@ -6,6 +6,7 @@ import { QURAN_DATA, getJuzForSurah } from '../../data/quran';
 import { calculateTahfizhSmartScore } from '../../utils/tahfizhScoring';
 import { generateSyncSafeId } from '../../utils/idGenerator';
 import { openExternalLinkSafe } from '../../services/waService';
+import { DateInput } from '../common/DateInput';
 
 interface BatchRowItem {
     santriId: number;
@@ -283,8 +284,7 @@ export const TahfizhBatchHalaqahInput: React.FC = () => {
                         <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">
                             Tanggal Sesi Halaqah
                         </label>
-                        <input
-                            type="date"
+                        <DateInput
                             value={tanggal}
                             onChange={(e) => setTanggal(e.target.value)}
                             className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-semibold focus:ring-2 focus:ring-teal-500"

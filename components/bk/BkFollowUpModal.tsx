@@ -4,6 +4,7 @@ import { useAppContext } from '../../AppContext';
 import { db } from '../../db';
 import { logActivity } from '../../services/logService';
 import { generateSyncSafeId } from '../../utils/idGenerator';
+import { DateInput } from '../common/DateInput';
 
 interface BkFollowUpModalProps {
     isOpen: boolean;
@@ -228,8 +229,7 @@ export const BkFollowUpModal: React.FC<BkFollowUpModalProps> = ({
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-[11px] font-bold text-gray-700 mb-1">Tanggal Sesi</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={tanggal}
                                         onChange={e => setTanggal(e.target.value)}
                                         className="w-full border border-gray-300 rounded-lg p-2 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-hidden"
@@ -270,8 +270,7 @@ export const BkFollowUpModal: React.FC<BkFollowUpModalProps> = ({
                                         <i className="bi bi-calendar-event mr-1 text-emerald-600"></i>
                                         Jadwal Kontrol Berikutnya (Opsional)
                                     </label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={tanggalBerikutnya}
                                         onChange={e => setTanggalBerikutnya(e.target.value)}
                                         className="w-full border border-gray-300 rounded-lg p-2 text-xs bg-white focus:ring-2 focus:ring-emerald-500 outline-hidden"

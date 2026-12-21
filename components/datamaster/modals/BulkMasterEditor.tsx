@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { PondokSettings } from '../../../types';
 import { useAppContext } from '../../../AppContext';
+import { DateInput } from '../../common/DateInput';
 
 export type MasterType = 'pendidik' | 'jenjang' | 'kelas' | 'rombel' | 'mapel';
 
@@ -698,8 +699,7 @@ export const BulkMasterEditor: React.FC<BulkMasterEditorProps> = ({
                                                                 className="w-full px-2.5 py-1.5 text-xs bg-transparent border-0 rounded-md focus:outline-none focus:bg-white text-slate-800 font-mono"
                                                             />
                                                         ) : col.type === 'date' ? (
-                                                            <input
-                                                                type="date"
+                                                            <DateInput
                                                                 data-cell-pos={`${rIdx}-${cIdx}`}
                                                                 value={row[col.field] || ''}
                                                                 onChange={e => updateRow(row.tempId, col.field, e.target.value)}

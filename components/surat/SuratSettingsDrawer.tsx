@@ -11,6 +11,7 @@ import {
 import { SuratSignatoryEditor } from './SuratSignatoryEditor';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
+import { DateInput } from '../common/DateInput';
 
 interface SuratSettingsDrawerProps {
     isOpen: boolean;
@@ -253,8 +254,7 @@ export const SuratSettingsDrawer: React.FC<SuratSettingsDrawerProps> = ({
                                 </div>
                                 <div>
                                     <label className="block text-[10px] text-slate-500 font-semibold mb-1">Tanggal Surat</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={tanggalSurat}
                                         onChange={e => onTanggalSuratChange(e.target.value)}
                                         className="app-input w-full p-2 text-xs rounded-xl"

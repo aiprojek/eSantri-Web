@@ -27,6 +27,7 @@ import {
 } from '../../../services/santriBerkasService';
 import { MarkdownEditor } from '../../common/MarkdownEditor';
 import { MarkdownViewer } from '../../common/MarkdownViewer';
+import { DateInput } from '../../common/DateInput';
 
 interface PendaftarModalProps {
     isOpen: boolean;
@@ -894,7 +895,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                 </div>
                                 <div>
                                     <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Lahir</label>
-                                    <input type="date" value={formData.tanggalLahir ? formData.tanggalLahir.split('T')[0] : ''} onChange={e => handleChange('tanggalLahir', e.target.value)} className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" />
+                                    <DateInput value={formData.tanggalLahir ? formData.tanggalLahir.split('T')[0] : ''} onChange={e => handleChange('tanggalLahir', e.target.value)} className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" />
                                 </div>
                             </div>
 
@@ -1040,7 +1041,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                         </div>
                                         <div>
                                             <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Lahir</label>
-                                            <input type="date" value={formData.tanggalLahirAyah ? formData.tanggalLahirAyah.split('T')[0] : ''} onChange={e => handleChange('tanggalLahirAyah', e.target.value)} className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" />
+                                            <DateInput value={formData.tanggalLahirAyah ? formData.tanggalLahirAyah.split('T')[0] : ''} onChange={e => handleChange('tanggalLahirAyah', e.target.value)} className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" />
                                         </div>
                                     </div>
                                     <div>
@@ -1095,7 +1096,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                         </div>
                                         <div>
                                             <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Lahir</label>
-                                            <input type="date" value={formData.tanggalLahirIbu ? formData.tanggalLahirIbu.split('T')[0] : ''} onChange={e => handleChange('tanggalLahirIbu', e.target.value)} className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" />
+                                            <DateInput value={formData.tanggalLahirIbu ? formData.tanggalLahirIbu.split('T')[0] : ''} onChange={e => handleChange('tanggalLahirIbu', e.target.value)} className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" />
                                         </div>
                                     </div>
                                     <div>
@@ -1362,8 +1363,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                     <div>
                                         <label className="block mb-1 text-xs font-medium text-gray-700">Tanggal Pelaksanaan Ujian</label>
-                                        <input
-                                            type="date"
+                                        <DateInput
                                             value={formData.nilaiUjian?.tanggalUjian || ''}
                                             onChange={e => handleChange('nilaiUjian', { ...formData.nilaiUjian, tanggalUjian: e.target.value })}
                                             className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs"

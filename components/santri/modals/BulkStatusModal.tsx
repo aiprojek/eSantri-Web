@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Santri } from '../../../types';
+import { DateInput } from '../../common/DateInput';
 
 interface BulkStatusModalProps {
     isOpen: boolean;
@@ -36,7 +37,7 @@ export const BulkStatusModal: React.FC<BulkStatusModalProps> = ({ isOpen, onClos
             {newStatus !== 'Aktif' && (
               <div>
                 <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Status</label>
-                <input type="date" value={newStatusDate} onChange={e => setNewStatusDate(e.target.value)} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
+                <DateInput value={newStatusDate} onChange={e => setNewStatusDate(e.target.value)} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
               </div>
             )}
           </div>

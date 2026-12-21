@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { Santri, PondokSettings, ReportType } from '../../types';
 import { useReportConfig } from '../../hooks/useReportConfig';
 import { formatAcademicYearDisplay, getAcademicYearOptions } from '../../utils/academicYear';
+import { DateInput } from '../common/DateInput';
 
 const SantriSelector: React.FC<{
     title?: string;
@@ -437,11 +438,11 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                         <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Mulai</label>
-                        <input type="date" value={options.tahfizhStartDate} onChange={e => options.setTahfizhStartDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
+                        <DateInput value={options.tahfizhStartDate} onChange={e => options.setTahfizhStartDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
                     </div>
                     <div>
                         <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Selesai</label>
-                        <input type="date" value={options.tahfizhEndDate} onChange={e => options.setTahfizhEndDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
+                        <DateInput value={options.tahfizhEndDate} onChange={e => options.setTahfizhEndDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
                     </div>
                 </div>
 
@@ -476,8 +477,8 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                 <div className="pt-4 border-t">
                     <h3 className="text-md font-semibold text-gray-700 mb-2">Filter Rentang Tanggal Laporan</h3>
                     <div className="grid grid-cols-1 gap-4">
-                        <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Mulai</label><input type="date" value={options.kasStartDate} onChange={e => options.setKasStartDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
-                        <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Selesai</label><input type="date" value={options.kasEndDate} onChange={e => options.setKasEndDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
+                        <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Mulai</label><DateInput value={options.kasStartDate} onChange={e => options.setKasStartDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
+                        <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Selesai</label><DateInput value={options.kasEndDate} onChange={e => options.setKasEndDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
                     </div>
                 </div>
             );
@@ -504,8 +505,8 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                      <div>
                         <h3 className="text-md font-semibold text-gray-700 mb-2">Filter Rentang Tanggal</h3>
                         <div className="grid grid-cols-1 gap-4">
-                            <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Mulai</label><input type="date" value={options.rekeningKoranStartDate} onChange={e => options.setRekeningKoranStartDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
-                            <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Selesai</label><input type="date" value={options.rekeningKoranEndDate} onChange={e => options.setRekeningKoranEndDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
+                            <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Mulai</label><DateInput value={options.rekeningKoranStartDate} onChange={e => options.setRekeningKoranStartDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
+                            <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Selesai</label><DateInput value={options.rekeningKoranEndDate} onChange={e => options.setRekeningKoranEndDate(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
                         </div>
                     </div>
                     <div className="pt-4 border-t">
@@ -569,8 +570,8 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                   <div className="grid grid-cols-1 gap-4">
                     <div><label className="block mb-1 text-sm font-medium text-gray-700">Tujuan</label><input type="text" value={options.izinTujuan} onChange={e => options.setIzinTujuan(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" placeholder="Contoh: Rumah, Rumah Sakit" /></div>
                     <div><label className="block mb-1 text-sm font-medium text-gray-700">Keperluan</label><input type="text" value={options.izinKeperluan} onChange={e => options.setIzinKeperluan(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" placeholder="Contoh: Menjenguk orang tua sakit" /></div>
-                    <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Berangkat</label><input type="date" value={options.izinTanggalBerangkat} onChange={e => options.setIzinTanggalBerangkat(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
-                    <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Kembali</label><input type="date" value={options.izinTanggalKembali} onChange={e => options.setIzinTanggalKembali(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
+                    <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Berangkat</label><DateInput value={options.izinTanggalBerangkat} onChange={e => options.setIzinTanggalBerangkat(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
+                    <div><label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Kembali</label><DateInput value={options.izinTanggalKembali} onChange={e => options.setIzinTanggalKembali(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div>
                     <div className="md:col-span-2"><label className="block mb-1 text-sm font-medium text-gray-700">Nama Penjemput</label><input type="text" value={options.izinPenjemput} onChange={e => options.setIzinPenjemput(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" placeholder="Nama lengkap penjemput" /></div>
                   </div>
                   <div className="pt-4 border-t"><h4 className="text-md font-semibold text-gray-700 mb-2">Pengaturan Tanda Tangan</h4><div className="grid grid-cols-1 gap-4"><div><label className="block mb-1 text-sm font-medium text-gray-700">Jabatan Penanda Tangan</label><input type="text" value={options.izinSignatoryTitle} onChange={e => options.setIzinSignatoryTitle(e.target.value)} placeholder="Contoh: Bag. Keamanan" className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" /></div><div><label className="block mb-1 text-sm font-medium text-gray-700">Penanda Tangan (Opsional)</label><select value={options.izinSignatoryId} onChange={e => options.setIzinSignatoryId(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5"><option value="">-- Pilih Penanda Tangan --</option>{settings.tenagaPengajar.map(p => (<option key={p.id} value={p.id.toString()}>{p.nama}</option>))}</select></div></div></div>
@@ -777,7 +778,7 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                         {options.cardValidityMode === 'date' && (
                             <div>
                                 <label className="block mb-1 text-xs text-gray-600">Pilih Tanggal Berakhir</label>
-                                <input type="date" value={options.cardValidUntil} onChange={e => options.setCardValidUntil(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
+                                <DateInput value={options.cardValidUntil} onChange={e => options.setCardValidUntil(e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" />
                             </div>
                         )}
                     </div>
@@ -1564,8 +1565,7 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                             </div>
                             <div>
                                 <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Mulai</label>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={options.jurnalTanggalFilter}
                                     onChange={e => options.setJurnalTanggalFilter(e.target.value)}
                                     className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5"
@@ -1573,8 +1573,7 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                             </div>
                             <div>
                                 <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Selesai</label>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={options.jurnalEndDate}
                                     onChange={e => options.setJurnalEndDate(e.target.value)}
                                     className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5"
@@ -1610,8 +1609,7 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                     <div className="grid grid-cols-1 gap-4">
                         <div>
                             <label className="block mb-1 text-sm font-medium text-gray-700">Dari Tanggal</label>
-                            <input 
-                                type="date" 
+                            <DateInput 
                                 value={isHealth ? options.kesehatanStartDate : options.bkStartDate} 
                                 onChange={e => isHealth ? options.setKesehatanStartDate(e.target.value) : options.setBkStartDate(e.target.value)} 
                                 className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" 
@@ -1619,8 +1617,7 @@ export const ReportOptions: React.FC<ReportOptionsProps> = ({ config, filteredSa
                         </div>
                         <div>
                             <label className="block mb-1 text-sm font-medium text-gray-700">Sampai Tanggal</label>
-                            <input 
-                                type="date" 
+                            <DateInput 
                                 value={isHealth ? options.kesehatanEndDate : options.bkEndDate} 
                                 onChange={e => isHealth ? options.setKesehatanEndDate(e.target.value) : options.setBkEndDate(e.target.value)} 
                                 className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5" 

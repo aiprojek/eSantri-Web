@@ -36,6 +36,7 @@ import {
     findStrictTeacherTtdAsset
 } from '../../utils/digitalAssetUtils';
 import { printToPdfNative } from '../../utils/pdfGenerator';
+import { DateInput } from '../common/DateInput';
 
 export interface TabTranskripNilaiProps {
     initialRombelId?: number;
@@ -1656,8 +1657,7 @@ export const TabTranskripNilai: React.FC<TabTranskripNilaiProps> = ({
                                     placeholder="Kota"
                                     className="border border-slate-200 rounded-lg px-2 py-1 bg-white text-slate-800 w-28"
                                 />
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={printPrefs.tanggalCetak}
                                     onChange={e => updatePref('tanggalCetak', e.target.value)}
                                     className="border border-slate-200 rounded-lg px-2 py-1 bg-white text-slate-800"

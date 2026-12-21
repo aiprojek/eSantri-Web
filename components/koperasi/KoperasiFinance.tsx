@@ -8,6 +8,7 @@ import { KeuanganKoperasi, Diskon } from '../../types';
 import { formatRupiah } from '../../utils/formatters';
 import { exportToExcel } from '../../utils/exportUtils';
 import { generateKoperasiId } from './Shared';
+import { DateInput } from '../common/DateInput';
 
 export const KoperasiFinance: React.FC = () => {
     const { showToast, currentUser, showConfirmation } = useAppContext();
@@ -370,11 +371,11 @@ export const KoperasiFinance: React.FC = () => {
                     <div className="bg-white p-4 rounded-lg shadow border flex flex-wrap gap-4 items-end">
                         <div>
                             <label className="block text-xs font-bold text-gray-500 mb-1">Dari Tanggal</label>
-                            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="border rounded p-2 text-sm" />
+                            <DateInput value={startDate} onChange={e => setStartDate(e.target.value)} className="border rounded p-2 text-sm" />
                         </div>
                         <div>
                             <label className="block text-xs font-bold text-gray-500 mb-1">Sampai Tanggal</label>
-                            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="border rounded p-2 text-sm" />
+                            <DateInput value={endDate} onChange={e => setEndDate(e.target.value)} className="border rounded p-2 text-sm" />
                         </div>
                         <div className="text-xs text-gray-500 italic ml-auto max-w-md text-right">
                             * Laba Kotor dihitung dari (Harga Jual - Harga Beli saat transaksi) dikurangi diskon. Laba Bersih adalah Laba Kotor dikurangi Biaya Operasional (selain kulakan stok & setoran kas pondok).

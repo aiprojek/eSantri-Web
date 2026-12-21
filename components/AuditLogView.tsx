@@ -10,6 +10,7 @@ import { SectionCard } from './common/SectionCard';
 import { EmptyState } from './common/EmptyState';
 import { PrintHeader } from './common/PrintHeader';
 import { loadXLSX } from '../utils/lazyClientLibs';
+import { DateInput } from './common/DateInput';
 
 interface TableMeta {
     label: string;
@@ -735,15 +736,13 @@ export const AuditLogView: React.FC = () => {
 
                             {datePreset === 'custom' && (
                                 <div className="flex items-center gap-1.5 ml-1">
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={dateFrom}
                                         onChange={e => setDateFrom(e.target.value)}
                                         className="border border-gray-300 rounded-lg px-2 py-1 text-xs"
                                     />
                                     <span className="text-xs text-gray-400">s/d</span>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={dateTo}
                                         onChange={e => setDateTo(e.target.value)}
                                         className="border border-gray-300 rounded-lg px-2 py-1 text-xs"

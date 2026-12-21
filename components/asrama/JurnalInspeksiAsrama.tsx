@@ -3,6 +3,7 @@ import { useAppContext } from '../../AppContext';
 import { useSantriContext } from '../../contexts/SantriContext';
 import { InspeksiKamar, JurnalAsrama } from '../../types';
 import { MobileFilterDrawer } from '../common/MobileFilterDrawer';
+import { DateInput } from '../common/DateInput';
 
 export const JurnalInspeksiAsrama: React.FC = () => {
     const { settings, onSaveSettings, showConfirmation, showAlert, currentUser, showToast } = useAppContext();
@@ -247,8 +248,7 @@ export const JurnalInspeksiAsrama: React.FC = () => {
                         <form onSubmit={handleSaveInspeksi} className="space-y-3.5 text-xs">
                             <div>
                                 <label className="block text-gray-700 font-bold mb-1">Tanggal Sidak</label>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={inspeksiForm.tanggal || ''}
                                     onChange={e => setInspeksiForm(f => ({ ...f, tanggal: e.target.value }))}
                                     className="w-full p-2 bg-gray-50 border border-gray-300 rounded-lg text-xs font-medium"
@@ -442,8 +442,7 @@ export const JurnalInspeksiAsrama: React.FC = () => {
                                     </div>
                                     <div>
                                         <label className="block text-gray-700 font-bold mb-1">Filter Tanggal Sidak</label>
-                                        <input
-                                            type="date"
+                                        <DateInput
                                             value={filterTanggalInspeksi}
                                             onChange={e => setFilterTanggalInspeksi(e.target.value)}
                                             className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-xs font-medium"
@@ -464,8 +463,7 @@ export const JurnalInspeksiAsrama: React.FC = () => {
                                         <option key={g.id} value={g.id}>{g.nama}</option>
                                     ))}
                                 </select>
-                                <input
-                                    type="date"
+                                <DateInput
                                     value={filterTanggalInspeksi}
                                     onChange={e => setFilterTanggalInspeksi(e.target.value)}
                                     className="p-1.5 bg-gray-50 border border-gray-300 rounded-lg text-xs font-medium"
@@ -565,8 +563,7 @@ export const JurnalInspeksiAsrama: React.FC = () => {
                             <div className="grid grid-cols-2 gap-2">
                                 <div>
                                     <label className="block text-gray-700 font-bold mb-1">Tanggal</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={jurnalForm.tanggal || ''}
                                         onChange={e => setJurnalForm(f => ({ ...f, tanggal: e.target.value }))}
                                         className="w-full p-2 bg-gray-50 border border-gray-300 rounded-lg text-xs font-medium"

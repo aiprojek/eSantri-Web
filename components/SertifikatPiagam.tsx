@@ -44,6 +44,7 @@ import {
 import { DateFormatMode, formatTanggalDokumen } from '../utils/formatters';
 import { generatePdf, printToPdfNative } from '../utils/pdfGenerator';
 import { loadXLSX } from '../utils/lazyClientLibs';
+import { DateInput } from './common/DateInput';
 
 interface ManualRecipientItem {
     id: string;
@@ -2332,8 +2333,7 @@ const SertifikatPiagam: React.FC = () => {
                                         <label className="block text-xs font-medium text-slate-600 mb-1">
                                             Tanggal Terbit
                                         </label>
-                                        <input
-                                            type="date"
+                                        <DateInput
                                             value={tanggalDokumen}
                                             onChange={(e) => setTanggalDokumen(e.target.value)}
                                             className="app-input w-full p-2 text-xs rounded-xl"
@@ -2968,15 +2968,13 @@ const SertifikatPiagam: React.FC = () => {
                                 <option value="Perlombaan">Perlombaan</option>
                                 <option value="Apresiasi">Apresiasi</option>
                             </select>
-                            <input
-                                type="date"
+                            <DateInput
                                 value={filterStartArsip}
                                 onChange={(e) => setFilterStartArsip(e.target.value)}
                                 className="app-input w-full p-2 text-xs rounded-xl"
                                 title="Dari Tanggal"
                             />
-                            <input
-                                type="date"
+                            <DateInput
                                 value={filterEndArsip}
                                 onChange={(e) => setFilterEndArsip(e.target.value)}
                                 className="app-input w-full p-2 text-xs rounded-xl"

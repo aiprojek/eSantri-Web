@@ -5,6 +5,7 @@ import { AbsensiRecord, Santri, SesiAbsensi } from '../../types';
 import { SESI_ABSENSI_LIST } from './absensiConstants';
 import { MobileFilterDrawer } from '../common/MobileFilterDrawer';
 import { generateSyncSafeId } from '../../utils/idGenerator';
+import { DateInput } from '../common/DateInput';
 
 interface DispensasiEntry {
     id: string;
@@ -522,8 +523,7 @@ export const AbsensiDispensasi: React.FC = () => {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-[11px] font-semibold text-gray-600 mb-1">Mulai Dari Tanggal</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={tanggalMulai}
                                         onChange={e => setTanggalMulai(e.target.value)}
                                         className="w-full text-xs font-medium p-2.5 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
@@ -532,8 +532,7 @@ export const AbsensiDispensasi: React.FC = () => {
                                 </div>
                                 <div>
                                     <label className="block text-[11px] font-semibold text-gray-600 mb-1">Sampai Dengan Tanggal</label>
-                                    <input
-                                        type="date"
+                                    <DateInput
                                         value={tanggalSelesai}
                                         onChange={e => setTanggalSelesai(e.target.value)}
                                         className="w-full text-xs font-medium p-2.5 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"

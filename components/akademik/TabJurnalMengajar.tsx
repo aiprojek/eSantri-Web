@@ -10,6 +10,7 @@ import { loadJsPdf, loadJsPdfAutoTable, loadXLSX } from '../../utils/lazyClientL
 import { buildStandardExportFileName } from '../../utils/exportFileName';
 import { printHtmlViaIframe } from '../../utils/printExportFacade';
 import { JurnalMengajarModal } from './modals/JurnalMengajarModal';
+import { DateInput } from '../common/DateInput';
 
 export const TabJurnalMengajar: React.FC = () => {
     const { settings, showConfirmation, showToast, currentUser } = useAppContext();
@@ -388,8 +389,7 @@ export const TabJurnalMengajar: React.FC = () => {
                 <div className="hidden md:grid md:grid-cols-6 gap-4">
                     <div className="md:col-span-1">
                         <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5 tracking-widest pl-1">Tanggal Dari</label>
-                        <input 
-                            type="date" 
+                        <DateInput 
                             value={filterDateFrom} 
                             onChange={e => setFilterDateFrom(e.target.value)}
                             className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm font-bold focus:bg-white focus:ring-2 focus:ring-teal-500 transition-all font-bold"
@@ -397,8 +397,7 @@ export const TabJurnalMengajar: React.FC = () => {
                     </div>
                     <div className="md:col-span-1">
                         <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5 tracking-widest pl-1">Tanggal Sampai</label>
-                        <input 
-                            type="date" 
+                        <DateInput 
                             value={filterDateTo} 
                             onChange={e => setFilterDateTo(e.target.value)}
                             className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm font-bold focus:bg-white focus:ring-2 focus:ring-teal-500 transition-all font-bold"
@@ -550,8 +549,7 @@ export const TabJurnalMengajar: React.FC = () => {
                 <div className="space-y-6">
                     <div className="bg-gray-50 p-6 rounded-[2rem] border border-gray-100">
                         <label className="block text-xs font-black text-gray-400 uppercase mb-3 tracking-widest ml-1">Tanggal Dari</label>
-                        <input 
-                            type="date" 
+                        <DateInput 
                             value={filterDateFrom} 
                             onChange={e => setFilterDateFrom(e.target.value)}
                             className="w-full border-2 border-white rounded-2xl p-4 text-lg font-black bg-white shadow-xl shadow-gray-900/5 focus:border-teal-500 outline-none"
@@ -559,8 +557,7 @@ export const TabJurnalMengajar: React.FC = () => {
                     </div>
                     <div className="bg-gray-50 p-6 rounded-[2rem] border border-gray-100">
                         <label className="block text-xs font-black text-gray-400 uppercase mb-3 tracking-widest ml-1">Tanggal Sampai</label>
-                        <input 
-                            type="date" 
+                        <DateInput 
                             value={filterDateTo} 
                             onChange={e => setFilterDateTo(e.target.value)}
                             className="w-full border-2 border-white rounded-2xl p-4 text-lg font-black bg-white shadow-xl shadow-gray-900/5 focus:border-teal-500 outline-none"

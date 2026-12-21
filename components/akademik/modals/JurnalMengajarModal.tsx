@@ -5,6 +5,7 @@ import { JurnalMengajarRecord } from '../../../types';
 import { db } from '../../../db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { generateSyncSafeId } from '../../../utils/idGenerator';
+import { DateInput } from '../../common/DateInput';
 
 interface JurnalMengajarModalProps {
     isOpen: boolean;
@@ -287,8 +288,7 @@ export const JurnalMengajarModal: React.FC<JurnalMengajarModalProps> = ({
                         </div>
                         <div>
                             <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">Tanggal KBM</label>
-                            <input 
-                                type="date" 
+                            <DateInput 
                                 value={selectedTanggal} 
                                 onChange={e => setSelectedTanggal(e.target.value)}
                                 className="w-full text-sm font-semibold p-2.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none"

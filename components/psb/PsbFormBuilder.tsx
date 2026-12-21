@@ -1441,14 +1441,17 @@ async function proceedHybridSubmit(){
         statusTitle.textContent="Langkah 2: Mengirim Data Pendaftaran...";
         statusDesc.textContent="";
 
-        await dispatchPsbToCloud(form, collected);
+        await dispatchPsbToCloud(form, collected, function(msg){
+            if(statusDesc) statusDesc.textContent=msg;
+        });
 
         // HANYA JIKA CLOUD BERHASIL, siapkan pesan konfirmasi WhatsApp resmi
         statusTitle.textContent="Langkah 3: Menyiapkan Konfirmasi WhatsApp...";
         statusDesc.textContent="Data tersimpan! Menyiapkan konfirmasi otomatis ke Admin...";
 
         const textOnlyData={...collected.data};
-        for(let i=0;i<collected.pendingFiles.length;i++){
+        const fileCount=collected.pendingFiles.length;
+        for(let i=0;i<fileCount;i++){
             textOnlyData[collected.pendingFiles[i].targetKey+'_status']="[Tersimpan di Cloud]";
         }
         let waBackupObj=textOnlyData;
@@ -1459,12 +1462,17 @@ async function proceedHybridSubmit(){
         const encodedBackup=btoa(unescape(encodeURIComponent(jsonString)));
 
         if(doneDesc){
-            doneDesc.textContent="Alhamdulillah, data pendaftaran dan seluruh berkas persyaratan Anda telah berhasil diterima dan tersimpan di sistem server panitia. Silakan tekan tombol Kirim Pesan di bawah untuk konfirmasi otomatis ke WhatsApp Panitia PSB.";
+            doneDesc.textContent = fileCount > 0
+                ? ("Alhamdulillah, data pendaftaran dan " + fileCount + " berkas persyaratan Anda telah berhasil diterima dan tersimpan di sistem server panitia. Silakan tekan tombol Kirim Pesan di bawah untuk konfirmasi otomatis ke WhatsApp Panitia PSB.")
+                : "Alhamdulillah, data pendaftaran Anda telah berhasil diterima dan tersimpan di sistem server panitia (tanpa lampiran berkas). Silakan tekan tombol Kirim Pesan di bawah untuk konfirmasi otomatis ke WhatsApp Panitia PSB.";
         }
 
         let displayNama=(typeof window.__esantriEncryptHybrid==='function') ? '[TERENKRIPSI E2EE]' : (textOnlyData.namaLengkap || textOnlyData.namaSantri || '-');
         let displayWali=(typeof window.__esantriEncryptHybrid==='function') ? '[TERENKRIPSI E2EE]' : (textOnlyData.namaWali || textOnlyData.namaAyah || textOnlyData.namaIbu || '-');
         let regNo=textOnlyData.nomorRegistrasi || '-';
+        let fileStatusLine = fileCount > 0
+            ? ("• Status Berkas: *✅ Berhasil Terunggah ke Server (" + fileCount + " berkas)*\\n\\n")
+            : "• Status Berkas: *Tidak Ada Berkas Dilampirkan*\\n\\n";
 
         let message="*BUKTI PENDAFTARAN SANTRI BARU (PSB ONLINE)*\\n*"+${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n\\n";
         message+="Assalamu'alaikum Admin Panitia PSB,\\n";
@@ -1474,7 +1482,7 @@ async function proceedHybridSubmit(){
         message+="• Nama Calon Santri: *"+displayNama+"*\\n";
         message+="• Jenjang: *"+${JSON.stringify(jenjangName)}+"*\\n";
         message+="• Nama Wali: "+displayWali+"\\n";
-        message+="• Status Berkas: *✅ Berhasil Terunggah ke Server*\\n\\n";
+        message+=fileStatusLine;
         message+="*KODE VERIFIKASI RESMI (JANGAN DIHAPUS):*\\n";
         message+="PSB_BACKUP_START\\n"+encodedBackup+"\\nPSB_BACKUP_END\\n\\n";
         message+="Mohon konfirmasi tanda terima dari Panitia PSB. Terima kasih.\\n";

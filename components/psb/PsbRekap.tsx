@@ -1826,7 +1826,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         }
     };
 
-    const handleSavePendaftar = async (data: Omit<Pendaftar, 'id'>) => {
+    const handleSavePendaftar = async (data: Omit<Pendaftar, 'id'>): Promise<number | void> => {
         if (!canWrite) return;
         const newId = generateSyncSafeId();
         const newRecord: Pendaftar = sanitizePendaftar({
@@ -1840,6 +1840,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         await logActivity('INSERT', 'pendaftar', newId, null, { namaLengkap: newRecord.namaLengkap, status: newRecord.status }, currentUser?.username || 'Admin');
         onUpdateList();
         showToast('Pendaftar berhasil ditambahkan', 'success');
+        return newId;
     }
 
     const handleUpdatePendaftar = async (data: Pendaftar) => {

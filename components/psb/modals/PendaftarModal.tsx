@@ -6,11 +6,14 @@ import { useAppContext } from '../../../AppContext';
 import { loadFirebasePsbUploadRuntime } from '../../../utils/lazyFirebaseRuntimes';
 import { isFirebaseClientConfigReady } from '../../../firebaseStorage';
 import { getPsbRegistrationNumber, calculatePsbAverageScore, healPendaftarRecordWithDetails, normalizePhoneLocal, resolveCustomFieldLabel, getAllConfiguredCustomFields, PSB_PENDIDIKAN_OPTIONS, PSB_PENGHASILAN_OPTIONS, PSB_PEKERJAAN_OPTIONS, withCurrentOption, getPsbAcademicYearOptions, extractLocalIsoDate } from '../utils/psbUtils';
-import { SAFE_IMG, SAFE_DOC, isSafeHttpUrl, openPreview } from '../../../utils/safePreview';
+import { SAFE_IMG, SAFE_DOC, createSafeBlobPreviewUrl, isSafeHttpUrl, openPreview } from '../../../utils/safePreview';
+import { openExternalLinkSafe } from '../../../services/waService';
 import {
     BERKAS_UNSUPPORTED_BACKEND_LABEL,
     canAccessSantriBerkas,
+    decryptSantriBerkasBlob,
     deleteCloudCopiesForBerkasRows,
+    deleteLocalSantriBerkas,
     detectPendaftarAttachments,
     getSantriBerkasByPendaftar,
     isAttachmentBackendOfflineSupported,
@@ -20,6 +23,7 @@ import {
     SaveAttachmentsProgress,
     SaveAttachmentsSummary,
     savePendaftarAttachmentsToDevice,
+    saveUploadedPendaftarBerkas,
 } from '../../../services/santriBerkasService';
 import { MarkdownEditor } from '../../common/MarkdownEditor';
 import { MarkdownViewer } from '../../common/MarkdownViewer';
@@ -27,7 +31,7 @@ import { MarkdownViewer } from '../../common/MarkdownViewer';
 interface PendaftarModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onSave: (data: Omit<Pendaftar, 'id'>) => Promise<void>;
+    onSave: (data: Omit<Pendaftar, 'id'>) => Promise<number | void>;
     onUpdate: (data: Pendaftar) => Promise<void>;
     pendaftarData: Pendaftar | null;
     settings: PondokSettings;
@@ -147,6 +151,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
     const [pullRawBerkas, setPullRawBerkas] = useState(false);
     const [pullProgress, setPullProgress] = useState<SaveAttachmentsProgress | null>(null);
     const [pullSummary, setPullSummary] = useState<SaveAttachmentsSummary | null>(null);
+    const [pendingLocalUploads, setPendingLocalUploads] = useState<Record<string, { file: File; fieldLabel: string }>>({});
 
     const localBerkasList = useLiveQuery(async (): Promise<SantriBerkas[]> => {
         if (!isOpen || !canManageBerkas || !pendaftarData?.id) return [];
@@ -339,6 +344,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             setPullProgress(null);
             setPullSummary(null);
             setPullRawBerkas(false);
+            setPendingLocalUploads({});
         }
     }, [isOpen, pendaftarData, settings.jenjang]);
 
@@ -355,21 +361,104 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
         setFormData((prev: any) => ({ ...prev, customData: JSON.stringify(updated) }));
     };
 
-    const handleRemoveFile = (fieldName: string) => {
+    const normalizeSlotMatch = (value: string) =>
+        String(value || '').trim().toLowerCase().replace(/^custom_/, '').replace(/[^a-z0-9]+/g, '');
+
+    const findLocalBerkasForSlot = (slotKey: string, slotLabel: string): SantriBerkas | undefined => {
+        const keyNorm = normalizeSlotMatch(slotKey);
+        const labelNorm = normalizeSlotMatch(slotLabel);
+        return localBerkasList.find((row) => {
+            if (row.fieldId === slotKey || row.fieldId === slotLabel) return true;
+            const rIdNorm = normalizeSlotMatch(row.fieldId);
+            const rLblNorm = normalizeSlotMatch(row.fieldLabel || '');
+            return (
+                (keyNorm && (rIdNorm === keyNorm || rLblNorm === keyNorm)) ||
+                (labelNorm && (rIdNorm === labelNorm || rLblNorm === labelNorm))
+            );
+        });
+    };
+
+    const handleRemoveFile = (fieldName: string, displayLabel?: string) => {
+        const localRow = findLocalBerkasForSlot(fieldName, displayLabel || fieldName);
+        if (localRow?.id !== undefined) {
+            showConfirmation(
+                'Hapus Berkas Lokal?',
+                `Hapus "${displayLabel || localRow.fieldLabel || fieldName}" dari penyimpanan lokal perangkat ini?`,
+                async () => {
+                    try {
+                        await deleteLocalSantriBerkas(localRow.id!, currentUser);
+                        if (parsedCustomData[fieldName] && String(parsedCustomData[fieldName]).startsWith('data:')) {
+                            const updated = { ...parsedCustomData };
+                            delete updated[fieldName];
+                            setParsedCustomData(updated);
+                            setFormData((prev: any) => ({ ...prev, customData: JSON.stringify(updated) }));
+                        }
+                        showToast(`Berkas ${displayLabel || fieldName} dihapus dari perangkat.`, 'success');
+                    } catch (err: any) {
+                        showAlert('Gagal Menghapus Berkas', err?.message || 'Terjadi kesalahan saat menghapus berkas lokal.');
+                    }
+                },
+                { confirmText: 'Ya, Hapus', confirmColor: 'red' }
+            );
+            return;
+        }
+
+        if (pendingLocalUploads[fieldName]) {
+            setPendingLocalUploads((prev) => {
+                const next = { ...prev };
+                delete next[fieldName];
+                return next;
+            });
+            showToast(`Berkas ${displayLabel || fieldName} dibatalkan dari daftar unggah.`, 'info');
+            return;
+        }
+
         const updated = { ...parsedCustomData };
         delete updated[fieldName];
         setParsedCustomData(updated);
         setFormData((prev: any) => ({ ...prev, customData: JSON.stringify(updated) }));
-        showAlert('Dihapus', `Dokumen ${fieldName} telah dihapus.`);
+        showAlert('Dihapus dari Formulir', `Dokumen ${displayLabel || fieldName} dihapus dari formulir. Klik tombol "Simpan Data" agar perubahan tersimpan.`);
     };
 
-    const handleFileUpload = async (fieldName: string, file: File) => {
+    const handleOpenLocalBerkasRow = async (row: SantriBerkas) => {
+        try {
+            const plainBlob = await decryptSantriBerkasBlob(row, settings, currentUser);
+            const { url } = createSafeBlobPreviewUrl(plainBlob, row.mime);
+            openExternalLinkSafe(url);
+            if (typeof setTimeout === 'function' && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                setTimeout(() => {
+                    try { URL.revokeObjectURL(url); } catch { /* noop */ }
+                }, 60000);
+            }
+        } catch (err: any) {
+            showAlert('Gagal Membuka Berkas', err?.message || 'Berkas lokal tidak dapat dibuka.');
+        }
+    };
+
+    const handleOpenPendingLocalFile = (file: File) => {
+        try {
+            const { url } = createSafeBlobPreviewUrl(file, file.type);
+            openExternalLinkSafe(url);
+            if (typeof setTimeout === 'function' && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                setTimeout(() => {
+                    try { URL.revokeObjectURL(url); } catch { /* noop */ }
+                }, 60000);
+            }
+        } catch (err: any) {
+            showAlert('Gagal Membuka Berkas', err?.message || 'Pratinjau berkas tidak dapat dibuka.');
+        }
+    };
+
+    const handleFileUpload = async (fieldName: string, file: File, displayLabel?: string) => {
+        const label = (displayLabel || fieldName).trim();
         if (!formData.namaLengkap?.trim()) {
             showAlert('Nama Wajib Diisi', 'Mohon isi nama lengkap santri terlebih dahulu untuk penamaan file otomatis.');
             return;
         }
-
-        // Check if file is excessively large (> 5MB)
+        if (file.size <= 0) {
+            showAlert('File Kosong', 'File yang dipilih kosong (0 byte). Silakan pilih ulang berkas yang valid.');
+            return;
+        }
         if (file.size > 5 * 1024 * 1024) {
             showAlert('File Terlalu Besar', 'Ukuran file melebihi 5MB. Mohon gunakan dokumen atau foto yang telah dikompres (di bawah 5MB).');
             return;
@@ -380,7 +469,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             let fileUrl = '';
             const isFirebaseReady = isFirebaseClientConfigReady;
 
-            // 1. If Firebase is configured, try uploading to Firebase Storage
+            // 1. Jika Firebase Storage aktif, coba unggah ke cloud terlebih dahulu
             if (isFirebaseReady) {
                 try {
                     const { uploadPsbDocument } = await loadFirebasePsbUploadRuntime();
@@ -390,23 +479,54 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                         file,
                     });
                 } catch (fbErr: any) {
-                    console.warn("Firebase upload failed, falling back to local Base64 storage:", fbErr);
+                    console.warn("Firebase upload failed, falling back to local santriBerkas storage:", fbErr);
                 }
             }
 
-            // 2. If Firebase is not ready or failed, fallback to local Base64 Data URL (offline/IndexedDB)
-            if (!fileUrl) {
-                fileUrl = await new Promise<string>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(reader.result as string);
-                    reader.onerror = reject;
-                    reader.readAsDataURL(file);
-                });
+            if (fileUrl && fileUrl.startsWith('http')) {
+                handleCustomDataChange(fieldName, fileUrl);
+                showAlert(
+                    'Berkas Terunggah ke Cloud',
+                    `Dokumen ${label} berhasil diunggah ke Firebase Storage. Klik tombol "Simpan Data" agar tautan tersimpan ke data pendaftar.`
+                );
+                return;
             }
-            
-            handleCustomDataChange(fieldName, fileUrl);
-            const isCloud = fileUrl.startsWith('http');
-            showAlert('Berhasil Disimpan', `Dokumen ${fieldName} berhasil disimpan ${isCloud ? 'ke Firebase Storage (Cloud)' : 'ke Database Lokal (IndexedDB / Base64 Offline)'}.`);
+
+            // 2. Mode offline / fallback: simpan ke tabel khusus db.santriBerkas (bukan Base64 di customData)
+            if (!canManageBerkas) {
+                throw new Error('Akses ditolak: izin tulis PSB/Santri atau peran Admin diperlukan untuk menyimpan berkas lokal.');
+            }
+
+            if (pendaftarData?.id) {
+                const existingLocal = findLocalBerkasForSlot(fieldName, label);
+                await saveUploadedPendaftarBerkas({
+                    pendaftarId: pendaftarData.id,
+                    santriId: pendaftarData.santriId,
+                    fieldId: existingLocal?.fieldId || fieldName,
+                    fieldLabel: label,
+                    file,
+                    settings,
+                    currentUser,
+                });
+                // Bersihkan Base64 lama dari customData agar tidak membengkakkan sinkronisasi / terpotong batas 50 KB
+                if (typeof parsedCustomData[fieldName] === 'string' && parsedCustomData[fieldName].startsWith('data:')) {
+                    const cleaned = { ...parsedCustomData };
+                    delete cleaned[fieldName];
+                    setParsedCustomData(cleaned);
+                    setFormData((prev: any) => ({ ...prev, customData: JSON.stringify(cleaned) }));
+                }
+                showToast(`Dokumen ${label} tersimpan di penyimpanan berkas lokal perangkat.`, 'success');
+            } else {
+                // Pendaftar baru belum punya ID: tahan sementara di state, lalu simpan setelah onSave mengembalikan newId
+                setPendingLocalUploads((prev) => ({
+                    ...prev,
+                    [fieldName]: { file, fieldLabel: label },
+                }));
+                showAlert(
+                    'Berkas Siap Disimpan',
+                    `Dokumen ${label} sudah dipilih. Klik tombol "Simpan Data" agar data pendaftar dan berkas ikut tersimpan ke penyimpanan lokal perangkat.`
+                );
+            }
         } catch (error: any) {
             console.error("Upload failed:", error);
             showAlert('Gagal Menyimpan', `Gagal memproses berkas: ${error.message}`);
@@ -564,7 +684,42 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             if (pendaftarData?.id) {
                 await onUpdate(dataToSave);
             } else {
-                await onSave(dataToSave);
+                const newId = await onSave(dataToSave);
+                const pendingEntries = Object.entries(pendingLocalUploads);
+                if (pendingEntries.length > 0) {
+                    if (typeof newId === 'number' && newId > 0) {
+                        const failedLabels: string[] = [];
+                        for (const [fieldKey, pending] of pendingEntries) {
+                            try {
+                                await saveUploadedPendaftarBerkas({
+                                    pendaftarId: newId,
+                                    fieldId: fieldKey,
+                                    fieldLabel: pending.fieldLabel,
+                                    file: pending.file,
+                                    settings,
+                                    currentUser,
+                                });
+                            } catch (upErr: any) {
+                                console.error('Gagal menyimpan berkas pendaftar baru:', pending.fieldLabel, upErr);
+                                failedLabels.push(`${pending.fieldLabel} (${upErr?.message || 'error'})`);
+                            }
+                        }
+                        if (failedLabels.length > 0) {
+                            showAlert(
+                                'Data Tersimpan, Sebagian Berkas Gagal',
+                                `Data pendaftar sudah tersimpan, namun berkas berikut gagal disimpan ke perangkat: ${failedLabels.join(', ')}. Silakan buka kembali Edit Pendaftar untuk mengunggah ulang.`
+                            );
+                        } else {
+                            showToast(`${pendingEntries.length} berkas berhasil disimpan ke perangkat.`, 'success');
+                        }
+                    } else {
+                        showAlert(
+                            'Data Tersimpan, Berkas Belum Tersimpan',
+                            'ID pendaftar baru tidak dikembalikan. Silakan buka kembali Edit Pendaftar untuk mengunggah berkas lampiran.'
+                        );
+                    }
+                    setPendingLocalUploads({});
+                }
             }
             onClose();
         } catch (err: any) {
@@ -604,6 +759,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
         const stringVal = String(val || '');
         const isUrl = isSafeHttpUrl(stringVal) || (isAttachmentRefValue(stringVal) && !stringVal.startsWith('data:'));
         const isBase64Image = SAFE_IMG.test(stringVal);
+        const isBase64Doc = !isBase64Image && SAFE_DOC.test(stringVal);
 
         if (isUrl) {
             return (
@@ -640,6 +796,25 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                     </button>
                     {/* Hidden input to hold value */}
                     <input type="hidden" value={stringVal} /> 
+                </div>
+            );
+        } else if (isBase64Doc) {
+            return (
+                <div className="mt-1 flex items-center gap-2">
+                    <span className="text-xs text-gray-600 bg-white border border-gray-200 rounded-lg px-3 py-2 flex items-center gap-1.5">
+                        <i className="bi bi-file-earmark-pdf-fill text-rose-600"></i> Dokumen PDF (Data URL)
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (!openPreview(stringVal, SAFE_DOC)) {
+                                showAlert('Gagal Membuka', 'Pratinjau dokumen tidak dapat dibuka di peramban ini.');
+                            }
+                        }}
+                        className="bg-blue-100 text-blue-700 px-3 py-2 rounded-lg hover:bg-blue-200 text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                        <i className="bi bi-eye"></i> Buka Dokumen
+                    </button>
                 </div>
             );
         } else {
@@ -1487,12 +1662,12 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                         </span>
                                     ) : (
                                         <span className="text-[11px] bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full font-semibold flex items-center gap-1 shrink-0">
-                                            <i className="bi bi-hdd-fill text-amber-600"></i> Mode Offline: Disimpan di IndexedDB (Base64)
+                                            <i className="bi bi-hdd-fill text-amber-600"></i> Mode Offline: Penyimpanan Berkas Lokal (IndexedDB)
                                         </span>
                                     )}
                                 </div>
                                 <p className="text-xs text-gray-500 mb-3">
-                                    Unggah file berkas calon santri (format JPG, PNG, atau PDF). Termasuk berkas standar maupun pertanyaan berkas kustom dari formulir pendaftaran.
+                                    Unggah file berkas calon santri (format JPG, PNG, WebP, atau PDF maks 5 MB). Berkas offline disimpan ke tabel berkas lokal perangkat sehingga tidak terpotong batas teks formulir.
                                 </p>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     {(() => {
@@ -1529,21 +1704,51 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                             }
                                         });
 
+                                        // 4. Any local files already stored in db.santriBerkas for this pendaftar
+                                        localBerkasList.forEach((lb) => {
+                                            const label = lb.fieldLabel || resolveCustomFieldLabel(lb.fieldId, settings, Number(formData.jenjangId), '');
+                                            addSlot(lb.fieldId, label);
+                                        });
+
                                         return docSlots.map((slot, sIdx) => {
                                             const docName = slot.key;
                                             const displayLabel = slot.label;
-                                            const fileVal = parsedCustomData[docName] ?? parsedCustomData[displayLabel];
                                             const activeKey = parsedCustomData[docName] !== undefined ? docName : displayLabel;
+                                            const fileVal = parsedCustomData[docName] ?? parsedCustomData[displayLabel];
+                                            const localRow = findLocalBerkasForSlot(docName, displayLabel);
+                                            const hasLocalBlob = Boolean(localRow && localRow.statusUnduh === 'tersimpan' && localRow.blob);
+                                            const pendingEntry = pendingLocalUploads[activeKey] || pendingLocalUploads[docName];
+                                            const hasAnyFile = hasLocalBlob || Boolean(pendingEntry) || Boolean(fileVal);
                                             return (
                                                 <div key={`${docName}-${sIdx}`} className="p-3.5 bg-white border border-gray-200 rounded-xl shadow-xs">
                                                     <div className="flex items-center justify-between gap-2 mb-2">
                                                         <label className="block text-xs font-bold text-gray-700">{displayLabel}</label>
-                                                        {fileVal && (
+                                                        {hasLocalBlob ? (
                                                             <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 shrink-0">
+                                                                <i className="bi bi-hdd-fill"></i> Tersimpan Lokal
+                                                            </span>
+                                                        ) : pendingEntry ? (
+                                                            <span className="text-[10px] bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 shrink-0">
+                                                                <i className="bi bi-clock-fill"></i> Menunggu Simpan
+                                                            </span>
+                                                        ) : fileVal ? (
+                                                            <span className="text-[10px] bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 shrink-0">
                                                                 <i className="bi bi-check-circle-fill"></i> Terunggah
                                                             </span>
-                                                        )}
+                                                        ) : null}
                                                     </div>
+                                                    {hasLocalBlob && localRow && (
+                                                        <div className="text-[10px] text-gray-500 mb-2 truncate" title={localRow.namaBerkas || displayLabel}>
+                                                            {localRow.namaBerkas || displayLabel}
+                                                            {localRow.ukuran ? ` • ${(localRow.ukuran / 1024).toFixed(1)} KB` : ''}
+                                                            {localRow.terenkripsi ? ' • Terenkripsi' : ''}
+                                                        </div>
+                                                    )}
+                                                    {!hasLocalBlob && pendingEntry && (
+                                                        <div className="text-[10px] text-amber-800 mb-2 truncate" title={pendingEntry.file.name}>
+                                                            {pendingEntry.file.name} • {(pendingEntry.file.size / 1024).toFixed(1)} KB (klik Simpan Data)
+                                                        </div>
+                                                    )}
                                                     <div className="flex items-center gap-2">
                                                         <input 
                                                             type="file" 
@@ -1552,7 +1757,8 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                                             accept="image/*,.pdf"
                                                             onChange={(e) => {
                                                                 const file = e.target.files?.[0];
-                                                                if (file) handleFileUpload(activeKey, file);
+                                                                e.target.value = '';
+                                                                if (file) handleFileUpload(activeKey, file, displayLabel);
                                                             }}
                                                         />
                                                         <button 
@@ -1566,11 +1772,29 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                                             ) : (
                                                                 <i className="bi bi-upload text-teal-600"></i>
                                                             )}
-                                                            {isUploading === activeKey ? 'Memproses...' : fileVal ? 'Ganti Berkas' : `Pilih File`}
+                                                            {isUploading === activeKey ? 'Memproses...' : hasAnyFile ? 'Ganti Berkas' : `Pilih File`}
                                                         </button>
-                                                        {fileVal && (
+                                                        {hasAnyFile && (
                                                             <>
-                                                                {isSafeHttpUrl(fileVal) || (typeof fileVal === 'string' && isAttachmentRefValue(fileVal) && !fileVal.startsWith('data:')) ? (
+                                                                {hasLocalBlob && localRow ? (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => void handleOpenLocalBerkasRow(localRow)}
+                                                                        className="px-2.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-lg text-xs font-semibold cursor-pointer"
+                                                                        title="Lihat Berkas Lokal"
+                                                                    >
+                                                                        <i className="bi bi-eye"></i>
+                                                                    </button>
+                                                                ) : pendingEntry ? (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenPendingLocalFile(pendingEntry.file)}
+                                                                        className="px-2.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-lg text-xs font-semibold cursor-pointer"
+                                                                        title="Pratinjau Berkas"
+                                                                    >
+                                                                        <i className="bi bi-eye"></i>
+                                                                    </button>
+                                                                ) : isSafeHttpUrl(fileVal) || (typeof fileVal === 'string' && isAttachmentRefValue(fileVal) && !fileVal.startsWith('data:')) ? (
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => handleOpenPendaftarAttachment(String(fileVal))}
@@ -1591,7 +1815,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                                                 ) : null}
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => handleRemoveFile(activeKey)}
+                                                                    onClick={() => handleRemoveFile(activeKey, displayLabel)}
                                                                     className="px-2.5 py-2 bg-red-50 text-red-700 hover:bg-red-100 border border-red-200 rounded-lg text-xs font-semibold"
                                                                     title="Hapus Berkas"
                                                                 >

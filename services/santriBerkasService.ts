@@ -2264,4 +2264,148 @@ export async function saveUploadedSantriBerkas(
     }
 }
 
+export interface SaveUploadedPendaftarBerkasOptions {
+    pendaftarId: number;
+    santriId?: number;
+    file: Blob | File;
+    fileName?: string;
+    fieldId: string;
+    fieldLabel?: string;
+    jenis?: SantriBerkasJenis;
+    settings: PondokSettings;
+    currentUser?: User | null;
+    simpanAsliTanpaKompresi?: boolean;
+    canvasCompressor?: ImageBlobCompressor;
+}
+
+export async function saveUploadedPendaftarBerkas(
+    options: SaveUploadedPendaftarBerkasOptions
+): Promise<SantriBerkas> {
+    assertCanAccessSantriBerkas(options.currentUser, 'mengunggah berkas pendaftar');
+    if (!options.pendaftarId || options.pendaftarId <= 0) {
+        throw new Error('ID pendaftar tidak valid untuk menyimpan berkas.');
+    }
+    const cleanFieldId = String(options.fieldId || '').trim();
+    if (!cleanFieldId) {
+        throw new Error('Jenis slot berkas tidak valid.');
+    }
+    if (!options.file || options.file.size <= 0) {
+        throw new Error('Berkas kosong (0 byte). Silakan pilih file yang valid.');
+    }
+    if (options.file.size > PSB_BERKAS_MAX_BYTES) {
+        throw new Error('Ukuran file melebihi batas maksimal 5 MB.');
+    }
+
+    await requestPersistentStorageOnce();
+
+    const rawBuffer = await options.file.arrayBuffer();
+    const rawBytes = new Uint8Array(rawBuffer);
+    const resolvedLabel = (options.fieldLabel || cleanFieldId).trim();
+    const resolvedJenis = options.jenis || inferBerkasJenis(cleanFieldId, resolvedLabel);
+    const fallbackExt = options.file.type === 'application/pdf' ? '.pdf' : '.jpg';
+    const rawName =
+        (options.fileName || (options.file instanceof File ? options.file.name : '') || '').trim() ||
+        `berkas_${resolvedJenis}${fallbackExt}`;
+    const { mime: validatedMime } = validateFetchedBerkasBytes(rawBytes, options.file.type, rawName);
+    if (!PSB_BERKAS_ALLOWED_MIMES.has(validatedMime)) {
+        throw new Error(`Tipe berkas "${validatedMime}" tidak diizinkan. Gunakan PDF, JPG, PNG, atau WEBP.`);
+    }
+
+    const sourceBlob = new Blob([rawBuffer], { type: validatedMime });
+    const processed = await processFetchedBerkas(
+        {
+            blob: sourceBlob,
+            mime: validatedMime,
+            name: rawName,
+            sumber: 'lokal',
+        },
+        {
+            simpanAsliTanpaKompresi: Boolean(options.simpanAsliTanpaKompresi),
+            canvasCompressor: options.canvasCompressor,
+        }
+    );
+
+    await ensureDeviceVaultHydrated();
+    const e2eeCfg = options.settings.e2eeConfig;
+    const isE2eeActive = Boolean(e2eeCfg?.enabled);
+    if (isE2eeActive && !isDeviceUnlockedForConfig(e2eeCfg)) {
+        throw new Error(
+            'E2EE_LOCKED: Buka Master Password di Pengaturan > Keamanan E2EE terlebih dahulu sebelum menyimpan berkas.'
+        );
+    }
+
+    const docKey = `${options.pendaftarId}:${cleanFieldId}`;
+    let blobToStore: Blob = processed.blob;
+    let terenkripsi = false;
+    let encryptionMeta: SantriBerkas['encryptionMeta'] = undefined;
+    if (isE2eeActive && e2eeCfg) {
+        const enc = await encryptLocalBerkasBlob(processed.blob, e2eeCfg, {
+            context: BERKAS_LOCAL_E2EE_CONTEXT,
+            docId: docKey,
+        });
+        blobToStore = enc.encryptedBlob;
+        terenkripsi = true;
+        encryptionMeta = enc.encryptionMeta;
+    }
+
+    const existing = await db.santriBerkas
+        .where('[pendaftarId+fieldId]')
+        .equals([options.pendaftarId, cleanFieldId])
+        .first();
+    const nowTs = Date.now();
+    const nowIso = new Date(nowTs).toISOString();
+
+    const rowPayload: Omit<SantriBerkas, 'id'> = {
+        santriId: options.santriId ?? existing?.santriId,
+        pendaftarId: options.pendaftarId,
+        jenis: resolvedJenis,
+        fieldId: cleanFieldId,
+        fieldLabel: resolvedLabel,
+        namaBerkas: processed.name,
+        mime: processed.mime,
+        ukuran: processed.ukuran,
+        sha256: processed.sha256,
+        sumberSha256: processed.sumberSha256,
+        blob: blobToStore,
+        sumber: 'lokal',
+        sumberRef: '',
+        statusUnduh: 'tersimpan',
+        pesanError: undefined,
+        cloudDeletedAt: undefined,
+        terenkripsi,
+        encryptionMeta,
+        asliTanpaKompresi: processed.asliTanpaKompresi,
+        createdAt: existing?.createdAt || nowIso,
+        lastModified: nowTs,
+    };
+
+    const savedId = await upsertSantriBerkasIdempotent(rowPayload);
+    const savedRow: SantriBerkas = { ...rowPayload, id: savedId };
+
+    await logActivity(
+        existing ? 'UPDATE' : 'INSERT',
+        'santriBerkas',
+        savedId,
+        existing
+            ? {
+                  sha256: existing.sha256,
+                  namaBerkas: existing.namaBerkas,
+                  sumber: existing.sumber,
+              }
+            : null,
+        {
+            action: existing ? 'ganti_berkas_pendaftar_lokal' : 'upload_berkas_pendaftar_lokal',
+            pendaftarId: options.pendaftarId,
+            santriId: rowPayload.santriId,
+            jenis: resolvedJenis,
+            fieldId: cleanFieldId,
+            fieldLabel: resolvedLabel,
+            sha256: processed.sha256,
+        },
+        options.currentUser?.username || options.currentUser?.fullName || 'Admin'
+    );
+
+    return savedRow;
+}
+
 

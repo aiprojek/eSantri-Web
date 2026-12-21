@@ -6,7 +6,9 @@ import { computeSha256Hex } from '../services/psbBerkasFetcher';
 import { lockDeviceVault, setupE2eeConfig } from '../services/e2eeService';
 import {
     decryptSantriBerkasBlob,
+    getSantriBerkasByPendaftar,
     getSantriBerkasBySantri,
+    saveUploadedPendaftarBerkas,
     saveUploadedSantriBerkas,
 } from '../services/santriBerkasService';
 import type { PondokSettings, Santri, User } from '../types';
@@ -430,3 +432,119 @@ describe('saveUploadedSantriBerkas (Upload Baru & Ganti Berkas)', () => {
         ).rejects.toThrow(/bukan milik santri ini/i);
     });
 });
+
+describe('saveUploadedPendaftarBerkas (Upload Manual Edit Pendaftar)', () => {
+    it('stores manual applicant PDFs in db.santriBerkas, replaces in-place, and supports E2EE unlock/lock', async () => {
+        const admin = makeUser();
+        const plainSettings = makeSettings();
+        const pendaftarId = 777001;
+
+        // 1. Save initial PDF
+        const saved = await saveUploadedPendaftarBerkas({
+            pendaftarId,
+            file: new Blob([PDF_BYTES], { type: 'application/pdf' }),
+            fileName: 'kk-wa-manual.pdf',
+            fieldId: 'Kartu Keluarga',
+            fieldLabel: 'Kartu Keluarga',
+            settings: plainSettings,
+            currentUser: admin,
+        });
+        expect(saved.pendaftarId).toBe(pendaftarId);
+        expect(saved.fieldId).toBe('Kartu Keluarga');
+        expect(saved.sumber).toBe('lokal');
+        expect(saved.statusUnduh).toBe('tersimpan');
+        expect(saved.sha256).toBe(await computeSha256Hex(PDF_BYTES));
+
+        // 2. Replace same slot in-place (idempotent)
+        const replaced = await saveUploadedPendaftarBerkas({
+            pendaftarId,
+            file: new Blob([PDF_BYTES_V2], { type: 'application/pdf' }),
+            fileName: 'kk-wa-revisi.pdf',
+            fieldId: 'Kartu Keluarga',
+            fieldLabel: 'Kartu Keluarga',
+            settings: plainSettings,
+            currentUser: admin,
+        });
+        expect(replaced.id).toBe(saved.id);
+        expect(replaced.namaBerkas).toBe('kk-wa-revisi.pdf');
+        expect(replaced.sha256).toBe(await computeSha256Hex(PDF_BYTES_V2));
+
+        const list = await getSantriBerkasByPendaftar(pendaftarId, admin);
+        expect(list).toHaveLength(1);
+        const decrypted = await decryptSantriBerkasBlob(list[0], plainSettings, admin, { skipAuditLog: true });
+        expect(new Uint8Array(await decrypted.arrayBuffer())).toEqual(PDF_BYTES_V2);
+
+        // 3. E2EE enabled + unlocked encrypts locally
+        const { config: e2eeConfig } = await setupE2eeConfig('KunciPendaftarUpload2026!');
+        const e2eeSettings = makeSettings({ e2eeConfig });
+        const encSaved = await saveUploadedPendaftarBerkas({
+            pendaftarId,
+            file: new Blob([PDF_BYTES], { type: 'application/pdf' }),
+            fileName: 'akta-e2ee.pdf',
+            fieldId: 'Akte Kelahiran',
+            fieldLabel: 'Akte Kelahiran',
+            settings: e2eeSettings,
+            currentUser: admin,
+        });
+        expect(encSaved.terenkripsi).toBe(true);
+        const encDec = await decryptSantriBerkasBlob(encSaved, e2eeSettings, admin, { skipAuditLog: true });
+        expect(new Uint8Array(await encDec.arrayBuffer())).toEqual(PDF_BYTES);
+
+        // 4. E2EE locked rejects upload
+        lockDeviceVault();
+        await expect(
+            saveUploadedPendaftarBerkas({
+                pendaftarId,
+                file: new Blob([PDF_BYTES], { type: 'application/pdf' }),
+                fileName: 'locked.pdf',
+                fieldId: 'Ijazah Terakhir',
+                fieldLabel: 'Ijazah Terakhir',
+                settings: e2eeSettings,
+                currentUser: admin,
+            })
+        ).rejects.toThrow(/E2EE_LOCKED/);
+    });
+
+    it('rejects empty files, disallowed MIME types, and unauthorized users', async () => {
+        const admin = makeUser();
+        const readOnlyStaff = makeUser({
+            id: 9,
+            username: 'ro',
+            role: 'staff',
+            permissions: { psb: 'read', santri: 'read' },
+        });
+        const settings = makeSettings();
+
+        await expect(
+            saveUploadedPendaftarBerkas({
+                pendaftarId: 777002,
+                file: new Blob([], { type: 'application/pdf' }),
+                fieldId: 'Kartu Keluarga',
+                settings,
+                currentUser: admin,
+            })
+        ).rejects.toThrow(/kosong/i);
+
+        await expect(
+            saveUploadedPendaftarBerkas({
+                pendaftarId: 777002,
+                file: new Blob([new TextEncoder().encode('<script>1</script>')], { type: 'text/html' }),
+                fileName: 'bad.html',
+                fieldId: 'Kartu Keluarga',
+                settings,
+                currentUser: admin,
+            })
+        ).rejects.toThrow();
+
+        await expect(
+            saveUploadedPendaftarBerkas({
+                pendaftarId: 777002,
+                file: new Blob([PDF_BYTES], { type: 'application/pdf' }),
+                fieldId: 'Kartu Keluarga',
+                settings,
+                currentUser: readOnlyStaff,
+            })
+        ).rejects.toThrow(/Akses ditolak/);
+    });
+});
+

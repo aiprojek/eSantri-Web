@@ -1890,6 +1890,11 @@ async function collectPsbFormPayload(form, statusCallback){
             continue;
         }
         if(value instanceof File){
+            if(value.name && value.size === 0){
+                const inputEl = form.querySelector('[name="' + key + '"]');
+                const fieldLabel = FIELD_LABEL_MAP[key] || inputEl?.closest('div')?.querySelector('label')?.textContent?.replace('*', '')?.trim() || targetKey;
+                throw new Error('Berkas "' + (fieldLabel || value.name) + '" kosong (0 byte). Silakan pilih ulang berkas yang valid.');
+            }
             if(value.size > 0){
                 const inputEl = form.querySelector('[name="' + key + '"]');
                 const fieldLabel = FIELD_LABEL_MAP[key] || inputEl?.closest('div')?.querySelector('label')?.textContent?.replace('*', '')?.trim() || targetKey;
@@ -2043,31 +2048,32 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify(wireData)
             }, gasTimeout);
-            if(res && res.type !== 'opaque'){
-                if(!res.ok) throw new Error('HTTP ' + res.status);
-                const txt = await res.text().catch(() => '');
-                if(txt){
-                    try{
-                        const parsed = JSON.parse(txt);
-                        if(parsed && (parsed.result === 'error' || parsed.success === false)){
-                            throw new Error(parsed.message || parsed.error || 'Server Google Apps Script menolak kiriman.');
-                        }
-                    }catch(jsonErr){
-                        if(jsonErr && jsonErr.message && (jsonErr.message.indexOf('Server') !== -1 || jsonErr.message.indexOf('terbitkan') !== -1 || jsonErr.message.indexOf('PUBLIC_KEY') !== -1)) throw jsonErr;
-                    }
-                }
+            if(!res || res.type === 'opaque'){
+                throw new Error('Respons server Google Apps Script tidak dapat diverifikasi. Data dan berkas belum dipastikan tersimpan — silakan coba kirim ulang.');
             }
-            return { success: true, data: data };
+            if(!res.ok){
+                throw new Error('Server Google Apps Script mengembalikan kesalahan HTTP ' + res.status + '.');
+            }
+            const txt = await res.text().catch(() => '');
+            if(!txt || !txt.trim()){
+                throw new Error('Server Google Apps Script mengembalikan respons kosong. Pastikan Web App sudah di-deploy dengan akses publik ("Anyone").');
+            }
+            let parsed;
+            try{
+                parsed = JSON.parse(txt);
+            }catch(jsonErr){
+                throw new Error('Respons server Google Apps Script tidak valid (bukan JSON). Kemungkinan izin Web App bermasalah, kuota tercapai, atau terjadi kesalahan di server.');
+            }
+            if(!parsed || parsed.result === 'error' || parsed.success === false || (parsed.result !== 'success' && parsed.success !== true)){
+                throw new Error((parsed && (parsed.message || parsed.error)) || 'Server Google Apps Script menolak kiriman.');
+            }
+            if(pendingFiles.length > 0 && typeof parsed.uploadedFilesCount === 'number' && parsed.uploadedFilesCount < pendingFiles.length){
+                throw new Error('Sebagian berkas gagal disimpan oleh server Google Drive (' + parsed.uploadedFilesCount + '/' + pendingFiles.length + '). Silakan coba kirim ulang.');
+            }
+            return { success: true, data: data, serverResponse: parsed };
         }catch(fetchErr){
-            // Hanya fallback no-cors jika terkena CORS preflight/redirect pada WebView lama (bukan saat timeout)
             if(fetchErr && !fetchErr.isTimeout && fetchErr.name === 'TypeError'){
-                await psbFetchWithTimeout(_SEC_TARGET_EP, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'text/plain' },
-                    body: JSON.stringify(wireData)
-                }, 30000);
-                return { success: true, data: data };
+                throw new Error('Gagal terhubung ke server panitia atau pengiriman berkas ditolak oleh jaringan/browser. Data dan berkas belum tersimpan — periksa koneksi internet Anda dan coba kirim ulang.');
             }
             throw fetchErr;
         }
@@ -2805,6 +2811,7 @@ function doPost(e) {
     }
 
     // Upload lampiran ke Google Drive (otomatis ke folder berkas-psb-<tahunAjaran>); berkas mewarisi izin folder tujuan (privat)
+    var uploadedFilesCount = 0;
     for (var key in data) {
       if (typeof data[key] === 'object' && data[key] !== null && data[key].isFile) {
         var fileData = data[key];
@@ -2814,6 +2821,7 @@ function doPost(e) {
         var destFolder = resolveDestinationFolder();
         var file = destFolder.createFile(blob);
         data[key] = file.getUrl();
+        uploadedFilesCount++;
       }
     }
 
@@ -2857,6 +2865,7 @@ function doPost(e) {
       row: nextRow,
       nomorRegistrasi: data.nomorRegistrasi,
       sheetName: sheetName,
+      uploadedFilesCount: uploadedFilesCount,
       folderUsed: destinationFolder ? destinationFolder.getId() : "none",
       folderName: destinationFolder ? destinationFolder.getName() : yearFolderName,
       folderWarning: folderWarning || undefined

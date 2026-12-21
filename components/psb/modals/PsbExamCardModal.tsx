@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
-import { Pendaftar, PondokSettings } from '../../../types';
+import { Pendaftar, PondokSettings, PsbExamCardVerifikasiItem, PsbNilaiUjianScoreKey } from '../../../types';
 import {
     generatePsbExamScheduleMessage,
     getPendaftarPhone,
@@ -11,6 +11,10 @@ import {
 } from '../utils/psbUtils';
 import {
     DEFAULT_PSB_EXAM_CARD_RULES,
+    DEFAULT_PSB_EXAM_CARD_RULES_TITLE,
+    DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS,
+    DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE,
+    DEFAULT_PSB_EXAM_WA_TEMPLATE,
     PsbExamCardColorMode,
     PsbExamCardPaperSize,
     PsbPrintScaleMode,
@@ -18,6 +22,7 @@ import {
     formatPsbExamCardFooterText,
     formatPsbExamCardTitimangsa,
     getPsbExamCardDefaults,
+    normalizePsbExamCardVerifikasiItems,
     parsePsbExamCardRules,
 } from '../utils/psbExamCardUtils';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
@@ -38,7 +43,12 @@ interface PsbExamCardSheetProps {
     qrCodeUrl: string;
     tanggalUjian: string;
     ruangUjian: string;
+    showTataTertib: boolean;
+    tataTertibTitle: string;
     rulesList: string[];
+    showVerifikasi: boolean;
+    verifikasiTitle: string;
+    verifikasiItems: PsbExamCardVerifikasiItem[];
     titimangsaText: string;
     footerText: string;
     colorMode: PsbExamCardColorMode;
@@ -55,7 +65,12 @@ const PsbExamCardContent: React.FC<
     qrCodeUrl,
     tanggalUjian,
     ruangUjian,
+    showTataTertib,
+    tataTertibTitle,
     rulesList,
+    showVerifikasi,
+    verifikasiTitle,
+    verifikasiItems,
     titimangsaText,
     footerText,
     colorMode,
@@ -239,58 +254,47 @@ const PsbExamCardContent: React.FC<
             </div>
 
             {/* Lembar Verifikasi Penilaian Posko */}
-            <div className="mb-4">
-                <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wide mb-1.5 flex items-center gap-1.5">
-                    <i className={`bi bi-pencil-square ${isBw ? 'text-gray-800' : 'text-teal-700'}`}></i> Lembar Verifikasi & Nilai Penguji
-                </h4>
-                <table className="w-full text-xs border border-gray-300 rounded-lg overflow-hidden">
-                    <thead className="bg-gray-100 text-gray-700 font-semibold text-[11px]">
-                        <tr>
-                            <th className="p-2 border border-gray-300 text-center w-8">No</th>
-                            <th className="p-2 border border-gray-300 text-left">Materi Ujian</th>
-                            <th className="p-2 border border-gray-300 text-center w-24">Skor (0-100)</th>
-                            <th className="p-2 border border-gray-300 text-center w-36">Paraf Penguji</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-200 text-gray-800">
-                        <tr>
-                            <td className="p-1.5 border border-gray-300 text-center">1</td>
-                            <td className="p-1.5 border border-gray-300">Tes Baca Al-Qur&apos;an (Tahsin &amp; Tajwid)</td>
-                            <td className="p-1.5 border border-gray-300 text-center font-bold">
-                                {pendaftar.nilaiUjian?.bacaQuran ?? '........'}
-                            </td>
-                            <td className="p-1.5 border border-gray-300 text-center text-gray-400">...................</td>
-                        </tr>
-                        <tr>
-                            <td className="p-1.5 border border-gray-300 text-center">2</td>
-                            <td className="p-1.5 border border-gray-300">Tes Hafalan Al-Qur&apos;an (Tahfizh)</td>
-                            <td className="p-1.5 border border-gray-300 text-center font-bold">
-                                {pendaftar.nilaiUjian?.tahfizh ?? '........'}
-                            </td>
-                            <td className="p-1.5 border border-gray-300 text-center text-gray-400">...................</td>
-                        </tr>
-                        <tr>
-                            <td className="p-1.5 border border-gray-300 text-center">3</td>
-                            <td className="p-1.5 border border-gray-300">Tes Diniyah &amp; Pengetahuan Dasar</td>
-                            <td className="p-1.5 border border-gray-300 text-center font-bold">
-                                {pendaftar.nilaiUjian?.akademik ?? '........'}
-                            </td>
-                            <td className="p-1.5 border border-gray-300 text-center text-gray-400">...................</td>
-                        </tr>
-                        <tr>
-                            <td className="p-1.5 border border-gray-300 text-center">4</td>
-                            <td className="p-1.5 border border-gray-300">Wawancara Kesiapan Santri &amp; Wali</td>
-                            <td className="p-1.5 border border-gray-300 text-center font-bold">
-                                {pendaftar.nilaiUjian?.wawancara ?? '........'}
-                            </td>
-                            <td className="p-1.5 border border-gray-300 text-center text-gray-400">...................</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+            {showVerifikasi && verifikasiItems.length > 0 && (
+                <div className="mb-4">
+                    <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wide mb-1.5 flex items-center gap-1.5">
+                        <i className={`bi bi-pencil-square ${isBw ? 'text-gray-800' : 'text-teal-700'}`}></i>{' '}
+                        {verifikasiTitle || DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE}
+                    </h4>
+                    <table className="w-full text-xs border border-gray-300 rounded-lg overflow-hidden">
+                        <thead className="bg-gray-100 text-gray-700 font-semibold text-[11px]">
+                            <tr>
+                                <th className="p-2 border border-gray-300 text-center w-8">No</th>
+                                <th className="p-2 border border-gray-300 text-left">Materi Ujian</th>
+                                <th className="p-2 border border-gray-300 text-center w-24">Skor (0-100)</th>
+                                <th className="p-2 border border-gray-300 text-center w-36">Paraf Penguji</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-200 text-gray-800">
+                            {verifikasiItems.map((item, idx) => {
+                                const scoreValue =
+                                    item.scoreKey && item.scoreKey !== 'none'
+                                        ? pendaftar.nilaiUjian?.[item.scoreKey]
+                                        : undefined;
+                                return (
+                                    <tr key={`${idx}-${item.label}`}>
+                                        <td className="p-1.5 border border-gray-300 text-center">{idx + 1}</td>
+                                        <td className="p-1.5 border border-gray-300">{item.label}</td>
+                                        <td className="p-1.5 border border-gray-300 text-center font-bold">
+                                            {scoreValue !== undefined && scoreValue !== null && String(scoreValue) !== ''
+                                                ? scoreValue
+                                                : '........'}
+                                        </td>
+                                        <td className="p-1.5 border border-gray-300 text-center text-gray-400">...................</td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
 
             {/* Catatan Tata Tertib */}
-            {rulesList.length > 0 && (
+            {showTataTertib && rulesList.length > 0 && (
                 <div
                     className={`p-3 border rounded-lg mb-6 text-[10px] leading-relaxed ${
                         isBw
@@ -298,7 +302,7 @@ const PsbExamCardContent: React.FC<
                             : 'bg-amber-50/70 border-amber-200/80 text-amber-900'
                     }`}
                 >
-                    <p className="font-bold mb-1">Tata Tertib Peserta Ujian:</p>
+                    <p className="font-bold mb-1">{tataTertibTitle || DEFAULT_PSB_EXAM_CARD_RULES_TITLE}</p>
                     <ul className="list-disc list-inside space-y-0.5">
                         {rulesList.map((rule, idx) => (
                             <li key={idx}>{rule}</li>
@@ -342,7 +346,12 @@ const PsbExamCardVectorSheet: React.FC<PsbExamCardSheetProps> = ({
     qrCodeUrl,
     tanggalUjian,
     ruangUjian,
+    showTataTertib,
+    tataTertibTitle,
     rulesList,
+    showVerifikasi,
+    verifikasiTitle,
+    verifikasiItems,
     titimangsaText,
     footerText,
     colorMode,
@@ -398,7 +407,7 @@ const PsbExamCardVectorSheet: React.FC<PsbExamCardSheetProps> = ({
         return () => {
             if (ro) ro.disconnect();
         };
-    }, [scaleMode, paperSize, pendaftar, settings, qrCodeUrl, tanggalUjian, ruangUjian, rulesList, titimangsaText, footerText, colorMode]);
+    }, [scaleMode, paperSize, pendaftar, settings, qrCodeUrl, tanggalUjian, ruangUjian, showTataTertib, tataTertibTitle, rulesList, showVerifikasi, verifikasiTitle, verifikasiItems, titimangsaText, footerText, colorMode]);
 
     const fitScale = useMemo(() => {
         if (scaleMode !== 'fit_1_page') return 1;
@@ -442,7 +451,12 @@ const PsbExamCardVectorSheet: React.FC<PsbExamCardSheetProps> = ({
                             qrCodeUrl={qrCodeUrl}
                             tanggalUjian={tanggalUjian}
                             ruangUjian={ruangUjian}
+                            showTataTertib={showTataTertib}
+                            tataTertibTitle={tataTertibTitle}
                             rulesList={rulesList}
+                            showVerifikasi={showVerifikasi}
+                            verifikasiTitle={verifikasiTitle}
+                            verifikasiItems={verifikasiItems}
                             titimangsaText={titimangsaText}
                             footerText={footerText}
                             colorMode={colorMode}
@@ -494,7 +508,12 @@ const PsbExamCardVectorSheet: React.FC<PsbExamCardSheetProps> = ({
                                 qrCodeUrl={qrCodeUrl}
                                 tanggalUjian={tanggalUjian}
                                 ruangUjian={ruangUjian}
+                                showTataTertib={showTataTertib}
+                                tataTertibTitle={tataTertibTitle}
                                 rulesList={rulesList}
+                                showVerifikasi={showVerifikasi}
+                                verifikasiTitle={verifikasiTitle}
+                                verifikasiItems={verifikasiItems}
                                 titimangsaText={titimangsaText}
                                 footerText={footerText}
                                 colorMode={colorMode}
@@ -525,7 +544,12 @@ const PsbExamCardVectorSheet: React.FC<PsbExamCardSheetProps> = ({
                 qrCodeUrl={qrCodeUrl}
                 tanggalUjian={tanggalUjian}
                 ruangUjian={ruangUjian}
+                showTataTertib={showTataTertib}
+                tataTertibTitle={tataTertibTitle}
                 rulesList={rulesList}
+                showVerifikasi={showVerifikasi}
+                verifikasiTitle={verifikasiTitle}
+                verifikasiItems={verifikasiItems}
                 titimangsaText={titimangsaText}
                 footerText={footerText}
                 colorMode={colorMode}
@@ -553,8 +577,14 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
     const [colorMode, setColorMode] = useState<PsbExamCardColorMode>(defaults.colorMode);
     const [tempatKartu, setTempatKartu] = useState<string>(defaults.tempat);
     const [tanggalKartu, setTanggalKartu] = useState<string>(defaults.tanggal);
+    const [showTataTertib, setShowTataTertib] = useState<boolean>(defaults.showTataTertib);
+    const [tataTertibTitle, setTataTertibTitle] = useState<string>(defaults.tataTertibTitle);
     const [tataTertib, setTataTertib] = useState<string>(defaults.tataTertib);
-    const [isEditingRules, setIsEditingRules] = useState<boolean>(false);
+    const [showVerifikasi, setShowVerifikasi] = useState<boolean>(defaults.showVerifikasi);
+    const [verifikasiTitle, setVerifikasiTitle] = useState<string>(defaults.verifikasiTitle);
+    const [verifikasiItems, setVerifikasiItems] = useState<PsbExamCardVerifikasiItem[]>(defaults.verifikasiItems);
+    const [waTemplate, setWaTemplate] = useState<string>(defaults.waTemplate);
+    const [activeEditorPanel, setActiveEditorPanel] = useState<'none' | 'rules' | 'verifikasi' | 'wa'>('none');
     const [isSavingDefault, setIsSavingDefault] = useState<boolean>(false);
     const [printTimestamp, setPrintTimestamp] = useState<Date>(() => new Date());
     const printAreaRef = useRef<HTMLDivElement>(null);
@@ -571,6 +601,10 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
     );
 
     const rulesList = useMemo(() => parsePsbExamCardRules(tataTertib), [tataTertib]);
+    const activeVerifikasiItems = useMemo(
+        () => verifikasiItems.filter(item => item.label.trim().length > 0),
+        [verifikasiItems]
+    );
 
     useEffect(() => {
         if (!isOpen) return;
@@ -579,7 +613,13 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
         setColorMode(defaults.colorMode);
         setTempatKartu(defaults.tempat);
         setTanggalKartu(defaults.tanggal);
+        setShowTataTertib(defaults.showTataTertib);
+        setTataTertibTitle(defaults.tataTertibTitle);
         setTataTertib(defaults.tataTertib);
+        setShowVerifikasi(defaults.showVerifikasi);
+        setVerifikasiTitle(defaults.verifikasiTitle);
+        setVerifikasiItems(defaults.verifikasiItems.map(item => ({ ...item })));
+        setWaTemplate(defaults.waTemplate);
         setTanggalUjian(defaults.tanggalUjian);
         setRuangUjian(defaults.ruangUjian);
         setPrintTimestamp(new Date());
@@ -646,9 +686,10 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
     const footerText = formatPsbExamCardFooterText(printTimestamp);
     const titimangsaText = formatPsbExamCardTitimangsa(tempatKartu, tanggalKartu);
 
-    const handleSaveDefaults = async () => {
+    const handleSaveDefaults = async (toastMsg?: string) => {
         setIsSavingDefault(true);
         try {
+            const normalizedVerifikasi = normalizePsbExamCardVerifikasiItems(activeVerifikasiItems);
             await onUpdateSettings({
                 ...settings,
                 psbConfig: {
@@ -658,12 +699,21 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                     examCardTempatDefault: tempatKartu.trim(),
                     examCardTanggalDefault: tanggalKartu,
                     examCardColorModeDefault: colorMode,
+                    examCardShowTataTertibDefault: showTataTertib,
+                    examCardTataTertibTitleDefault: tataTertibTitle.trim() || DEFAULT_PSB_EXAM_CARD_RULES_TITLE,
                     examCardTataTertibDefault: tataTertib.trim() || DEFAULT_PSB_EXAM_CARD_RULES,
+                    examCardShowVerifikasiDefault: showVerifikasi,
+                    examCardVerifikasiTitleDefault: verifikasiTitle.trim() || DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE,
+                    examCardVerifikasiItemsDefault: normalizedVerifikasi,
+                    examCardWaTemplateDefault: waTemplate.trim() || DEFAULT_PSB_EXAM_WA_TEMPLATE,
                     examCardTanggalUjianDefault: tanggalUjian,
                     examCardRuangUjianDefault: ruangUjian.trim(),
                 },
             });
-            showToast('Pengaturan ukuran kertas, zoom, tanggal & ruang ujian, TTD, warna & tata tertib disimpan sebagai default.', 'success');
+            showToast(
+                toastMsg || 'Pengaturan kartu ujian, tata tertib, lembar verifikasi & nilai, dan template pesan WA disimpan sebagai default.',
+                'success'
+            );
         } catch (err: any) {
             showToast(err?.message || 'Gagal menyimpan pengaturan default kartu ujian PSB.', 'error');
         } finally {
@@ -694,18 +744,42 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
         }
     };
 
-    const handleSendWa = (pendaftar: Pendaftar) => {
-        const phone = getPendaftarPhone(pendaftar);
-        const msg = generatePsbExamScheduleMessage(pendaftar, settings, {
+    const buildExamWaMessageFor = (pendaftar: Pendaftar) =>
+        generatePsbExamScheduleMessage(pendaftar, settings, {
             tanggalUjian,
             ruangUjian,
             catatan,
+            customTemplate: waTemplate.trim() || DEFAULT_PSB_EXAM_WA_TEMPLATE,
+            materiItems: activeVerifikasiItems,
+            rulesList,
         });
+
+    const handleSendWa = (pendaftar: Pendaftar) => {
+        const phone = getPendaftarPhone(pendaftar);
+        const msg = buildExamWaMessageFor(pendaftar);
         const ok = openWhatsappChat(phone, msg);
         if (!ok) {
             showToast('Nomor telepon/WhatsApp wali belum diisi atau tidak valid. Silakan lengkapi di Edit Pendaftar.', 'error');
         }
     };
+
+    const togglePanel = (panel: 'rules' | 'verifikasi' | 'wa') => {
+        setActiveEditorPanel(prev => (prev === panel ? 'none' : panel));
+    };
+
+    const EXAM_WA_PLACEHOLDERS = [
+        '{noReg}',
+        '{namaLengkap}',
+        '{jenjang}',
+        '{jalur}',
+        '{tanggalUjian}',
+        '{ruangUjian}',
+        '{namaWali}',
+        '{materiUjian}',
+        '{tataTertib}',
+        '{tahunAjaran}',
+        '{namaPonpes}',
+    ];
 
     return createPortal(
         <div className="print-modal-target fixed inset-0 bg-black/60 z-[80] flex justify-center items-center p-2 sm:p-4 overflow-y-auto">
@@ -857,50 +931,209 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
 
                             <button
                                 type="button"
-                                onClick={() => setIsEditingRules(v => !v)}
+                                onClick={() => togglePanel('verifikasi')}
                                 className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 transition-colors shadow-2xs ${
-                                    isEditingRules
+                                    activeEditorPanel === 'verifikasi'
+                                        ? 'bg-indigo-100 border-indigo-400 text-indigo-950'
+                                        : 'bg-white border-teal-200 text-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                                <i className="bi bi-pencil-square text-indigo-700"></i>
+                                Edit Verifikasi &amp; Nilai ({showVerifikasi ? activeVerifikasiItems.length : 'Sembunyi'})
+                                <i className={`bi bi-chevron-${activeEditorPanel === 'verifikasi' ? 'up' : 'down'} text-[10px]`}></i>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => togglePanel('rules')}
+                                className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 transition-colors shadow-2xs ${
+                                    activeEditorPanel === 'rules'
                                         ? 'bg-amber-100 border-amber-400 text-amber-950'
                                         : 'bg-white border-teal-200 text-slate-700 hover:bg-slate-50'
                                 }`}
                             >
                                 <i className="bi bi-list-check text-amber-700"></i>
-                                Edit Tata Tertib ({rulesList.length})
-                                <i className={`bi bi-chevron-${isEditingRules ? 'up' : 'down'} text-[10px]`}></i>
+                                Edit Tata Tertib ({showTataTertib ? rulesList.length : 'Sembunyi'})
+                                <i className={`bi bi-chevron-${activeEditorPanel === 'rules' ? 'up' : 'down'} text-[10px]`}></i>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => togglePanel('wa')}
+                                className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 transition-colors shadow-2xs ${
+                                    activeEditorPanel === 'wa'
+                                        ? 'bg-emerald-100 border-emerald-400 text-emerald-950'
+                                        : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                                }`}
+                            >
+                                <i className="bi bi-chat-square-text-fill text-emerald-700"></i>
+                                Edit Pesan WA
+                                <i className={`bi bi-chevron-${activeEditorPanel === 'wa' ? 'up' : 'down'} text-[10px]`}></i>
                             </button>
                         </div>
 
                         <button
                             type="button"
-                            onClick={handleSaveDefaults}
+                            onClick={() => void handleSaveDefaults()}
                             disabled={isSavingDefault}
                             className="px-3 py-1 bg-white hover:bg-teal-100 text-teal-900 border border-teal-300 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50"
-                            title="Simpan Ukuran Kertas, Zoom, Tanggal & Ruang Ujian, Tempat & Tanggal TTD, Mode Warna, serta Tata Tertib ini sebagai default"
+                            title="Simpan semua pengaturan kartu ujian, tata tertib, lembar verifikasi & nilai, dan template pesan WA sebagai default"
                         >
                             <i className={`bi ${isSavingDefault ? 'bi-arrow-repeat animate-spin' : 'bi-bookmark-check-fill'}`}></i>
                             Set sebagai Default
                         </button>
                     </div>
 
+                    {/* Panel Editor Lembar Verifikasi & Nilai Penguji */}
+                    {activeEditorPanel === 'verifikasi' && (
+                        <div className="bg-white border border-indigo-200 rounded-xl p-3 space-y-2.5 shadow-2xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <span className="font-bold text-slate-800">Edit Lembar Verifikasi &amp; Nilai Penguji</span>
+                                    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={showVerifikasi}
+                                            onChange={e => setShowVerifikasi(e.target.checked)}
+                                            className="rounded text-indigo-600 border-gray-300"
+                                        />
+                                        Tampilkan di kartu
+                                    </label>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowVerifikasi(true);
+                                            setVerifikasiTitle(DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE);
+                                            setVerifikasiItems(DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS.map(item => ({ ...item })));
+                                        }}
+                                        className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1"
+                                    >
+                                        <i className="bi bi-arrow-counterclockwise"></i> Reset Standar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleSaveDefaults('Lembar Verifikasi & Nilai Penguji disimpan sebagai default.')}
+                                        disabled={isSavingDefault}
+                                        className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
+                                    >
+                                        <i className="bi bi-bookmark-check-fill"></i> Simpan Default
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <label className="text-[11px] font-semibold text-slate-600">Judul Bagian:</label>
+                                <input
+                                    type="text"
+                                    value={verifikasiTitle}
+                                    onChange={e => setVerifikasiTitle(e.target.value)}
+                                    placeholder={DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE}
+                                    className="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-900 focus:ring-1 focus:ring-indigo-500 outline-none"
+                                />
+                            </div>
+                            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                                {verifikasiItems.map((item, idx) => (
+                                    <div key={idx} className="flex items-center gap-2">
+                                        <span className="w-5 text-center text-[11px] font-bold text-slate-500">{idx + 1}.</span>
+                                        <input
+                                            type="text"
+                                            value={item.label}
+                                            onChange={e => {
+                                                const next = [...verifikasiItems];
+                                                next[idx] = { ...next[idx], label: e.target.value };
+                                                setVerifikasiItems(next);
+                                            }}
+                                            placeholder="Nama materi ujian..."
+                                            className="flex-1 border border-slate-300 rounded-lg px-2 py-1 text-xs text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500"
+                                        />
+                                        <select
+                                            value={item.scoreKey || 'none'}
+                                            onChange={e => {
+                                                const next = [...verifikasiItems];
+                                                next[idx] = { ...next[idx], scoreKey: e.target.value as PsbNilaiUjianScoreKey };
+                                                setVerifikasiItems(next);
+                                            }}
+                                            className="border border-slate-300 rounded-lg px-2 py-1 text-[11px] bg-slate-50 text-slate-700 outline-none"
+                                            title="Ambil nilai otomatis dari hasil ujian pendaftar"
+                                        >
+                                            <option value="none">Manual / Kosong</option>
+                                            <option value="bacaQuran">Nilai Baca Qur&apos;an</option>
+                                            <option value="tahfizh">Nilai Tahfizh</option>
+                                            <option value="akademik">Nilai Akademik</option>
+                                            <option value="wawancara">Nilai Wawancara</option>
+                                        </select>
+                                        <button
+                                            type="button"
+                                            onClick={() => setVerifikasiItems(prev => prev.filter((_, i) => i !== idx))}
+                                            className="p-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200"
+                                            title="Hapus baris materi"
+                                        >
+                                            <i className="bi bi-trash"></i>
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setVerifikasiItems(prev => [...prev, { label: '', scoreKey: 'none' }])}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold flex items-center gap-1"
+                            >
+                                <i className="bi bi-plus-circle"></i> Tambah Materi Ujian
+                            </button>
+                        </div>
+                    )}
+
                     {/* Panel Editor Tata Tertib (Collapsible) */}
-                    {isEditingRules && (
+                    {activeEditorPanel === 'rules' && (
                         <div className="bg-white border border-amber-200 rounded-xl p-3 space-y-2 shadow-2xs">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
+                                <div className="flex flex-wrap items-center gap-3">
                                     <span className="font-bold text-slate-800">Edit Tata Tertib Peserta Ujian</span>
-                                    <span className="ml-2 text-[11px] text-slate-500">
-                                        Pisahkan setiap poin dengan baris baru (Enter).
-                                    </span>
+                                    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={showTataTertib}
+                                            onChange={e => setShowTataTertib(e.target.checked)}
+                                            className="rounded text-amber-600 border-gray-300"
+                                        />
+                                        Tampilkan di kartu
+                                    </label>
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={() => setTataTertib(DEFAULT_PSB_EXAM_CARD_RULES)}
-                                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1 transition-colors"
-                                >
-                                    <i className="bi bi-arrow-counterclockwise"></i>
-                                    Reset Standar
-                                </button>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowTataTertib(true);
+                                            setTataTertibTitle(DEFAULT_PSB_EXAM_CARD_RULES_TITLE);
+                                            setTataTertib(DEFAULT_PSB_EXAM_CARD_RULES);
+                                        }}
+                                        className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                                    >
+                                        <i className="bi bi-arrow-counterclockwise"></i>
+                                        Reset Standar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleSaveDefaults('Tata tertib kartu ujian disimpan sebagai default.')}
+                                        disabled={isSavingDefault}
+                                        className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
+                                    >
+                                        <i className="bi bi-bookmark-check-fill"></i> Simpan Default
+                                    </button>
+                                </div>
                             </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <label className="text-[11px] font-semibold text-slate-600">Judul Bagian:</label>
+                                <input
+                                    type="text"
+                                    value={tataTertibTitle}
+                                    onChange={e => setTataTertibTitle(e.target.value)}
+                                    placeholder={DEFAULT_PSB_EXAM_CARD_RULES_TITLE}
+                                    className="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-900 focus:ring-1 focus:ring-amber-500 outline-none"
+                                />
+                            </div>
+                            <p className="text-[11px] text-slate-500">Pisahkan setiap poin tata tertib dengan baris baru (Enter).</p>
                             <textarea
                                 rows={4}
                                 value={tataTertib}
@@ -908,6 +1141,70 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                 placeholder="Masukkan butir tata tertib ujian (satu baris per poin)..."
                                 className="w-full border border-slate-300 rounded-lg p-2 text-xs text-slate-900 focus:ring-1 focus:ring-teal-500 outline-none"
                             />
+                        </div>
+                    )}
+
+                    {/* Panel Editor Pesan WA Jadwal Ujian */}
+                    {activeEditorPanel === 'wa' && (
+                        <div className="bg-white border border-emerald-200 rounded-xl p-3 space-y-2.5 shadow-2xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <span className="font-bold text-slate-800">Template Pesan WA Jadwal Ujian PSB</span>
+                                    <span className="ml-2 text-[11px] text-slate-500">
+                                        Sisipkan instruksi tambahan atau ubah format pesan sesuai kebutuhan pondok.
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setWaTemplate(DEFAULT_PSB_EXAM_WA_TEMPLATE)}
+                                        className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1"
+                                    >
+                                        <i className="bi bi-arrow-counterclockwise"></i> Reset Standar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleSaveDefaults('Template pesan WA jadwal ujian disimpan sebagai default.')}
+                                        disabled={isSavingDefault}
+                                        className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
+                                    >
+                                        <i className="bi bi-bookmark-check-fill"></i> Simpan Default WA
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[10px] font-semibold text-slate-500 mr-1">Sisipkan variabel:</span>
+                                {EXAM_WA_PLACEHOLDERS.map(token => (
+                                    <button
+                                        key={token}
+                                        type="button"
+                                        onClick={() => setWaTemplate(prev => `${prev}${prev && !prev.endsWith('\n') && !prev.endsWith(' ') ? ' ' : ''}${token}`)}
+                                        className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono text-[10px]"
+                                    >
+                                        {token}
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Isi Template Pesan</label>
+                                    <textarea
+                                        rows={8}
+                                        value={waTemplate}
+                                        onChange={e => setWaTemplate(e.target.value)}
+                                        className="w-full border border-slate-300 rounded-lg p-2 text-[11px] font-mono text-slate-900 focus:ring-1 focus:ring-emerald-500 outline-none"
+                                        placeholder="Tulis pesan jadwal ujian WA..."
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                                        Pratinjau Pesan ({firstPendaftar.namaLengkap})
+                                    </label>
+                                    <div className="w-full h-[148px] overflow-y-auto whitespace-pre-wrap break-words bg-emerald-50/40 border border-emerald-200 rounded-lg p-2 text-[11px] text-slate-800">
+                                        {buildExamWaMessageFor(firstPendaftar)}
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     )}
                 </div>
@@ -927,7 +1224,12 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
                                 qrCodeUrl={qrCodeMap[pendaftar.id] || ''}
                                 tanggalUjian={tanggalUjian}
                                 ruangUjian={ruangUjian}
+                                showTataTertib={showTataTertib}
+                                tataTertibTitle={tataTertibTitle}
                                 rulesList={rulesList}
+                                showVerifikasi={showVerifikasi}
+                                verifikasiTitle={verifikasiTitle}
+                                verifikasiItems={activeVerifikasiItems}
                                 titimangsaText={titimangsaText}
                                 footerText={footerText}
                                 colorMode={colorMode}

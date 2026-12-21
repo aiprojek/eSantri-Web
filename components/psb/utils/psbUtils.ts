@@ -1038,18 +1038,81 @@ export const generatePsbExamScheduleMessage = (
         tanggalUjian?: string;
         ruangUjian?: string;
         catatan?: string;
+        customTemplate?: string;
+        materiItems?: Array<{ label: string }>;
+        rulesList?: string[];
     }
 ): string => {
     const jenjang = settings.jenjang.find(j => j.id === pendaftar.jenjangId)?.nama || '-';
     const noReg = getPsbRegistrationNumber(pendaftar, jenjang);
-    const dateStr = options?.tanggalUjian 
-        ? new Date(options.tanggalUjian).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+    const dateStr = options?.tanggalUjian
+        ? (() => {
+              const isoMatch = options.tanggalUjian.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+              const parsed = isoMatch
+                  ? new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]))
+                  : new Date(options.tanggalUjian);
+              if (Number.isNaN(parsed.getTime())) return options.tanggalUjian;
+              return parsed.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+          })()
         : 'Sesuai jadwal yang tertera di kartu ujian';
     const roomStr = options?.ruangUjian || 'Posko Panitia PSB';
+    const namaPonpes = settings.namaPonpes || 'Pondok Pesantren';
+    const tahunAjaran = String(settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear());
+    const jalur = pendaftar.jalurPendaftaran || 'Reguler';
+    const namaWali = pendaftar.namaWali || pendaftar.namaAyah || pendaftar.namaIbu || '-';
+    const materiLines =
+        options?.materiItems && options.materiItems.length > 0
+            ? options.materiItems
+                  .map(item => (item.label || '').trim())
+                  .filter(Boolean)
+                  .map((lbl, idx) => `  ${idx + 1}. ${lbl}`)
+                  .join('\n')
+            : [
+                  "  1. Tes Baca Al-Qur'an (Tajwid & Makhraj)",
+                  "  2. Tes Hafalan Al-Qur'an (Tahfizh)",
+                  '  3. Tes Pengetahuan Diniyah & Akademik',
+                  '  4. Wawancara Calon Santri & Wali',
+              ].join('\n');
+    const tataTertibText =
+        options?.rulesList && options.rulesList.length > 0
+            ? options.rulesList.map((r, i) => `${i + 1}. ${r}`).join('\n')
+            : '';
+    const catatanClean = (options?.catatan || '').trim();
+    const catatanBlock = catatanClean ? `_Catatan Tambahan:_ ${catatanClean}\n\n` : '';
+
+    const activeTemplate =
+        typeof options?.customTemplate === 'string' && options.customTemplate.trim().length > 0
+            ? options.customTemplate
+            : typeof settings.psbConfig?.examCardWaTemplateDefault === 'string' &&
+                settings.psbConfig.examCardWaTemplateDefault.trim().length > 0
+              ? settings.psbConfig.examCardWaTemplateDefault
+              : '';
+
+    if (activeTemplate) {
+        const vars: Record<string, string> = {
+            namaPonpes,
+            namaPonpesUpper: namaPonpes.toUpperCase(),
+            tahunAjaran,
+            noReg,
+            namaLengkap: pendaftar.namaLengkap || '-',
+            jenjang,
+            jalur,
+            tanggalUjian: dateStr,
+            ruangUjian: roomStr,
+            namaWali,
+            materiUjian: materiLines,
+            tataTertib: tataTertibText,
+            catatan: catatanClean,
+            catatanBlock,
+        };
+        return activeTemplate.replace(/\{(\w+)\}/g, (match, key) =>
+            Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
+        );
+    }
 
     return `*PEMBERITAHUAN JADWAL UJIAN SELEKSI MASUK*
-*${settings.namaPonpes?.toUpperCase()}*
-Tahun Ajaran ${settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()}
+*${namaPonpes.toUpperCase()}*
+Tahun Ajaran ${tahunAjaran}
 
 Assalamu'alaikum Warahmatullahi Wabarakatuh,
 Yth. Bapak/Ibu Wali dari Calon Santri:
@@ -1061,16 +1124,13 @@ Diberitahukan bahwa berkas pendaftaran calon santri telah terverifikasi. Berikut
 • No. Registrasi: *${noReg}*
 • Nama: *${pendaftar.namaLengkap}*
 • Jenjang Tujuan: *${jenjang}*
-• Jalur: *${pendaftar.jalurPendaftaran || 'Reguler'}*
+• Jalur: *${jalur}*
 
 🗓️ *Jadwal & Lokasi Ujian:*
 • Hari/Tanggal: *${dateStr}*
 • Lokasi/Ruang: *${roomStr}*
 • Materi Ujian:
-  1. Tes Baca Al-Qur'an (Tajwid & Makhraj)
-  2. Tes Hafalan Al-Qur'an (Tahfizh)
-  3. Tes Pengetahuan Diniyah & Akademik
-  4. Wawancara Calon Santri & Wali
+${materiLines}
 
 📁 *Kelengkapan Berkas Fisik yang Wajib Dibawa:*
 1. Fotokopi Kartu Keluarga (KK)
@@ -1080,7 +1140,7 @@ Diberitahukan bahwa berkas pendaftaran calon santri telah terverifikasi. Berikut
 5. Pas Foto 3x4 (3 Lembar)
 6. Membawa Kartu Tanda Peserta Ujian
 
-${options?.catatan ? `_Catatan Tambahan:_ ${options.catatan}\n\n` : ''}Mohon hadir 15 menit sebelum pelaksanaan dengan berpakaian rapi, sopan, dan menutup aurat.
+${catatanBlock}Mohon hadir 15 menit sebelum pelaksanaan dengan berpakaian rapi, sopan, dan menutup aurat.
 
 Wassalamu'alaikum Warahmatullahi Wabarakatuh.
 _Panitia Penerimaan Santri Baru (PSB)_

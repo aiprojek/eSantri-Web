@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { PondokSettings } from '../types';
+import { Pendaftar, PondokSettings } from '../types';
 import {
     DEFAULT_PSB_EXAM_CARD_RULES,
+    DEFAULT_PSB_EXAM_CARD_RULES_TITLE,
     DEFAULT_PSB_EXAM_CARD_VENUE,
+    DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS,
+    DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE,
+    DEFAULT_PSB_EXAM_WA_TEMPLATE,
+    DEFAULT_PSB_PRINT_WA_TEMPLATE,
     PSB_EXAM_CARD_FOOTER_CREDIT,
     extractLocalIsoDate,
     formatIndonesianDateSafe,
@@ -12,9 +17,11 @@ import {
     getPsbPrintFormDefaults,
     getTodayIsoDateLocal,
     getTomorrowIsoDateLocal,
+    normalizePsbExamCardVerifikasiItems,
     parsePsbExamCardRules,
+    renderPsbTemplatePlaceholders,
 } from '../components/psb/utils/psbExamCardUtils';
-import { parsePsbCustomDataSafe } from '../components/psb/utils/psbUtils';
+import { generatePsbExamScheduleMessage, parsePsbCustomDataSafe } from '../components/psb/utils/psbUtils';
 
 const createBaseSettings = (overrides: Partial<PondokSettings> = {}): PondokSettings =>
     ({
@@ -42,7 +49,16 @@ describe('psbExamCardUtils', () => {
                 examCardTempatDefault: 'Banyumas',
                 examCardTanggalDefault: '2026-07-15',
                 examCardColorModeDefault: 'bw',
+                examCardShowTataTertibDefault: false,
+                examCardTataTertibTitleDefault: 'Aturan Khusus Seleksi:',
                 examCardTataTertibDefault: 'Datang tepat waktu\nBawa alat tulis',
+                examCardShowVerifikasiDefault: false,
+                examCardVerifikasiTitleDefault: 'Lembar Penilaian Panitia',
+                examCardVerifikasiItemsDefault: [
+                    { label: 'Tes Wawancara Adab', scoreKey: 'wawancara' },
+                    { label: 'Tes Fisik Ringan', scoreKey: 'none' },
+                ],
+                examCardWaTemplateDefault: 'Jadwal ujian {namaLengkap} di {ruangUjian}',
             } as unknown as PondokSettings['psbConfig'],
         });
 
@@ -56,7 +72,16 @@ describe('psbExamCardUtils', () => {
         expect(defaults.tempat).toBe('Banyumas');
         expect(defaults.tanggal).toBe('2026-07-15');
         expect(defaults.colorMode).toBe('bw');
+        expect(defaults.showTataTertib).toBe(false);
+        expect(defaults.tataTertibTitle).toBe('Aturan Khusus Seleksi:');
         expect(defaults.tataTertib).toBe('Datang tepat waktu\nBawa alat tulis');
+        expect(defaults.showVerifikasi).toBe(false);
+        expect(defaults.verifikasiTitle).toBe('Lembar Penilaian Panitia');
+        expect(defaults.verifikasiItems).toEqual([
+            { label: 'Tes Wawancara Adab', scoreKey: 'wawancara' },
+            { label: 'Tes Fisik Ringan', scoreKey: 'none' },
+        ]);
+        expect(defaults.waTemplate).toBe('Jadwal ujian {namaLengkap} di {ruangUjian}');
     });
 
     it('falls back gracefully for all exam card defaults when unset', () => {
@@ -79,7 +104,13 @@ describe('psbExamCardUtils', () => {
         expect(defaults1.tempat).toBe('Diwek, Jombang');
         expect(defaults1.tanggal).toBe(getTodayIsoDateLocal(now));
         expect(defaults1.colorMode).toBe('color');
+        expect(defaults1.showTataTertib).toBe(true);
+        expect(defaults1.tataTertibTitle).toBe(DEFAULT_PSB_EXAM_CARD_RULES_TITLE);
         expect(defaults1.tataTertib).toBe(DEFAULT_PSB_EXAM_CARD_RULES);
+        expect(defaults1.showVerifikasi).toBe(true);
+        expect(defaults1.verifikasiTitle).toBe(DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE);
+        expect(defaults1.verifikasiItems).toEqual(DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS);
+        expect(defaults1.waTemplate).toBe(DEFAULT_PSB_EXAM_WA_TEMPLATE);
 
         const minimalSettings = createBaseSettings({ alamat: '' });
         const defaults2 = getPsbExamCardDefaults(minimalSettings, now);
@@ -94,6 +125,7 @@ describe('psbExamCardUtils', () => {
                 printScaleModeDefault: '85',
                 printTempatTtdDefault: 'Sumpiuh, Banyumas',
                 printColorModeDefault: 'bw',
+                printWaTemplateDefault: 'Bukti daftar {noReg} - {namaLengkap}',
             } as unknown as PondokSettings['psbConfig'],
         });
         expect(getPsbPrintFormDefaults(configured)).toEqual({
@@ -101,6 +133,7 @@ describe('psbExamCardUtils', () => {
             scaleMode: '85',
             tempatTtd: 'Sumpiuh, Banyumas',
             colorMode: 'bw',
+            waTemplate: 'Bukti daftar {noReg} - {namaLengkap}',
         });
 
         const unconfigured = createBaseSettings({ kabupatenKota: 'Purwokerto' });
@@ -109,6 +142,7 @@ describe('psbExamCardUtils', () => {
             scaleMode: 'fit_1_page',
             tempatTtd: 'Purwokerto',
             colorMode: 'color',
+            waTemplate: DEFAULT_PSB_PRINT_WA_TEMPLATE,
         });
     });
 
@@ -152,4 +186,64 @@ describe('psbExamCardUtils', () => {
         expect(footer).toContain('Tanggal Cetak:');
         expect(footer.indexOf(PSB_EXAM_CARD_FOOTER_CREDIT)).toBeLessThan(footer.indexOf('Tanggal Cetak:'));
     });
+
+    it('normalizes verifikasi items and falls back to defaults on invalid or blank lists', () => {
+        expect(normalizePsbExamCardVerifikasiItems(undefined)).toEqual(DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS);
+        expect(normalizePsbExamCardVerifikasiItems([{ label: '   ', scoreKey: 'bacaQuran' }])).toEqual(
+            DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS
+        );
+        expect(
+            normalizePsbExamCardVerifikasiItems([
+                { label: '  Tes Tahsin  ', scoreKey: 'bacaQuran' },
+                { label: 'Tes Minat', scoreKey: 'invalid_key' as unknown as 'none' },
+            ])
+        ).toEqual([
+            { label: 'Tes Tahsin', scoreKey: 'bacaQuran' },
+            { label: 'Tes Minat', scoreKey: 'none' },
+        ]);
+    });
+
+    it('renders template placeholders safely and leaves unknown keys intact', () => {
+        const result = renderPsbTemplatePlaceholders('Halo {nama}, dari {pondok}. Tetap {unknown}.', {
+            nama: 'Ahmad',
+            pondok: 'Darussalam',
+        });
+        expect(result).toBe('Halo Ahmad, dari Darussalam. Tetap {unknown}.');
+    });
+
+    it('generates exam schedule WhatsApp message using customTemplate and materi/rules lists', () => {
+        const settings = createBaseSettings({
+            jenjang: [{ id: 1, nama: 'MTs', kode: 'MTS' }] as unknown as PondokSettings['jenjang'],
+            psbConfig: {
+                tahunAjaranAktif: '2026/2027',
+            } as unknown as PondokSettings['psbConfig'],
+        });
+        const pendaftar = {
+            id: 42,
+            namaLengkap: 'Zaid Al-Harits',
+            jenjangId: 1,
+            nomorRegistrasi: 'PSB-2026-0042',
+            jalurPendaftaran: 'Tahfizh',
+            namaWali: 'Bapak Harits',
+        } as unknown as Pendaftar;
+
+        const message = generatePsbExamScheduleMessage(pendaftar, settings, {
+            tanggalUjian: '2026-08-17',
+            ruangUjian: 'Gedung A',
+            catatan: 'Bawa mushaf pribadi',
+            customTemplate:
+                '{namaPonpesUpper} | {noReg} | {namaLengkap} ({jenjang}/{jalur})\nTanggal: {tanggalUjian}\nRuang: {ruangUjian}\nMateri:\n{materiUjian}\nAturan:\n{tataTertib}\n{catatanBlock}Wali: {namaWali}',
+            materiItems: [{ label: 'Tahsin' }, { label: 'Wawancara' }],
+            rulesList: ['Hadir tepat waktu', 'Berpakaian sopan'],
+        });
+
+        expect(message).toContain('PESANTREN DARUSSALAM | PSB-2026-0042 | Zaid Al-Harits (MTs/Tahfizh)');
+        expect(message).toContain('17 Agustus 2026');
+        expect(message).toContain('Ruang: Gedung A');
+        expect(message).toContain('  1. Tahsin\n  2. Wawancara');
+        expect(message).toContain('1. Hadir tepat waktu\n2. Berpakaian sopan');
+        expect(message).toContain('_Catatan Tambahan:_ Bawa mushaf pribadi');
+        expect(message).toContain('Wali: Bapak Harits');
+    });
 });
+

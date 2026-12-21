@@ -1,4 +1,4 @@
-import { PondokSettings } from '../../../types';
+import { PondokSettings, PsbExamCardVerifikasiItem, PsbNilaiUjianScoreKey } from '../../../types';
 
 export type PsbExamCardColorMode = 'color' | 'bw';
 export type PsbExamCardPaperSize = 'A4' | 'F4' | 'A5';
@@ -17,6 +17,17 @@ export const VALID_PSB_SCALE_MODES: readonly PsbPrintScaleMode[] = [
 
 export const DEFAULT_PSB_EXAM_CARD_VENUE = 'Ruang Seleksi Posko 1';
 
+export const DEFAULT_PSB_EXAM_CARD_RULES_TITLE = 'Tata Tertib Peserta Ujian:';
+
+export const DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE = 'Lembar Verifikasi & Nilai Penguji';
+
+export const DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS: PsbExamCardVerifikasiItem[] = [
+    { label: "Tes Baca Al-Qur'an (Tahsin & Tajwid)", scoreKey: 'bacaQuran' },
+    { label: "Tes Hafalan Al-Qur'an (Tahfizh)", scoreKey: 'tahfizh' },
+    { label: 'Tes Diniyah & Pengetahuan Dasar', scoreKey: 'akademik' },
+    { label: 'Wawancara Kesiapan Santri & Wali', scoreKey: 'wawancara' },
+];
+
 export const DEFAULT_PSB_EXAM_CARD_RULES = [
     'Wajib membawa kartu peserta ujian fisik ini saat hadir di posko pesantren.',
     'Membawa fotokopi berkas fisik (KK, Akta Kelahiran, SKL/Ijazah, dan Surat Sehat).',
@@ -24,7 +35,103 @@ export const DEFAULT_PSB_EXAM_CARD_RULES = [
     'Hadir minimal 15 menit sebelum pelaksanaan ujian dimulai.',
 ].join('\n');
 
+export const DEFAULT_PSB_PRINT_WA_TEMPLATE = `*BUKTI PENDAFTARAN SANTRI BARU*
+*{namaPonpes}*
+
+Assalamu'alaikum Warahmatullahi Wabarakatuh,
+Berikut bukti data pendaftaran PSB untuk:
+
+• No. Registrasi: *{noReg}*
+• Nama Lengkap: *{namaLengkap}*
+• Jenjang: *{jenjang}* ({jalur})
+• Status: *{status}*
+• Tanggal Daftar: {tanggalDaftar}
+
+Lembar formulir fisik telah tercatat di posko penerimaan. Mohon simpan bukti nomor registrasi ini.
+Terima kasih.
+_Panitia PSB {namaPonpes}_
+
+--------------------------------------------------
+di kirim dari eSantri Web by AI Projek | aiprojek01.my.id`;
+
+export const DEFAULT_PSB_EXAM_WA_TEMPLATE = `*PEMBERITAHUAN JADWAL UJIAN SELEKSI MASUK*
+*{namaPonpesUpper}*
+Tahun Ajaran {tahunAjaran}
+
+Assalamu'alaikum Warahmatullahi Wabarakatuh,
+Yth. Bapak/Ibu Wali dari Calon Santri:
+*{namaLengkap}*
+
+Diberitahukan bahwa berkas pendaftaran calon santri telah terverifikasi. Berikut adalah rincian pelaksanaan Ujian Seleksi Masuk:
+
+📋 *Data Peserta:*
+• No. Registrasi: *{noReg}*
+• Nama: *{namaLengkap}*
+• Jenjang Tujuan: *{jenjang}*
+• Jalur: *{jalur}*
+
+🗓️ *Jadwal & Lokasi Ujian:*
+• Hari/Tanggal: *{tanggalUjian}*
+• Lokasi/Ruang: *{ruangUjian}*
+• Materi Ujian:
+{materiUjian}
+
+📁 *Kelengkapan Berkas Fisik yang Wajib Dibawa:*
+1. Fotokopi Kartu Keluarga (KK)
+2. Fotokopi Akta Kelahiran
+3. Fotokopi Ijazah / Surat Keterangan Lulus (SKL)
+4. Surat Keterangan Sehat Dokter
+5. Pas Foto 3x4 (3 Lembar)
+6. Membawa Kartu Tanda Peserta Ujian
+
+{catatanBlock}Mohon hadir 15 menit sebelum pelaksanaan dengan berpakaian rapi, sopan, dan menutup aurat.
+
+Wassalamu'alaikum Warahmatullahi Wabarakatuh.
+_Panitia PSB {namaPonpes}_
+
+--------------------------------------------------
+di kirim dari eSantri Web by AI Projek | aiprojek01.my.id`;
+
 export const PSB_EXAM_CARD_FOOTER_CREDIT = 'dicetak dari eSantri Web by AI Projek | aiprojek01.my.id';
+
+const VALID_SCORE_KEYS: readonly PsbNilaiUjianScoreKey[] = [
+    'bacaQuran',
+    'tahfizh',
+    'akademik',
+    'wawancara',
+    'none',
+];
+
+export const normalizePsbExamCardVerifikasiItems = (
+    items?: PsbExamCardVerifikasiItem[] | null
+): PsbExamCardVerifikasiItem[] => {
+    if (!Array.isArray(items) || items.length === 0) {
+        return DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS.map(item => ({ ...item }));
+    }
+    const cleaned = items
+        .filter(item => item && typeof item.label === 'string' && item.label.trim().length > 0)
+        .map(item => ({
+            label: item.label.trim(),
+            scoreKey: VALID_SCORE_KEYS.includes(item.scoreKey as PsbNilaiUjianScoreKey)
+                ? (item.scoreKey as PsbNilaiUjianScoreKey)
+                : 'none',
+        }));
+    return cleaned.length > 0
+        ? cleaned
+        : DEFAULT_PSB_EXAM_CARD_VERIFIKASI_ITEMS.map(item => ({ ...item }));
+};
+
+export const renderPsbTemplatePlaceholders = (
+    template: string,
+    vars: Record<string, string>
+): string => {
+    return String(template || '').replace(/\{(\w+)\}/g, (match, key) => {
+        if (Object.prototype.hasOwnProperty.call(vars, key)) {
+            return vars[key] ?? '';
+        }
+        return match;
+    });
+};
 
 export const getTodayIsoDateLocal = (now: Date = new Date()): string => {
     const year = now.getFullYear();
@@ -99,6 +206,7 @@ export interface PsbPrintFormDefaults {
     scaleMode: PsbPrintScaleMode;
     tempatTtd: string;
     colorMode: PsbExamCardColorMode;
+    waTemplate: string;
 }
 
 export const getPsbPrintFormDefaults = (settings: PondokSettings): PsbPrintFormDefaults => {
@@ -108,11 +216,16 @@ export const getPsbPrintFormDefaults = (settings: PondokSettings): PsbPrintFormD
         settings.kabupatenKota?.trim() ||
         settings.alamat?.split(',')[0]?.trim() ||
         'Posko Panitia';
+    const waTemplate =
+        typeof cfg?.printWaTemplateDefault === 'string' && cfg.printWaTemplateDefault.trim().length > 0
+            ? cfg.printWaTemplateDefault
+            : DEFAULT_PSB_PRINT_WA_TEMPLATE;
     return {
         paperSize: normalizeFormPaperSize(cfg?.printPaperSizeDefault),
         scaleMode: normalizePsbScaleMode(cfg?.printScaleModeDefault),
         tempatTtd,
         colorMode: cfg?.printColorModeDefault === 'bw' ? 'bw' : 'color',
+        waTemplate,
     };
 };
 
@@ -126,7 +239,13 @@ export interface PsbExamCardDefaults {
     tempat: string;
     tanggal: string;
     colorMode: PsbExamCardColorMode;
+    showTataTertib: boolean;
+    tataTertibTitle: string;
     tataTertib: string;
+    showVerifikasi: boolean;
+    verifikasiTitle: string;
+    verifikasiItems: PsbExamCardVerifikasiItem[];
+    waTemplate: string;
 }
 
 export const getPsbExamCardDefaults = (
@@ -145,10 +264,25 @@ export const getPsbExamCardDefaults = (
     const savedRuangUjian = cfg?.examCardRuangUjianDefault?.trim() || '';
     const tanggal = cfg?.examCardTanggalDefault?.trim() || getTodayIsoDateLocal(now);
     const colorMode: PsbExamCardColorMode = cfg?.examCardColorModeDefault === 'bw' ? 'bw' : 'color';
+    const showTataTertib = cfg?.examCardShowTataTertibDefault !== false;
+    const tataTertibTitle =
+        typeof cfg?.examCardTataTertibTitleDefault === 'string' && cfg.examCardTataTertibTitleDefault.trim().length > 0
+            ? cfg.examCardTataTertibTitleDefault.trim()
+            : DEFAULT_PSB_EXAM_CARD_RULES_TITLE;
     const tataTertib =
         typeof cfg?.examCardTataTertibDefault === 'string' && cfg.examCardTataTertibDefault.trim().length > 0
             ? cfg.examCardTataTertibDefault
             : DEFAULT_PSB_EXAM_CARD_RULES;
+    const showVerifikasi = cfg?.examCardShowVerifikasiDefault !== false;
+    const verifikasiTitle =
+        typeof cfg?.examCardVerifikasiTitleDefault === 'string' && cfg.examCardVerifikasiTitleDefault.trim().length > 0
+            ? cfg.examCardVerifikasiTitleDefault.trim()
+            : DEFAULT_PSB_EXAM_CARD_VERIFIKASI_TITLE;
+    const verifikasiItems = normalizePsbExamCardVerifikasiItems(cfg?.examCardVerifikasiItemsDefault);
+    const waTemplate =
+        typeof cfg?.examCardWaTemplateDefault === 'string' && cfg.examCardWaTemplateDefault.trim().length > 0
+            ? cfg.examCardWaTemplateDefault
+            : DEFAULT_PSB_EXAM_WA_TEMPLATE;
 
     return {
         paperSize: normalizeExamCardPaperSize(cfg?.examCardPaperSizeDefault),
@@ -160,7 +294,13 @@ export const getPsbExamCardDefaults = (
         tempat,
         tanggal,
         colorMode,
+        showTataTertib,
+        tataTertibTitle,
         tataTertib,
+        showVerifikasi,
+        verifikasiTitle,
+        verifikasiItems,
+        waTemplate,
     };
 };
 

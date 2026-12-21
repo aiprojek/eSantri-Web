@@ -15,6 +15,10 @@ import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { useAppContext } from '../../../AppContext';
 import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
 import { isAttachmentRefValue } from '../../../services/santriBerkasService';
+import {
+    DEFAULT_PSB_PRINT_WA_TEMPLATE,
+    renderPsbTemplatePlaceholders,
+} from '../utils/psbExamCardUtils';
 
 type PsbPrintScaleMode = 'fit_1_page' | 'auto' | '95' | '90' | '85' | '80' | '75';
 type PsbPrintColorMode = 'color' | 'bw';
@@ -866,11 +870,21 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
     const defaultScaleMode: PsbPrintScaleMode = ['fit_1_page', 'auto', '95', '90', '85', '80', '75'].includes(settings.psbConfig?.printScaleModeDefault as any)
         ? (settings.psbConfig!.printScaleModeDefault as PsbPrintScaleMode)
         : 'fit_1_page';
+    const defaultWaTemplate = useMemo(
+        () =>
+            typeof settings.psbConfig?.printWaTemplateDefault === 'string' &&
+            settings.psbConfig.printWaTemplateDefault.trim().length > 0
+                ? settings.psbConfig.printWaTemplateDefault
+                : DEFAULT_PSB_PRINT_WA_TEMPLATE,
+        [settings.psbConfig?.printWaTemplateDefault]
+    );
 
     const [paperSize, setPaperSize] = useState<'A4' | 'F4' | 'A5'>(defaultPaperSize);
     const [scaleMode, setScaleMode] = useState<PsbPrintScaleMode>(defaultScaleMode);
     const [tempatTtd, setTempatTtd] = useState<string>(defaultTempatTtd);
     const [colorMode, setColorMode] = useState<PsbPrintColorMode>(defaultColorMode);
+    const [waTemplate, setWaTemplate] = useState<string>(defaultWaTemplate);
+    const [isEditingWaTemplate, setIsEditingWaTemplate] = useState(false);
     const [isSavingDefault, setIsSavingDefault] = useState(false);
 
     useEffect(() => {
@@ -879,8 +893,9 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
             setScaleMode(defaultScaleMode);
             setTempatTtd(defaultTempatTtd);
             setColorMode(defaultColorMode);
+            setWaTemplate(defaultWaTemplate);
         }
-    }, [isOpen, defaultPaperSize, defaultScaleMode, defaultTempatTtd, defaultColorMode]);
+    }, [isOpen, defaultPaperSize, defaultScaleMode, defaultTempatTtd, defaultColorMode, defaultWaTemplate]);
 
     useEffect(() => {
         if (isOpen) {
@@ -912,11 +927,30 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                     printScaleModeDefault: scaleMode,
                     printTempatTtdDefault: tempatTtd.trim(),
                     printColorModeDefault: colorMode,
+                    printWaTemplateDefault: waTemplate.trim() || DEFAULT_PSB_PRINT_WA_TEMPLATE,
                 },
             });
-            showToast('Pengaturan ukuran kertas, zoom/skala, tempat TTD & mode warna disimpan sebagai default.', 'success');
+            showToast('Pengaturan cetak & template pesan WA formulir disimpan sebagai default.', 'success');
         } catch (err: any) {
             showToast(err?.message || 'Gagal menyimpan pengaturan default cetak formulir.', 'error');
+        } finally {
+            setIsSavingDefault(false);
+        }
+    };
+
+    const handleSaveWaTemplateOnly = async () => {
+        setIsSavingDefault(true);
+        try {
+            await onUpdateSettings({
+                ...settings,
+                psbConfig: {
+                    ...settings.psbConfig,
+                    printWaTemplateDefault: waTemplate.trim() || DEFAULT_PSB_PRINT_WA_TEMPLATE,
+                },
+            });
+            showToast('Template pesan konfirmasi WA pendaftaran disimpan sebagai default.', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan template pesan WA.', 'error');
         } finally {
             setIsSavingDefault(false);
         }
@@ -951,23 +985,27 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
         }
     };
 
-    const handleSendWa = (pendaftar: Pendaftar) => {
+    const buildWaMessageFor = (pendaftar: Pendaftar) => {
         const jenjang = settings.jenjang.find(j => j.id === pendaftar.jenjangId)?.nama || '-';
         const noReg = pendaftar.nomorRegistrasi || getPsbRegistrationNumber(pendaftar, jenjang);
+        const template = waTemplate.trim() || DEFAULT_PSB_PRINT_WA_TEMPLATE;
+        return renderPsbTemplatePlaceholders(template, {
+            namaPonpes: settings.namaPonpes || 'PONDOK PESANTREN',
+            noReg,
+            namaLengkap: pendaftar.namaLengkap || '-',
+            jenjang,
+            jalur: pendaftar.jalurPendaftaran || 'Reguler',
+            status: pendaftar.status || '-',
+            tanggalDaftar: formatIndonesianDateSafe(pendaftar.tanggalDaftar),
+            namaWali: pendaftar.namaWali || pendaftar.namaAyah || pendaftar.namaIbu || '-',
+            tahunAjaran: String(settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()),
+            gelombang: String(pendaftar.gelombang || settings.psbConfig?.activeGelombang || '1'),
+        });
+    };
+
+    const handleSendWa = (pendaftar: Pendaftar) => {
         const phone = getPendaftarPhone(pendaftar);
-        const msg =
-            `*BUKTI PENDAFTARAN SANTRI BARU*\n*${settings.namaPonpes || 'PONDOK PESANTREN'}*\n\n` +
-            `Assalamu'alaikum Warahmatullahi Wabarakatuh,\n` +
-            `Berikut bukti data pendaftaran PSB untuk:\n\n` +
-            `• No. Registrasi: *${noReg}*\n` +
-            `• Nama Lengkap: *${pendaftar.namaLengkap}*\n` +
-            `• Jenjang: *${jenjang}* (${pendaftar.jalurPendaftaran || 'Reguler'})\n` +
-            `• Status: *${pendaftar.status}*\n` +
-            `• Tanggal Daftar: ${formatIndonesianDateSafe(pendaftar.tanggalDaftar)}\n\n` +
-            `Lembar formulir fisik telah tercatat di posko penerimaan. Mohon simpan bukti nomor registrasi ini.\n` +
-            `Terima kasih.\n_Panitia PSB ${settings.namaPonpes || ''}_\n\n` +
-            `--------------------------------------------------\n` +
-            `di kirim dari eSantri Web by AI Projek | aiprojek01.my.id`;
+        const msg = buildWaMessageFor(pendaftar);
         const ok = openWhatsappChat(phone, msg);
         if (!ok) {
             showToast(
@@ -976,6 +1014,19 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
             );
         }
     };
+
+    const WA_PLACEHOLDERS = [
+        '{noReg}',
+        '{namaLengkap}',
+        '{jenjang}',
+        '{jalur}',
+        '{status}',
+        '{tanggalDaftar}',
+        '{namaWali}',
+        '{tahunAjaran}',
+        '{gelombang}',
+        '{namaPonpes}',
+    ];
 
     return createPortal(
         <div className="print-modal-target fixed inset-0 bg-black/60 z-[80] flex justify-center items-center p-2 sm:p-4 overflow-y-auto">
@@ -1029,6 +1080,18 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                         )}
 
                         <div className="flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setIsEditingWaTemplate(v => !v)}
+                                className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 border transition-colors shadow-xs ${
+                                    isEditingWaTemplate
+                                        ? 'bg-emerald-100 border-emerald-400 text-emerald-950'
+                                        : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                                }`}
+                            >
+                                <i className="bi bi-chat-square-text-fill"></i> Edit Pesan WA
+                                <i className={`bi bi-chevron-${isEditingWaTemplate ? 'up' : 'down'} text-[10px]`}></i>
+                            </button>
                             {!isBulk && (
                                 <button
                                     type="button"
@@ -1126,12 +1189,76 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
                             onClick={handleSavePrintDefaults}
                             disabled={isSavingDefault}
                             className="px-3 py-1 bg-white hover:bg-teal-100 text-teal-900 border border-teal-300 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50"
-                            title="Simpan Ukuran Kertas, Zoom, Tempat TTD dan Mode Warna ini sebagai bawaan otomatis"
+                            title="Simpan Ukuran Kertas, Zoom, Tempat TTD, Mode Warna dan Template Pesan WA ini sebagai bawaan otomatis"
                         >
                             <i className={`bi ${isSavingDefault ? 'bi-arrow-repeat animate-spin' : 'bi-bookmark-check-fill'}`}></i>
                             Set sebagai Default
                         </button>
                     </div>
+
+                    {/* Panel Editor Pesan Konfirmasi WA (Collapsible) */}
+                    {isEditingWaTemplate && (
+                        <div className="bg-white border border-emerald-200 rounded-xl p-3 space-y-2.5 shadow-2xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <span className="font-bold text-slate-800">Template Pesan Konfirmasi WA Pendaftaran</span>
+                                    <span className="ml-2 text-[11px] text-slate-500">
+                                        Ubah atau tambahkan informasi tambahan sesuai kebutuhan pondok (mis. kontak, rekening, jadwal).
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setWaTemplate(DEFAULT_PSB_PRINT_WA_TEMPLATE)}
+                                        className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1"
+                                    >
+                                        <i className="bi bi-arrow-counterclockwise"></i> Reset Standar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleSaveWaTemplateOnly}
+                                        disabled={isSavingDefault}
+                                        className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
+                                    >
+                                        <i className="bi bi-bookmark-check-fill"></i> Simpan Default WA
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[10px] font-semibold text-slate-500 mr-1">Sisipkan variabel:</span>
+                                {WA_PLACEHOLDERS.map(token => (
+                                    <button
+                                        key={token}
+                                        type="button"
+                                        onClick={() => setWaTemplate(prev => `${prev}${prev && !prev.endsWith('\n') && !prev.endsWith(' ') ? ' ' : ''}${token}`)}
+                                        className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono text-[10px]"
+                                    >
+                                        {token}
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Isi Template Pesan</label>
+                                    <textarea
+                                        rows={8}
+                                        value={waTemplate}
+                                        onChange={e => setWaTemplate(e.target.value)}
+                                        className="w-full border border-slate-300 rounded-lg p-2 text-[11px] font-mono text-slate-900 focus:ring-1 focus:ring-emerald-500 outline-none"
+                                        placeholder="Tulis pesan konfirmasi WA..."
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                                        Pratinjau Pesan ({firstPendaftar.namaLengkap})
+                                    </label>
+                                    <div className="w-full h-[148px] overflow-y-auto whitespace-pre-wrap break-words bg-emerald-50/40 border border-emerald-200 rounded-lg p-2 text-[11px] text-slate-800">
+                                        {buildWaMessageFor(firstPendaftar)}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
                 </div>
 
                 {/* Printable Document Container */}

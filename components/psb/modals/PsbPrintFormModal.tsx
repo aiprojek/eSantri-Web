@@ -621,39 +621,50 @@ const PsbApplicantFormContent: React.FC<{
             </div>
 
             {/* 8. BAGIAN VI: CATATAN SELEKSI & UJIAN */}
-            {pendaftar.nilaiUjian && (
-                <div className="mb-3.5">
-                    <h3 className={`text-xs font-bold uppercase tracking-wider ${isBw ? 'bg-slate-900' : 'bg-teal-900'} text-white px-2.5 py-1 rounded-t mb-0`}>
-                        {customDisplayEntries.length > 0 ? 'VI' : 'V'}. Hasil Ujian Masuk &amp; Seleksi (Panitia Penguji)
-                    </h3>
-                    <div className="border border-slate-400 p-2.5 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                            <span className="text-slate-600 font-medium">Tes Qur&apos;an: </span>
-                            <span className="font-bold text-slate-950">{pendaftar.nilaiUjian.bacaQuran || '-'}</span>
-                        </div>
-                        <div>
-                            <span className="text-slate-600 font-medium">Tahfidz: </span>
-                            <span className="font-bold text-slate-950">{pendaftar.nilaiUjian.tahfizh || '-'}</span>
-                        </div>
-                        <div>
-                            <span className="text-slate-600 font-medium">Akademik: </span>
-                            <span className="font-bold text-slate-950">{pendaftar.nilaiUjian.akademik || '-'}</span>
-                        </div>
-                        <div>
-                            <span className="text-slate-600 font-medium">Wawancara: </span>
-                            <span className="font-bold text-slate-950">{pendaftar.nilaiUjian.wawancara || '-'}</span>
-                        </div>
-                        <div>
-                            <span className="text-slate-600 font-medium">Rata-rata: </span>
-                            <span className={`font-black text-sm ${isBw ? 'text-slate-950' : 'text-indigo-900'}`}>{avgScore || '-'}</span>
-                        </div>
-                        <div>
-                            <span className="text-slate-600 font-medium">Rekomendasi: </span>
-                            <span className={`font-bold ${isBw ? 'text-slate-950' : 'text-teal-900'}`}>{pendaftar.nilaiUjian.rekomendasi || '-'}</span>
+            {(() => {
+                const u = pendaftar.nilaiUjian;
+                if (!u) return null;
+                const hasAnyExamScore =
+                    (u.bacaQuran !== undefined && u.bacaQuran !== null && String(u.bacaQuran).trim() !== '') ||
+                    (u.tahfizh !== undefined && u.tahfizh !== null && String(u.tahfizh).trim() !== '') ||
+                    (u.akademik !== undefined && u.akademik !== null && String(u.akademik).trim() !== '') ||
+                    (u.wawancara !== undefined && u.wawancara !== null && String(u.wawancara).trim() !== '') ||
+                    avgScore > 0;
+                if (!hasAnyExamScore) return null;
+                return (
+                    <div className="mb-3.5">
+                        <h3 className={`text-xs font-bold uppercase tracking-wider ${isBw ? 'bg-slate-900' : 'bg-teal-900'} text-white px-2.5 py-1 rounded-t mb-0`}>
+                            {customDisplayEntries.length > 0 ? 'VI' : 'V'}. Hasil Ujian Masuk &amp; Seleksi (Panitia Penguji)
+                        </h3>
+                        <div className="border border-slate-400 p-2.5 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <span className="text-slate-600 font-medium">Tes Qur&apos;an: </span>
+                                <span className="font-bold text-slate-950">{u.bacaQuran ?? '-'}</span>
+                            </div>
+                            <div>
+                                <span className="text-slate-600 font-medium">Tahfidz: </span>
+                                <span className="font-bold text-slate-950">{u.tahfizh ?? '-'}</span>
+                            </div>
+                            <div>
+                                <span className="text-slate-600 font-medium">Akademik: </span>
+                                <span className="font-bold text-slate-950">{u.akademik ?? '-'}</span>
+                            </div>
+                            <div>
+                                <span className="text-slate-600 font-medium">Wawancara: </span>
+                                <span className="font-bold text-slate-950">{u.wawancara ?? '-'}</span>
+                            </div>
+                            <div>
+                                <span className="text-slate-600 font-medium">Rata-rata: </span>
+                                <span className={`font-black text-sm ${isBw ? 'text-slate-950' : 'text-indigo-900'}`}>{avgScore || '-'}</span>
+                            </div>
+                            <div>
+                                <span className="text-slate-600 font-medium">Rekomendasi: </span>
+                                <span className={`font-bold ${isBw ? 'text-slate-950' : 'text-teal-900'}`}>{u.rekomendasi || '-'}</span>
+                            </div>
                         </div>
                     </div>
-                </div>
-            )}
+                );
+            })()}
 
             {/* 9. LEMBAR TANDA TANGAN & PENGESAHAN LAPANGAN */}
             <div className="mt-4 pt-2.5 border-t border-slate-400">

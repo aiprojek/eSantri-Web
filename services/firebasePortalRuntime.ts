@@ -152,7 +152,6 @@ export const submitPortalPsbRegistration = async ({
             catatanBerkas: 'Pendaftaran Online via Portal Publik'
         },
         nilaiUjian: {
-            rekomendasi: 'Dipertimbangkan',
             ruangUjian: 'Posko PSB',
             catatanUjian: 'Pendaftaran online via portal publik (menunggu jadwal seleksi)',
         },

@@ -137,9 +137,9 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             akademik: '',
             wawancara: '',
             totalSkor: '',
-            rekomendasi: 'Direkomendasikan',
+            rekomendasi: '',
             penguji: '',
-            ruangUjian: 'Ruang Seleksi Posko 1',
+            ruangUjian: '',
             tanggalUjian: '',
             catatanUjian: ''
         }
@@ -229,9 +229,9 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                         akademik: healed.nilaiUjian.akademik ?? '',
                         wawancara: healed.nilaiUjian.wawancara ?? '',
                         totalSkor: healed.nilaiUjian.totalSkor ?? '',
-                        rekomendasi: healed.nilaiUjian.rekomendasi || 'Direkomendasikan',
+                        rekomendasi: healed.nilaiUjian.rekomendasi || '',
                         penguji: healed.nilaiUjian.penguji || '',
-                        ruangUjian: healed.nilaiUjian.ruangUjian || 'Ruang Seleksi Posko 1',
+                        ruangUjian: healed.nilaiUjian.ruangUjian || '',
                         tanggalUjian: extractLocalIsoDate(healed.nilaiUjian.tanggalUjian),
                         catatanUjian: healed.nilaiUjian.catatanUjian || ''
                     } : {
@@ -240,9 +240,9 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                         akademik: '',
                         wawancara: '',
                         totalSkor: '',
-                        rekomendasi: 'Direkomendasikan',
+                        rekomendasi: '',
                         penguji: '',
-                        ruangUjian: 'Ruang Seleksi Posko 1',
+                        ruangUjian: '',
                         tanggalUjian: '',
                         catatanUjian: ''
                     },
@@ -332,9 +332,9 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                         akademik: '',
                         wawancara: '',
                         totalSkor: '',
-                        rekomendasi: 'Direkomendasikan',
+                        rekomendasi: '',
                         penguji: '',
-                        ruangUjian: 'Ruang Seleksi Posko 1',
+                        ruangUjian: '',
                         tanggalUjian: '',
                         catatanUjian: ''
                     }
@@ -634,13 +634,23 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             tahfizh: rawNilai.tahfizh !== '' && rawNilai.tahfizh !== undefined ? Number(rawNilai.tahfizh) : undefined,
             akademik: rawNilai.akademik !== '' && rawNilai.akademik !== undefined ? Number(rawNilai.akademik) : undefined,
             wawancara: rawNilai.wawancara !== '' && rawNilai.wawancara !== undefined ? Number(rawNilai.wawancara) : undefined,
-            rekomendasi: rawNilai.rekomendasi || 'Direkomendasikan',
+            rekomendasi: rawNilai.rekomendasi || undefined,
             penguji: rawNilai.penguji || '',
-            ruangUjian: rawNilai.ruangUjian || 'Ruang Seleksi Posko 1',
+            ruangUjian: rawNilai.ruangUjian || '',
             tanggalUjian: rawNilai.tanggalUjian || '',
             catatanUjian: rawNilai.catatanUjian || ''
         };
         parsedNilai.totalSkor = calculatePsbAverageScore(parsedNilai);
+        const hasAnyNilai =
+            parsedNilai.bacaQuran !== undefined ||
+            parsedNilai.tahfizh !== undefined ||
+            parsedNilai.akademik !== undefined ||
+            parsedNilai.wawancara !== undefined ||
+            Boolean(parsedNilai.rekomendasi) ||
+            Boolean(parsedNilai.penguji?.trim()) ||
+            Boolean(parsedNilai.ruangUjian?.trim()) ||
+            Boolean(parsedNilai.tanggalUjian?.trim()) ||
+            Boolean(parsedNilai.catatanUjian?.trim());
 
         const parsedBerkas: PsbBerkasFisik = {
             kk: !!formData.berkasFisik?.kk,
@@ -660,7 +670,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             teleponIbu: normalizePhoneLocal(formData.teleponIbu),
             nomorHpWali: normalizePhoneLocal(formData.nomorHpWali),
             berkasFisik: parsedBerkas,
-            nilaiUjian: parsedNilai,
+            nilaiUjian: hasAnyNilai ? parsedNilai : undefined,
             // Reconstruct nested Alamat object
             alamat: {
                 detail: formData.alamat,
@@ -1446,10 +1456,11 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                     <div>
                                         <label className="block mb-1 text-xs font-semibold text-gray-700">Rekomendasi Dewan Penguji</label>
                                         <select
-                                            value={formData.nilaiUjian?.rekomendasi || 'Direkomendasikan'}
+                                            value={formData.nilaiUjian?.rekomendasi || ''}
                                             onChange={e => handleChange('nilaiUjian', { ...formData.nilaiUjian, rekomendasi: e.target.value })}
                                             className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-semibold"
                                         >
+                                            <option value="">-- Belum Dinilai --</option>
                                             <option value="Sangat Direkomendasikan">Sangat Direkomendasikan</option>
                                             <option value="Direkomendasikan">Direkomendasikan</option>
                                             <option value="Dipertimbangkan">Dipertimbangkan (Cadangan)</option>

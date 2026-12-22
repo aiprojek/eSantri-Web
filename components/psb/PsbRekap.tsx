@@ -1291,7 +1291,8 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 if (pendaftar.jalurPendaftaran) psbMetaParts.push(`Jalur: ${pendaftar.jalurPendaftaran}`);
                 if (berkasDone.length > 0) psbMetaParts.push(`Berkas Posko: ${berkasDone.length}/5 (${berkasDone.join(', ')})`);
                 if (avgUjian > 0) {
-                    psbMetaParts.push(`Skor Ujian PSB: **${avgUjian}** (${pendaftar.nilaiUjian?.rekomendasi || 'Direkomendasikan'})`);
+                    const rek = pendaftar.nilaiUjian?.rekomendasi ? ` (${pendaftar.nilaiUjian.rekomendasi})` : '';
+                    psbMetaParts.push(`Skor Ujian PSB: **${avgUjian}**${rek}`);
                 }
                 if (pendaftar.nilaiUjian?.catatanUjian) {
                     psbMetaParts.push(`Catatan Penguji: ${pendaftar.nilaiUjian.catatanUjian}`);

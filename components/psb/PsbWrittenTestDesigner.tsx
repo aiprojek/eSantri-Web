@@ -18,6 +18,8 @@ import {
     createDefaultWrittenTestTemplate,
     getAutoTextDir,
 } from './utils/psbWrittenTestUtils';
+import { PsbWrittenTestPrintModal } from './modals/PsbWrittenTestPrintModal';
+import { PsbWrittenTestPointsModal } from './modals/PsbWrittenTestPointsModal';
 
 const DESIGN_STYLES: { id: PsbDesignStyle; label: string; swatch: string; desc: string }[] = [
     { id: 'classic', label: 'Classic', swatch: 'bg-[#1B4D3E] border-[#D4AF37]', desc: 'Klasik islami hijau-emas' },
@@ -90,6 +92,8 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
         [draftTemplates, activeTemplateId]
     );
     const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+    const [isPrintOpen, setIsPrintOpen] = useState(false);
+    const [isPointsModalOpen, setIsPointsModalOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
     const providerMeta = getPsbCloudProviderMeta(config.backendProvider);
@@ -262,6 +266,15 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
         setPreviewHtml(html);
     };
 
+    const handleOpenPrint = () => {
+        if (!activeTemplate) return;
+        if (activeTemplate.questions.length === 0) {
+            showToast('Tambahkan minimal 1 soal terlebih dahulu sebelum mencetak lembar tes.', 'error');
+            return;
+        }
+        setIsPrintOpen(true);
+    };
+
     if (!activeTemplate) return null;
 
     const totalPoints = activeTemplate.questions.reduce((acc, q) => acc + Math.max(0, Number(q.points) || 0), 0);
@@ -319,6 +332,13 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                         className="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold flex items-center gap-1.5"
                     >
                         <i className="bi bi-eye-fill"></i> Pratinjau HTML
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleOpenPrint}
+                        className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs"
+                    >
+                        <i className="bi bi-printer-fill"></i> Cetak Soal
                     </button>
                     <button
                         type="button"
@@ -516,9 +536,27 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                             <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">
                                 Isian manual: {essayCount}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-bold">
+                            <span
+                                className={`px-2 py-0.5 rounded-full border font-bold ${
+                                    activeTemplate.questions.length > 0 && totalPoints === 100
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        : activeTemplate.questions.length > 0
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                            >
                                 Total: {totalPoints} poin
                             </span>
+                            {activeTemplate.questions.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setIsPointsModalOpen(true)}
+                                    className="px-2.5 py-0.5 rounded-full bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold flex items-center gap-1 transition"
+                                    title="Hitung dan sarankan pembagian poin otomatis ke total 100"
+                                >
+                                    <i className="bi bi-calculator"></i> Atur Bobot ke 100
+                                </button>
+                            )}
                         </div>
                         <div className="flex flex-wrap gap-2">
                             <button
@@ -774,6 +812,24 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                     </div>
                 </div>
             )}
+
+            <PsbWrittenTestPrintModal
+                isOpen={isPrintOpen}
+                onClose={() => setIsPrintOpen(false)}
+                template={activeTemplate}
+                settings={settings}
+                currentYear={currentYear}
+            />
+
+            <PsbWrittenTestPointsModal
+                isOpen={isPointsModalOpen}
+                onClose={() => setIsPointsModalOpen(false)}
+                questions={activeTemplate.questions}
+                onApply={(updatedQuestions, actualTotal) => {
+                    updateActive({ questions: updatedQuestions }, true);
+                    showToast(`Poin soal berhasil diatur ke total ${actualTotal} poin. Anda tetap bisa mengubah tiap soal secara manual.`, 'success');
+                }}
+            />
         </div>
     );
 };

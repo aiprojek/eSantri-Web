@@ -868,3 +868,455 @@ async function submitWrittenTest(fromTimer) {
 </body>
 </html>`;
 }
+
+export type WrittenTestPrintMode = 'participant' | 'answer_key';
+
+export interface PrintableMcOption {
+    letter: string;
+    text: string;
+    dir: 'rtl' | 'ltr';
+    hasArabic: boolean;
+    isCorrect?: boolean;
+}
+
+export interface PrintableMatchingLeftItem {
+    index: number;
+    id: string;
+    text: string;
+    dir: 'rtl' | 'ltr';
+    hasArabic: boolean;
+    correctLetter?: string;
+}
+
+export interface PrintableMatchingRightChoice {
+    letter: string;
+    text: string;
+    dir: 'rtl' | 'ltr';
+    hasArabic: boolean;
+}
+
+export interface PrintableWrittenTestQuestion {
+    number: number;
+    id: string;
+    type: PsbWrittenTestQuestion['type'];
+    prompt: string;
+    points: number;
+    promptDir: 'rtl' | 'ltr';
+    promptHasArabic: boolean;
+    options?: PrintableMcOption[];
+    correctLetter?: string;
+    matchingLeft?: PrintableMatchingLeftItem[];
+    matchingRight?: PrintableMatchingRightChoice[];
+    essayKeyNote?: string;
+}
+
+export interface WrittenTestPrintableModel {
+    mode: WrittenTestPrintMode;
+    seed: number;
+    packetCode: string;
+    totalPoints: number;
+    autoCount: number;
+    essayCount: number;
+    hasAnyArabic: boolean;
+    questions: PrintableWrittenTestQuestion[];
+}
+
+export interface BuildPrintableModelOptions {
+    mode?: WrittenTestPrintMode;
+    seed?: number;
+    shuffleQuestions?: boolean;
+    shuffleOptions?: boolean;
+}
+
+function createSeededRng(seed: number): () => number {
+    let state = (Math.floor(Math.abs(seed)) || 1) >>> 0;
+    return () => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function seededShuffle<T>(items: T[], rng: () => number): T[] {
+    const arr = [...items];
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+export function getChoiceLetter(index: number): string {
+    if (index < 26) return String.fromCharCode(65 + index);
+    return String.fromCharCode(65 + Math.floor(index / 26) - 1) + String.fromCharCode(65 + (index % 26));
+}
+
+export function formatWrittenTestPacketCode(seed: number): string {
+    const normalized = Math.floor(Math.abs(seed)) % 9000 + 1000;
+    return `PKT-${normalized}`;
+}
+
+export function buildWrittenTestPrintableModel(
+    template: PsbWrittenTestTemplate,
+    options: BuildPrintableModelOptions = {}
+): WrittenTestPrintableModel {
+    const mode: WrittenTestPrintMode = options.mode === 'answer_key' ? 'answer_key' : 'participant';
+    const seed = Number.isFinite(options.seed) ? Math.floor(Math.abs(options.seed as number)) || 1001 : 1001;
+    const shouldShuffleQuestions = Boolean(options.shuffleQuestions);
+    const shouldShuffleOptions = Boolean(options.shuffleOptions);
+    const rng = createSeededRng(seed);
+
+    const sourceQuestions = template.questions || [];
+    const orderedQuestions = shouldShuffleQuestions ? seededShuffle(sourceQuestions, rng) : [...sourceQuestions];
+
+    let totalPoints = 0;
+    let autoCount = 0;
+    let essayCount = 0;
+    let hasAnyArabic = containsArabicText(template.name) || containsArabicText(template.instructions);
+
+    const questions: PrintableWrittenTestQuestion[] = orderedQuestions.map((q, idx) => {
+        const pts = Math.max(0, Number(q.points) || 0);
+        totalPoints += pts;
+        if (q.type === 'essay') essayCount += 1;
+        else autoCount += 1;
+
+        const promptText = String(q.prompt || '');
+        const promptHasArabic = containsArabicText(promptText);
+        if (promptHasArabic) hasAnyArabic = true;
+
+        const base: PrintableWrittenTestQuestion = {
+            number: idx + 1,
+            id: q.id,
+            type: q.type,
+            prompt: promptText,
+            points: pts,
+            promptDir: getAutoTextDir(promptText),
+            promptHasArabic,
+        };
+
+        if (q.type === 'multiple_choice') {
+            const rawOptions = (q.options || []).map((text, optIdx) => ({
+                text: String(text || ''),
+                originalIndex: optIdx,
+            }));
+            const arranged = shouldShuffleOptions ? seededShuffle(rawOptions, rng) : rawOptions;
+            const keyIdx = typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : 0;
+
+            let correctLetter: string | undefined;
+            const optionsOut: PrintableMcOption[] = arranged.map((item, arrangedIdx) => {
+                const letter = getChoiceLetter(arrangedIdx);
+                const optHasArabic = containsArabicText(item.text);
+                if (optHasArabic) hasAnyArabic = true;
+                const isKey = item.originalIndex === keyIdx;
+                if (isKey && mode === 'answer_key') {
+                    correctLetter = letter;
+                }
+                const entry: PrintableMcOption = {
+                    letter,
+                    text: item.text,
+                    dir: getAutoTextDir(item.text),
+                    hasArabic: optHasArabic,
+                };
+                if (mode === 'answer_key') {
+                    entry.isCorrect = isKey;
+                }
+                return entry;
+            });
+
+            base.options = optionsOut;
+            if (mode === 'answer_key' && correctLetter) {
+                base.correctLetter = correctLetter;
+            }
+            return base;
+        }
+
+        if (q.type === 'matching') {
+            const pairs = q.matchingPairs || [];
+            // Always shuffle the right column deterministically so offline sheets never align 1-A, 2-B, 3-C.
+            // If a shuffle still lands identically on lists of length >= 2, rotate by 1 slot deterministically.
+            const indexedRights = pairs.map((p, i) => ({
+                pairId: p.id,
+                text: String(p.right || ''),
+                origIdx: i,
+            }));
+            let shuffledRights = seededShuffle(indexedRights, rng);
+            if (
+                shuffledRights.length >= 2 &&
+                shuffledRights.every((item, i) => item.origIdx === i)
+            ) {
+                shuffledRights = [...shuffledRights.slice(1), shuffledRights[0]];
+            }
+
+            const letterByPairId = new Map<string, string>();
+            const matchingRight: PrintableMatchingRightChoice[] = shuffledRights.map((item, rIdx) => {
+                const letter = getChoiceLetter(rIdx);
+                letterByPairId.set(item.pairId, letter);
+                const rightHasArabic = containsArabicText(item.text);
+                if (rightHasArabic) hasAnyArabic = true;
+                return {
+                    letter,
+                    text: item.text,
+                    dir: getAutoTextDir(item.text),
+                    hasArabic: rightHasArabic,
+                };
+            });
+
+            const matchingLeft: PrintableMatchingLeftItem[] = pairs.map((p, lIdx) => {
+                const leftText = String(p.left || '');
+                const leftHasArabic = containsArabicText(leftText);
+                if (leftHasArabic) hasAnyArabic = true;
+                const entry: PrintableMatchingLeftItem = {
+                    index: lIdx + 1,
+                    id: p.id,
+                    text: leftText,
+                    dir: getAutoTextDir(leftText),
+                    hasArabic: leftHasArabic,
+                };
+                if (mode === 'answer_key') {
+                    entry.correctLetter = letterByPairId.get(p.id) || '';
+                }
+                return entry;
+            });
+
+            base.matchingLeft = matchingLeft;
+            base.matchingRight = matchingRight;
+            return base;
+        }
+
+        // Essay question
+        if (mode === 'answer_key' && q.essayKeyNote) {
+            if (containsArabicText(q.essayKeyNote)) hasAnyArabic = true;
+            base.essayKeyNote = q.essayKeyNote;
+        }
+        return base;
+    });
+
+    return {
+        mode,
+        seed,
+        packetCode: formatWrittenTestPacketCode(seed),
+        totalPoints,
+        autoCount,
+        essayCount,
+        hasAnyArabic,
+        questions,
+    };
+}
+
+export type PointDistributionMode = 'ratio' | 'percentage' | 'equal';
+
+export interface TypeWeightMap {
+    multiple_choice: number;
+    matching: number;
+    essay: number;
+}
+
+export const DEFAULT_QUESTION_TYPE_RATIOS: TypeWeightMap = {
+    multiple_choice: 1,
+    matching: 2,
+    essay: 3,
+};
+
+export interface DistributePointsOptions {
+    targetTotal: number;
+    mode: PointDistributionMode;
+    ratios?: TypeWeightMap;
+    percentages?: TypeWeightMap;
+}
+
+export interface CategoryPointsSummary {
+    type: PsbWrittenTestQuestion['type'];
+    count: number;
+    minPoints: number;
+    maxPoints: number;
+    subtotal: number;
+}
+
+export interface DistributePointsResult {
+    targetTotal: number;
+    actualTotal: number;
+    pointsByQuestionId: Record<string, number>;
+    questions: PsbWrittenTestQuestion[];
+    summary: CategoryPointsSummary[];
+}
+
+function allocateIntegerLargestRemainder(rawShares: number[], total: number, minEach: number): number[] {
+    const n = rawShares.length;
+    if (n === 0) return [];
+    const safeTotal = Math.max(minEach * n, Math.round(total));
+    const sumWeights = rawShares.reduce((acc, w) => acc + Math.max(0, w), 0);
+    const effectiveWeights = sumWeights > 0 ? rawShares.map((w) => Math.max(0, w)) : rawShares.map(() => 1);
+    const effSum = effectiveWeights.reduce((acc, w) => acc + w, 0);
+
+    // Reserve minimum per item first so every question stays >= minEach cleanly.
+    const remainingBudget = safeTotal - minEach * n;
+    if (remainingBudget <= 0) {
+        return rawShares.map(() => minEach);
+    }
+
+    const exactExtras = effectiveWeights.map((w) => (w / effSum) * remainingBudget);
+    const floorExtras = exactExtras.map((v) => Math.floor(v));
+    let leftover = remainingBudget - floorExtras.reduce((acc, v) => acc + v, 0);
+
+    const ranked = exactExtras
+        .map((val, idx) => ({ idx, frac: val - floorExtras[idx], weight: effectiveWeights[idx] }))
+        .sort((a, b) => {
+            if (b.frac !== a.frac) return b.frac - a.frac;
+            if (b.weight !== a.weight) return b.weight - a.weight;
+            return a.idx - b.idx;
+        });
+
+    for (let i = 0; i < leftover; i++) {
+        floorExtras[ranked[i % n].idx] += 1;
+    }
+
+    return floorExtras.map((extra) => extra + minEach);
+}
+
+export function getSuggestedTypePercentages(
+    questions: PsbWrittenTestQuestion[],
+    ratios: TypeWeightMap = DEFAULT_QUESTION_TYPE_RATIOS
+): TypeWeightMap {
+    const counts: TypeWeightMap = { multiple_choice: 0, matching: 0, essay: 0 };
+    for (const q of questions) {
+        counts[q.type] = (counts[q.type] || 0) + 1;
+    }
+    const presentTypes = (['multiple_choice', 'matching', 'essay'] as const).filter((t) => counts[t] > 0);
+    if (presentTypes.length === 0) {
+        return { multiple_choice: 50, matching: 20, essay: 30 };
+    }
+    const rawWeights = presentTypes.map((t) => counts[t] * Math.max(0.1, Number(ratios[t]) || 1));
+    const allocated = allocateIntegerLargestRemainder(rawWeights, 100, 1);
+    const result: TypeWeightMap = { multiple_choice: 0, matching: 0, essay: 0 };
+    presentTypes.forEach((t, idx) => {
+        result[t] = allocated[idx];
+    });
+    return result;
+}
+
+export function distributeWrittenTestPoints(
+    questions: PsbWrittenTestQuestion[],
+    options: DistributePointsOptions
+): DistributePointsResult {
+    const safeTarget = Math.max(1, Math.round(Number(options.targetTotal) || 100));
+    if (questions.length === 0) {
+        return {
+            targetTotal: safeTarget,
+            actualTotal: 0,
+            pointsByQuestionId: {},
+            questions: [],
+            summary: [],
+        };
+    }
+
+    const ratios: TypeWeightMap = options.ratios || DEFAULT_QUESTION_TYPE_RATIOS;
+    const percentages: TypeWeightMap = options.percentages || getSuggestedTypePercentages(questions, ratios);
+    const minEach = safeTarget >= questions.length ? 1 : 0;
+
+    let allocated: number[];
+
+    if (options.mode === 'equal') {
+        allocated = allocateIntegerLargestRemainder(questions.map(() => 1), safeTarget, minEach);
+    } else if (options.mode === 'percentage') {
+        const typesOrder: PsbWrittenTestQuestion['type'][] = ['multiple_choice', 'matching', 'essay'];
+        const presentTypes = typesOrder.filter((t) => questions.some((q) => q.type === t));
+        const countByType = (t: PsbWrittenTestQuestion['type']) => questions.filter((q) => q.type === t).length;
+        const typeWeights = presentTypes.map((t) => Math.max(0, Number(percentages[t]) || 0));
+        const minPerType = presentTypes.map((t) => countByType(t) * minEach);
+
+        const sumTypeWeights = typeWeights.reduce((a, b) => a + b, 0);
+        const effTypeWeights = sumTypeWeights > 0 ? typeWeights : presentTypes.map((t) => countByType(t));
+        const effSum = effTypeWeights.reduce((a, b) => a + b, 0);
+
+        // Allocate from the full targetTotal first so exact percentages like 50/20/30 stay exact (50/20/30).
+        const exactBudgets = effTypeWeights.map((w) => (w / effSum) * safeTarget);
+        const budgets = exactBudgets.map((v) => Math.floor(v));
+        let budgetRem = safeTarget - budgets.reduce((a, b) => a + b, 0);
+        const rankedTypes = exactBudgets
+            .map((v, idx) => ({ idx, frac: v - budgets[idx] }))
+            .sort((a, b) => (b.frac !== a.frac ? b.frac - a.frac : a.idx - b.idx));
+        for (let i = 0; i < budgetRem; i++) {
+            budgets[rankedTypes[i % presentTypes.length].idx] += 1;
+        }
+
+        // Enforce minPerType by borrowing from categories with surplus above their minimum.
+        let deficit = 0;
+        for (let i = 0; i < presentTypes.length; i++) {
+            if (budgets[i] < minPerType[i]) {
+                deficit += minPerType[i] - budgets[i];
+                budgets[i] = minPerType[i];
+            }
+        }
+        while (deficit > 0) {
+            let bestIdx = -1;
+            let maxSurplus = 0;
+            for (let i = 0; i < presentTypes.length; i++) {
+                const surplus = budgets[i] - minPerType[i];
+                if (surplus > maxSurplus) {
+                    maxSurplus = surplus;
+                    bestIdx = i;
+                }
+            }
+            if (bestIdx === -1) break;
+            budgets[bestIdx] -= 1;
+            deficit -= 1;
+        }
+
+        const budgetByType = new Map<PsbWrittenTestQuestion['type'], number>();
+        presentTypes.forEach((t, idx) => {
+            budgetByType.set(t, budgets[idx]);
+        });
+
+        const pointsMap = new Map<string, number>();
+        for (const t of presentTypes) {
+            const group = questions.filter((q) => q.type === t);
+            const groupAlloc = allocateIntegerLargestRemainder(
+                group.map(() => 1),
+                budgetByType.get(t) || 0,
+                minEach
+            );
+            group.forEach((q, idx) => pointsMap.set(q.id, groupAlloc[idx]));
+        }
+        allocated = questions.map((q) => pointsMap.get(q.id) ?? minEach);
+    } else {
+        // 'ratio' mode
+        const rawWeights = questions.map((q) => Math.max(0.1, Number(ratios[q.type]) || 1));
+        allocated = allocateIntegerLargestRemainder(rawWeights, safeTarget, minEach);
+    }
+
+    const pointsByQuestionId: Record<string, number> = {};
+    const updatedQuestions = questions.map((q, idx) => {
+        const pts = allocated[idx];
+        pointsByQuestionId[q.id] = pts;
+        return { ...q, points: pts };
+    });
+
+    const typesOrder: PsbWrittenTestQuestion['type'][] = ['multiple_choice', 'matching', 'essay'];
+    const summary: CategoryPointsSummary[] = typesOrder
+        .map((type) => {
+            const group = updatedQuestions.filter((q) => q.type === type);
+            if (group.length === 0) return null;
+            const ptsList = group.map((q) => q.points);
+            return {
+                type,
+                count: group.length,
+                minPoints: Math.min(...ptsList),
+                maxPoints: Math.max(...ptsList),
+                subtotal: ptsList.reduce((acc, v) => acc + v, 0),
+            };
+        })
+        .filter((item): item is CategoryPointsSummary => item !== null);
+
+    const actualTotal = updatedQuestions.reduce((acc, q) => acc + q.points, 0);
+
+    return {
+        targetTotal: safeTarget,
+        actualTotal,
+        pointsByQuestionId,
+        questions: updatedQuestions,
+        summary,
+    };
+}
+
+

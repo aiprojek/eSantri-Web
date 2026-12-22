@@ -3,9 +3,12 @@ import type { Pendaftar, PondokSettings, PsbConfig, PsbWrittenTestTemplate } fro
 import {
     PSB_WRITTEN_TEST_RECORD_TYPE,
     PSB_WRITTEN_TEST_SHEET_NAME,
+    buildWrittenTestPrintableModel,
     buildWrittenTestStandaloneHtml,
     containsArabicText,
+    distributeWrittenTestPoints,
     getAutoTextDir,
+    getSuggestedTypePercentages,
     gradeWrittenTestSubmission,
     isWrittenTestSubmissionRow,
     matchWrittenTestToPendaftar,
@@ -200,5 +203,150 @@ describe('psbWrittenTestUtils', () => {
         expect(getAutoTextDir('Rukun Islam ada lima')).toBe('ltr');
         expect(getAutoTextDir('مَا هُوَ أَرْكَانُ الإِسْلَامِ؟')).toBe('rtl');
         expect(getAutoTextDir('Terjemahkan kalimat berikut ke bahasa Indonesia: كِتَابٌ')).toBe('ltr');
+    });
+
+    it('builds offline printable models without leaking answer keys in participant mode and matches keys by seed', () => {
+        const participant = buildWrittenTestPrintableModel(sampleTemplate, {
+            mode: 'participant',
+            seed: 4242,
+            shuffleQuestions: true,
+            shuffleOptions: true,
+        });
+        const keySheet = buildWrittenTestPrintableModel(sampleTemplate, {
+            mode: 'answer_key',
+            seed: 4242,
+            shuffleQuestions: true,
+            shuffleOptions: true,
+        });
+
+        expect(participant.packetCode).toBe(keySheet.packetCode);
+        expect(participant.totalPoints).toBe(100);
+        expect(participant.autoCount).toBe(2);
+        expect(participant.essayCount).toBe(1);
+
+        // Question order must match between participant & key sheets for the same seed
+        expect(participant.questions.map((q) => q.id)).toEqual(keySheet.questions.map((q) => q.id));
+
+        const pSerialized = JSON.stringify(participant);
+        expect(pSerialized).not.toContain('SECRET_RUBRIC_NIAT_IKHLAS_TAWADHU');
+        expect(pSerialized).not.toContain('isCorrect');
+        expect(pSerialized).not.toContain('correctLetter');
+        expect(pSerialized).not.toContain('essayKeyNote');
+
+        // MC key letter must point to "Lima" at the exact shuffled position
+        const keyMc = keySheet.questions.find((q) => q.id === 'q_pg1')!;
+        const pMc = participant.questions.find((q) => q.id === 'q_pg1')!;
+        expect(pMc.options?.map((o) => o.text)).toEqual(keyMc.options?.map((o) => o.text));
+        const chosenOpt = keyMc.options?.find((o) => o.letter === keyMc.correctLetter);
+        expect(chosenOpt?.text).toBe('Lima');
+        expect(chosenOpt?.isCorrect).toBe(true);
+
+        // Matching right column must be shuffled (not 1-A, 2-B, 3-C) and key must match right choice text
+        const pMatch = participant.questions.find((q) => q.id === 'q_match1')!;
+        const keyMatch = keySheet.questions.find((q) => q.id === 'q_match1')!;
+        expect(pMatch.matchingRight?.map((r) => r.text)).toEqual(keyMatch.matchingRight?.map((r) => r.text));
+        const notIdentityOrder = pMatch.matchingRight?.some(
+            (r, idx) => r.text !== sampleTemplate.questions[1].matchingPairs![idx].right
+        );
+        expect(notIdentityOrder).toBe(true);
+        const quranLeft = keyMatch.matchingLeft!.find((l) => l.text === 'Al-Quran')!;
+        const quranRight = keyMatch.matchingRight!.find((r) => r.letter === quranLeft.correctLetter)!;
+        expect(quranRight.text).toBe('Nabi Muhammad SAW');
+
+        // Essay rubric note is only included in answer_key mode
+        const keyEssay = keySheet.questions.find((q) => q.id === 'q_essay1')!;
+        expect(keyEssay.essayKeyNote).toBe('SECRET_RUBRIC_NIAT_IKHLAS_TAWADHU');
+
+        // Arabic RTL flag detection for offline print
+        const arabicTemplate: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            questions: [
+                {
+                    id: 'q_ar',
+                    type: 'multiple_choice',
+                    prompt: 'مَا هُوَ أَرْكَانُ الإِسْلَامِ؟',
+                    points: 10,
+                    options: ['خَمْسَةٌ', 'سِتَّةٌ'],
+                    correctOptionIndex: 0,
+                },
+            ],
+        };
+        const arModel = buildWrittenTestPrintableModel(arabicTemplate, { mode: 'participant', seed: 100 });
+        expect(arModel.hasAnyArabic).toBe(true);
+        expect(arModel.questions[0].promptDir).toBe('rtl');
+        expect(arModel.questions[0].promptHasArabic).toBe(true);
+        expect(arModel.questions[0].options?.[0].dir).toBe('rtl');
+    });
+
+    it('distributes question points exactly to target total across ratio, percentage, and equal modes', () => {
+        const manyQuestions: PsbWrittenTestTemplate['questions'] = [
+            ...Array.from({ length: 5 }, (_, i) => ({
+                id: `pg_${i}`,
+                type: 'multiple_choice' as const,
+                prompt: `PG ${i + 1}`,
+                points: 1,
+                options: ['A', 'B'],
+                correctOptionIndex: 0,
+            })),
+            ...Array.from({ length: 2 }, (_, i) => ({
+                id: `m_${i}`,
+                type: 'matching' as const,
+                prompt: `Match ${i + 1}`,
+                points: 1,
+                matchingPairs: [{ id: 'p1', left: 'L', right: 'R' }],
+            })),
+            ...Array.from({ length: 2 }, (_, i) => ({
+                id: `e_${i}`,
+                type: 'essay' as const,
+                prompt: `Essay ${i + 1}`,
+                points: 1,
+            })),
+        ];
+
+        // Ratio mode (1 : 2 : 3) -> exact sum 100 and essay > matching > mc
+        const byRatio = distributeWrittenTestPoints(manyQuestions, {
+            targetTotal: 100,
+            mode: 'ratio',
+            ratios: { multiple_choice: 1, matching: 2, essay: 3 },
+        });
+        expect(byRatio.actualTotal).toBe(100);
+        expect(byRatio.questions.reduce((acc, q) => acc + q.points, 0)).toBe(100);
+        const pgPts = byRatio.pointsByQuestionId['pg_0'];
+        const matchPts = byRatio.pointsByQuestionId['m_0'];
+        const essayPts = byRatio.pointsByQuestionId['e_0'];
+        expect(pgPts).toBeGreaterThanOrEqual(1);
+        expect(matchPts).toBeGreaterThan(pgPts);
+        expect(essayPts).toBeGreaterThan(matchPts);
+
+        // Percentage mode (50 / 20 / 30) -> exact subtotals 50, 20, 30
+        const byPct = distributeWrittenTestPoints(manyQuestions, {
+            targetTotal: 100,
+            mode: 'percentage',
+            percentages: { multiple_choice: 50, matching: 20, essay: 30 },
+        });
+        expect(byPct.actualTotal).toBe(100);
+        expect(byPct.summary.find((s) => s.type === 'multiple_choice')?.subtotal).toBe(50);
+        expect(byPct.summary.find((s) => s.type === 'matching')?.subtotal).toBe(20);
+        expect(byPct.summary.find((s) => s.type === 'essay')?.subtotal).toBe(30);
+
+        // Percentage normalization when sum != 100
+        const nonHundred = distributeWrittenTestPoints(manyQuestions, {
+            targetTotal: 100,
+            mode: 'percentage',
+            percentages: { multiple_choice: 100, matching: 40, essay: 60 },
+        });
+        expect(nonHundred.actualTotal).toBe(100);
+        expect(nonHundred.summary.find((s) => s.type === 'multiple_choice')?.subtotal).toBe(50);
+
+        // Equal mode with indivisible total (100 / 9 -> 11s and 12s summing exactly to 100)
+        const byEqual = distributeWrittenTestPoints(manyQuestions, { targetTotal: 100, mode: 'equal' });
+        expect(byEqual.actualTotal).toBe(100);
+        expect(byEqual.questions.every((q) => q.points === 11 || q.points === 12)).toBe(true);
+
+        // Suggested percentages sum to 100 and ignore absent types
+        const onlyPgEssay = manyQuestions.filter((q) => q.type !== 'matching');
+        const suggested = getSuggestedTypePercentages(onlyPgEssay);
+        expect(suggested.matching).toBe(0);
+        expect(suggested.multiple_choice + suggested.matching + suggested.essay).toBe(100);
     });
 });

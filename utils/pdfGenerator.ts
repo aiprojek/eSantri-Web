@@ -907,6 +907,27 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
                 break-after: auto !important;
             }
 
+            /* PSB Offline Written Test Print Sheet */
+            #psb-written-test-print-sheet {
+                display: block !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                box-shadow: none !important;
+                border: none !important;
+                background: white !important;
+                overflow: visible !important;
+            }
+            .wt-print-question {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+            }
+            .wt-print-arabic {
+                font-family: 'Amiri', 'Traditional Arabic', 'Scheherazade New', serif !important;
+                line-height: 1.95 !important;
+            }
+
             /* Universal and complete shadow & filter removal for clean vector print */
             *, *::before, *::after,
             .rounded-lg, .rounded-xl, .rounded-2xl,

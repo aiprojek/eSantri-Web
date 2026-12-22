@@ -348,6 +348,8 @@ export const psbPanduan: PanduanSectionData = {
                                 <li><strong>5 Gaya Desain &amp; Opsi Ujian:</strong> Tersedia tema <em>Classic, Modern, Bold, Dark,</em> dan <em>Ceria</em>, plus opsi <strong>timer pengerjaan</strong> (otomatis kirim saat waktu habis) serta <strong>acak soal/pilihan</strong>.</li>
                                 <li><strong>Identitas Peserta Fleksibel:</strong> Meminta <strong>No. Registrasi PSB</strong> (disarankan) dengan fallback pencocokan otomatis lewat <em>Nama Lengkap + Tanggal Lahir (<code>dd/mm/yyyy</code>) / No. WA</em>.</li>
                                 <li><strong>Kunci Jawaban Aman:</strong> Kunci benar &amp; rubrik koreksi isian hanya tersimpan di aplikasi admin dan <strong>tidak pernah disertakan</strong> ke file HTML peserta.</li>
+                                <li><strong>Cetak Soal (Tes Luring):</strong> Tersedia tombol <em>Cetak Soal</em> (A4/F4) dengan kop resmi, kotak identitas tulis tangan, garis jawab isian, dukungan RTL/font Arab otomatis, kode paket acak, serta opsi terpisah <em>Kunci Jawaban (Khusus Penguji)</em>.</li>
+                                <li><strong>Atur Bobot Poin ke 100:</strong> Gunakan tombol <em>Atur Bobot ke 100</em> di daftar soal untuk membagi poin otomatis (rasio jenis, persentase kategori, atau bagi rata) dengan total tepat bulat. Poin tiap soal tetap bebas diubah manual.</li>
                             </ul>
                         </div>
                         <div className="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-1.5">

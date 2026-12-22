@@ -1,0 +1,679 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { PondokSettings, PsbWrittenTestTemplate } from '../../../types';
+import { printToPdfNative } from '../../../utils/pdfGenerator';
+import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
+import {
+    buildWrittenTestPrintableModel,
+    containsArabicText,
+    getAutoTextDir,
+    WrittenTestPrintMode,
+} from '../utils/psbWrittenTestUtils';
+
+interface PsbWrittenTestPrintModalProps {
+    isOpen: boolean;
+    onClose: () => void;
+    template: PsbWrittenTestTemplate;
+    settings: PondokSettings;
+    currentYear: string;
+}
+
+const ARABIC_FONT_HREF = 'https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&display=swap';
+const ARABIC_PRINT_CLASS = "wt-print-arabic font-['Amiri','Traditional_Arabic','Scheherazade_New',serif] leading-loose";
+
+export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> = ({
+    isOpen,
+    onClose,
+    template,
+    settings,
+    currentYear,
+}) => {
+    const [printMode, setPrintMode] = useState<WrittenTestPrintMode>('participant');
+    const [paperSize, setPaperSize] = useState<'A4' | 'F4'>('A4');
+    const [mobileView, setMobileView] = useState<'config' | 'preview'>('preview');
+    const [showKop, setShowKop] = useState<boolean>(true);
+    const [showIdentityBox, setShowIdentityBox] = useState<boolean>(true);
+    const [showInstructions, setShowInstructions] = useState<boolean>(true);
+    const [showPoints, setShowPoints] = useState<boolean>(true);
+    const [showExaminerSign, setShowExaminerSign] = useState<boolean>(true);
+    const [essayLines, setEssayLines] = useState<number>(5);
+    const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(Boolean(template.shuffleQuestions));
+    const [shuffleOptions, setShuffleOptions] = useState<boolean>(Boolean(template.shuffleOptions));
+    const [seed, setSeed] = useState<number>(() => {
+        const hash = (template.id || 'psb').split('').reduce((acc, ch) => acc + ch.charCodeAt(0) * 17, 137);
+        return (hash % 8999) + 1000;
+    });
+    const [customSubtitle, setCustomSubtitle] = useState<string>('');
+
+    useEffect(() => {
+        if (!isOpen) return;
+        setShuffleQuestions(Boolean(template.shuffleQuestions));
+        setShuffleOptions(Boolean(template.shuffleOptions));
+        const hash = (template.id || 'psb').split('').reduce((acc, ch) => acc + ch.charCodeAt(0) * 17, 137);
+        setSeed((hash % 8999) + 1000);
+        setPrintMode('participant');
+    }, [isOpen, template.id]);
+
+    const model = useMemo(
+        () =>
+            buildWrittenTestPrintableModel(template, {
+                mode: printMode,
+                seed,
+                shuffleQuestions,
+                shuffleOptions,
+            }),
+        [template, printMode, seed, shuffleQuestions, shuffleOptions]
+    );
+
+    if (!isOpen) return null;
+
+    const kopIdentityItems = getKopIdentityLines(settings);
+    const kopContactItems = getKopContactItems(settings);
+    const jenjangName = template.targetJenjangId
+        ? settings.jenjang.find((j) => j.id === template.targetJenjangId)?.nama || ''
+        : 'Semua Jenjang';
+    const yearLabel = template.tahunAjaranAktif || currentYear || '';
+    const isAnswerKey = printMode === 'answer_key';
+    const paperMaxWidthClass = paperSize === 'F4' ? 'max-w-[21.5cm]' : 'max-w-[21cm]';
+    const instructionsText = (template.instructions || '').trim();
+    const instructionsHasArabic = containsArabicText(instructionsText);
+    const instructionsDir = getAutoTextDir(instructionsText);
+
+    const handleReshuffleSeed = () => {
+        const nextSeed = Math.floor(Math.random() * 8999) + 1000;
+        setSeed(nextSeed === seed ? nextSeed + 1 : nextSeed);
+    };
+
+    const handlePrint = () => {
+        const safeName = (template.name || 'Tes_Tertulis_PSB').replace(/[/\\?%*:|"<>]/g, '_');
+        const modeTag = isAnswerKey ? 'Kunci_Jawaban' : 'Lembar_Soal';
+        printToPdfNative(
+            'psb-written-test-print-sheet',
+            `${modeTag}_${safeName}_${model.packetCode}`,
+            {
+                paperSize,
+                orientation: 'portrait',
+                margin: { top: 1.2, right: 1.2, bottom: 1.2, left: 1.2 },
+            }
+        );
+    };
+
+    return createPortal(
+        <div className="fixed inset-0 z-[120] bg-slate-900/75 backdrop-blur-sm flex flex-col overflow-hidden">
+            {model.hasAnyArabic && <link rel="stylesheet" href={ARABIC_FONT_HREF} />}
+
+            {/* Top Bar */}
+            <div className="bg-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-slate-800">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-teal-600/90 flex items-center justify-center shrink-0">
+                        <i className="bi bi-printer-fill text-white text-sm"></i>
+                    </div>
+                    <div className="min-w-0">
+                        <div className="font-bold text-sm truncate">Cetak Lembar Tes Luring — {template.name}</div>
+                        <div className="text-[11px] text-slate-300 truncate">
+                            {isAnswerKey ? 'Mode: Kunci Jawaban (Khusus Penguji)' : 'Mode: Lembar Soal Peserta (Kunci Tersembunyi)'} · {paperSize} · {model.packetCode}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <div className="flex lg:hidden bg-slate-800 rounded-lg p-0.5 text-[11px] font-bold">
+                        <button
+                            type="button"
+                            onClick={() => setMobileView('config')}
+                            className={`px-2.5 py-1 rounded-md ${mobileView === 'config' ? 'bg-teal-600 text-white' : 'text-slate-300'}`}
+                        >
+                            Opsi
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setMobileView('preview')}
+                            className={`px-2.5 py-1 rounded-md ${mobileView === 'preview' ? 'bg-teal-600 text-white' : 'text-slate-300'}`}
+                        >
+                            Pratinjau
+                        </button>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={handlePrint}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                    >
+                        <i className="bi bi-printer-fill"></i> Cetak / Simpan PDF
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+                    >
+                        Tutup
+                    </button>
+                </div>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 flex min-h-0 overflow-hidden">
+                {/* Sidebar Config */}
+                <aside
+                    className={`${
+                        mobileView === 'config' ? 'flex' : 'hidden'
+                    } lg:flex flex-col w-full lg:w-80 shrink-0 bg-white border-r border-slate-200 overflow-y-auto p-4 space-y-4`}
+                >
+                    {/* Print Mode */}
+                    <div className="space-y-2">
+                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+                            Jenis Cetakan
+                        </label>
+                        <div className="grid grid-cols-1 gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setPrintMode('participant')}
+                                className={`p-2.5 rounded-xl border text-left transition flex items-start gap-2.5 ${
+                                    !isAnswerKey
+                                        ? 'border-teal-600 bg-teal-50 ring-1 ring-teal-500'
+                                        : 'border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                                <i className={`bi bi-file-earmark-text-fill text-base mt-0.5 ${!isAnswerKey ? 'text-teal-700' : 'text-slate-400'}`}></i>
+                                <div>
+                                    <div className="text-xs font-bold text-slate-900">Lembar Soal Peserta</div>
+                                    <div className="text-[10px] text-slate-500 leading-snug">
+                                        Aman dibagikan. Tanpa kunci benar &amp; tanpa catatan rubrik isian.
+                                    </div>
+                                </div>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setPrintMode('answer_key')}
+                                className={`p-2.5 rounded-xl border text-left transition flex items-start gap-2.5 ${
+                                    isAnswerKey
+                                        ? 'border-amber-600 bg-amber-50 ring-1 ring-amber-500'
+                                        : 'border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                                <i className={`bi bi-key-fill text-base mt-0.5 ${isAnswerKey ? 'text-amber-700' : 'text-slate-400'}`}></i>
+                                <div>
+                                    <div className="text-xs font-bold text-slate-900">Kunci Jawaban (Penguji)</div>
+                                    <div className="text-[10px] text-slate-500 leading-snug">
+                                        Menampilkan kunci PG, pasangan menjodohkan &amp; rubrik isian sesuai kode paket.
+                                    </div>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Paper & Essay Lines */}
+                    <div className="grid grid-cols-2 gap-3">
+                        <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">Ukuran Kertas</label>
+                            <select
+                                value={paperSize}
+                                onChange={(e) => setPaperSize(e.target.value as 'A4' | 'F4')}
+                                className="w-full border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-semibold bg-white"
+                            >
+                                <option value="A4">A4 (21 × 29,7 cm)</option>
+                                <option value="F4">F4 (21,5 × 33 cm)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">Baris Jawab Isian</label>
+                            <select
+                                value={essayLines}
+                                onChange={(e) => setEssayLines(Number(e.target.value) || 5)}
+                                className="w-full border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-semibold bg-white"
+                            >
+                                <option value={3}>3 baris</option>
+                                <option value={5}>5 baris</option>
+                                <option value={7}>7 baris</option>
+                                <option value={9}>9 baris</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Subjudul / Keterangan Tambahan (Opsional)</label>
+                        <input
+                            type="text"
+                            value={customSubtitle}
+                            onChange={(e) => setCustomSubtitle(e.target.value)}
+                            placeholder="Contoh: Gelombang 1 · Ruang Aula Utama"
+                            className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
+                        />
+                    </div>
+
+                    {/* Display Toggles */}
+                    <div className="space-y-2 border-t border-slate-100 pt-3">
+                        <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">Tampilan Lembar</div>
+                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input type="checkbox" checked={showKop} onChange={(e) => setShowKop(e.target.checked)} className="rounded accent-teal-600" />
+                            Tampilkan kop resmi pesantren
+                        </label>
+                        {!isAnswerKey && (
+                            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                                <input type="checkbox" checked={showIdentityBox} onChange={(e) => setShowIdentityBox(e.target.checked)} className="rounded accent-teal-600" />
+                                Kolom identitas tulis tangan
+                            </label>
+                        )}
+                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input type="checkbox" checked={showInstructions} onChange={(e) => setShowInstructions(e.target.checked)} className="rounded accent-teal-600" />
+                            Petunjuk pengerjaan &amp; durasi
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input type="checkbox" checked={showPoints} onChange={(e) => setShowPoints(e.target.checked)} className="rounded accent-teal-600" />
+                            Tampilkan bobot poin per soal
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input type="checkbox" checked={showExaminerSign} onChange={(e) => setShowExaminerSign(e.target.checked)} className="rounded accent-teal-600" />
+                            Kolom paraf pengawas / korektor
+                        </label>
+                    </div>
+
+                    {/* Shuffle & Packet Code */}
+                    <div className="space-y-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-700">Pengacakan Paket</span>
+                            <span className="px-2 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px] font-bold text-slate-800">
+                                {model.packetCode}
+                            </span>
+                        </div>
+                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={shuffleQuestions}
+                                onChange={(e) => setShuffleQuestions(e.target.checked)}
+                                className="rounded accent-teal-600"
+                            />
+                            Acak urutan soal
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={shuffleOptions}
+                                onChange={(e) => setShuffleOptions(e.target.checked)}
+                                className="rounded accent-teal-600"
+                            />
+                            Acak urutan pilihan ganda
+                        </label>
+                        <button
+                            type="button"
+                            onClick={handleReshuffleSeed}
+                            className="w-full py-1.5 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-slate-700 flex items-center justify-center gap-1.5"
+                        >
+                            <i className="bi bi-shuffle"></i> Acak Ulang Kode Paket
+                        </button>
+                        <p className="text-[10px] text-slate-500 leading-relaxed">
+                            Sisi kanan soal <em>Menjodohkan</em> selalu diacak otomatis. Pastikan mencetak <strong>Kunci Jawaban</strong> dengan kode paket yang sama agar huruf jawaban persis cocok.
+                        </p>
+                    </div>
+
+                    {model.hasAnyArabic && (
+                        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 flex items-start gap-2">
+                            <i className="bi bi-translate text-emerald-700 mt-0.5"></i>
+                            <span>Teks Arab terdeteksi. Arah RTL dan font serif Arab (<em>Amiri</em>) aktif otomatis saat pratinjau &amp; cetak.</span>
+                        </div>
+                    )}
+                </aside>
+
+                {/* Preview Canvas */}
+                <main
+                    className={`${
+                        mobileView === 'preview' ? 'flex' : 'hidden'
+                    } lg:flex flex-1 bg-slate-200/80 overflow-y-auto p-3 sm:p-6 justify-center items-start`}
+                >
+                    <div
+                        id="psb-written-test-print-sheet"
+                        className={`w-full ${paperMaxWidthClass} bg-white text-black shadow-lg rounded-sm p-6 sm:p-8 print:shadow-none print:p-0`}
+                        style={{ color: '#000000' }}
+                    >
+                        {/* Official Header / Kop */}
+                        {showKop && (
+                            <div className="mb-3">
+                                <div className="flex items-center justify-between gap-3">
+                                    <div className="w-14 h-14 flex items-center justify-center shrink-0">
+                                        {settings.logoYayasanUrl && (
+                                            <img
+                                                src={settings.logoYayasanUrl}
+                                                alt="Logo Yayasan"
+                                                className="max-h-full max-w-full object-contain"
+                                                referrerPolicy="no-referrer"
+                                            />
+                                        )}
+                                    </div>
+                                    <div className="text-center flex-1">
+                                        {settings.namaYayasan && (
+                                            <div className="text-[10px] font-bold uppercase tracking-wide leading-tight">
+                                                {settings.namaYayasan}
+                                            </div>
+                                        )}
+                                        <div className="text-lg font-extrabold leading-tight">
+                                            {settings.namaPonpes || 'Pondok Pesantren'}
+                                        </div>
+                                        {kopIdentityItems.length > 0 && (
+                                            <div className="text-[10px] font-semibold leading-snug">
+                                                {kopIdentityItems.join(' | ')}
+                                            </div>
+                                        )}
+                                        {settings.alamat && (
+                                            <div className="text-[10px] leading-snug">{settings.alamat}</div>
+                                        )}
+                                        {kopContactItems.length > 0 && (
+                                            <div className="text-[10px] leading-snug">{kopContactItems.join(' | ')}</div>
+                                        )}
+                                    </div>
+                                    <div className="w-14 h-14 flex items-center justify-center shrink-0">
+                                        {settings.logoPonpesUrl && (
+                                            <img
+                                                src={settings.logoPonpesUrl}
+                                                alt="Logo Ponpes"
+                                                className="max-h-full max-w-full object-contain"
+                                                referrerPolicy="no-referrer"
+                                            />
+                                        )}
+                                    </div>
+                                </div>
+                                <div className="border-t-2 border-black mt-2 pt-0.5 border-b border-black"></div>
+                            </div>
+                        )}
+
+                        {/* Document Title */}
+                        <div className="text-center mb-3 space-y-0.5">
+                            {isAnswerKey && (
+                                <div className="inline-block px-2.5 py-0.5 border border-black text-[10px] font-black uppercase tracking-widest mb-1">
+                                    KUNCI JAWABAN &amp; RUBRIK — KHUSUS PENGUJI
+                                </div>
+                            )}
+                            <h1 className="text-base font-black uppercase tracking-wide leading-snug">
+                                {isAnswerKey ? `KUNCI: ${template.name}` : template.name}
+                            </h1>
+                            <div className="text-[11px] font-semibold text-black flex flex-wrap justify-center gap-x-2 gap-y-0.5">
+                                <span>Jenjang: {jenjangName}</span>
+                                {yearLabel && <span>· Tahun Ajaran: {yearLabel}</span>}
+                                <span>· Kode: {model.packetCode}</span>
+                            </div>
+                            {customSubtitle.trim() && (
+                                <div className="text-[11px] font-medium">{customSubtitle.trim()}</div>
+                            )}
+                        </div>
+
+                        {/* Participant Identity Box (Only on participant sheet) */}
+                        {!isAnswerKey && showIdentityBox && (
+                            <table className="w-full border-collapse border border-black text-[11px] mb-3">
+                                <tbody>
+                                    <tr>
+                                        <td className="border border-black px-2 py-1.5 font-semibold w-[22%]">No. Registrasi PSB</td>
+                                        <td className="border border-black px-2 py-1.5 w-[44%]">:</td>
+                                        <td className="border border-black px-2 py-1.5 font-semibold w-[14%]">Ruang / Meja</td>
+                                        <td className="border border-black px-2 py-1.5 w-[20%]">:</td>
+                                    </tr>
+                                    <tr>
+                                        <td className="border border-black px-2 py-1.5 font-semibold">Nama Lengkap</td>
+                                        <td className="border border-black px-2 py-1.5">:</td>
+                                        <td className="border border-black px-2 py-1.5 font-semibold" rowSpan={2} style={{ verticalAlign: 'top' }}>
+                                            Skor / Nilai
+                                        </td>
+                                        <td className="border border-black px-2 py-1.5 text-center font-bold" rowSpan={2} style={{ verticalAlign: 'bottom' }}>
+                                            <span className="text-[9px] font-normal">........ / {model.totalPoints}</span>
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td className="border border-black px-2 py-1.5 font-semibold">Tanggal Lahir / No. WA</td>
+                                        <td className="border border-black px-2 py-1.5 text-[10px]">
+                                            : ____ / ____ / ________ &nbsp;·&nbsp; WA:
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        )}
+
+                        {/* Instructions & Summary */}
+                        {showInstructions && (
+                            <div className="border border-black px-3 py-2 text-[10.5px] mb-4 space-y-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2 font-bold border-b border-black/30 pb-1">
+                                    <span>PETUNJUK PENGERJAAN</span>
+                                    <span>
+                                        Jumlah: {model.questions.length} soal · Total: {model.totalPoints} poin
+                                        {template.durationMinutes && template.durationMinutes > 0
+                                            ? ` · Waktu: ${template.durationMinutes} menit`
+                                            : ''}
+                                    </span>
+                                </div>
+                                {instructionsText ? (
+                                    <p
+                                        dir={instructionsDir}
+                                        className={`leading-relaxed whitespace-pre-line ${
+                                            instructionsHasArabic ? `${ARABIC_PRINT_CLASS} text-[13px]` : ''
+                                        } ${instructionsDir === 'rtl' ? 'text-right' : ''}`}
+                                    >
+                                        {instructionsText}
+                                    </p>
+                                ) : (
+                                    <p className="leading-relaxed">
+                                        Berdoalah sebelum mengerjakan. Jawablah seluruh pertanyaan dengan jelas dan jujur.
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Answer Key Summary Strip (Only in Answer Key Mode) */}
+                        {isAnswerKey && model.questions.some((q) => q.type === 'multiple_choice') && (
+                            <div className="border border-black px-3 py-2 mb-4 text-[11px]">
+                                <div className="font-bold uppercase text-[10px] mb-1.5 tracking-wide">
+                                    Ringkasan Kunci Pilihan Ganda ({model.packetCode})
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    {model.questions
+                                        .filter((q) => q.type === 'multiple_choice')
+                                        .map((q) => (
+                                            <span
+                                                key={q.id}
+                                                className="inline-flex items-center gap-1 border border-black px-2 py-0.5 font-mono text-[10.5px]"
+                                            >
+                                                <strong>{q.number}.</strong> {q.correctLetter || '-'}
+                                            </span>
+                                        ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Questions List */}
+                        <div className="space-y-4">
+                            {model.questions.map((q) => (
+                                <section
+                                    key={q.id}
+                                    className="wt-print-question border-b border-dashed border-black/35 pb-3.5 last:border-b-0"
+                                >
+                                    <div className="flex items-start gap-2 mb-1.5">
+                                        <span className="font-bold text-[12px] min-w-[20px] shrink-0 pt-0.5">
+                                            {q.number}.
+                                        </span>
+                                        <div className="flex-1 min-w-0">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div
+                                                    dir={q.promptDir}
+                                                    className={`flex-1 whitespace-pre-line font-semibold leading-relaxed ${
+                                                        q.promptHasArabic ? `${ARABIC_PRINT_CLASS} text-[15px]` : 'text-[12px]'
+                                                    } ${q.promptDir === 'rtl' ? 'text-right' : ''}`}
+                                                >
+                                                    {q.prompt || '(Pertanyaan belum diisi)'}
+                                                </div>
+                                                {showPoints && (
+                                                    <span className="text-[10px] font-semibold border border-black/50 px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
+                                                        {q.points} poin
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {/* Multiple Choice */}
+                                            {q.type === 'multiple_choice' && q.options && (
+                                                <div className="mt-2 space-y-1.5 pl-0.5">
+                                                    {q.options.map((opt) => {
+                                                        const markedCorrect = isAnswerKey && opt.isCorrect;
+                                                        return (
+                                                            <div
+                                                                key={opt.letter}
+                                                                className={`flex items-start gap-2 px-1.5 py-0.5 rounded-sm ${
+                                                                    markedCorrect ? 'border border-black font-bold bg-slate-100' : ''
+                                                                }`}
+                                                            >
+                                                                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full border border-black text-[10px] font-bold shrink-0 mt-0.5">
+                                                                    {opt.letter}
+                                                                </span>
+                                                                <span
+                                                                    dir={opt.dir}
+                                                                    className={`flex-1 leading-relaxed ${
+                                                                        opt.hasArabic ? `${ARABIC_PRINT_CLASS} text-[14px]` : 'text-[11.5px]'
+                                                                    } ${opt.dir === 'rtl' ? 'text-right' : ''}`}
+                                                                >
+                                                                    {opt.text || '-'}
+                                                                </span>
+                                                                {markedCorrect && (
+                                                                    <span className="text-[9.5px] font-black uppercase tracking-wide shrink-0 pt-0.5">
+                                                                        ✓ BENAR
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+
+                                            {/* Matching */}
+                                            {q.type === 'matching' && q.matchingLeft && q.matchingRight && (
+                                                <div className="mt-2">
+                                                    {!isAnswerKey && (
+                                                        <div className="text-[10px] italic mb-1">
+                                                            Tuliskan huruf pasangan yang sesuai dari kolom kanan ke dalam kotak [ &nbsp; ].
+                                                        </div>
+                                                    )}
+                                                    <table className="w-full border-collapse border border-black text-[11px]">
+                                                        <thead>
+                                                            <tr>
+                                                                <th className="border border-black px-2 py-1 text-left w-[43%]">Pernyataan (Kiri)</th>
+                                                                <th className="border border-black px-1 py-1 text-center w-[12%]">
+                                                                    {isAnswerKey ? 'Kunci' : 'Jawab'}
+                                                                </th>
+                                                                <th className="border border-black px-2 py-1 text-left w-[45%]">Pilihan Pasangan (Kanan)</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {Array.from({
+                                                                length: Math.max(q.matchingLeft.length, q.matchingRight.length),
+                                                            }).map((_, rowIdx) => {
+                                                                const left = q.matchingLeft?.[rowIdx];
+                                                                const right = q.matchingRight?.[rowIdx];
+                                                                return (
+                                                                    <tr key={rowIdx}>
+                                                                        <td className="border border-black px-2 py-1.5 align-top">
+                                                                            {left ? (
+                                                                                <div className="flex items-start gap-1.5">
+                                                                                    <span className="font-bold shrink-0">{left.index}.</span>
+                                                                                    <span
+                                                                                        dir={left.dir}
+                                                                                        className={`flex-1 ${
+                                                                                            left.hasArabic ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : ''
+                                                                                        } ${left.dir === 'rtl' ? 'text-right' : ''}`}
+                                                                                    >
+                                                                                        {left.text || '-'}
+                                                                                    </span>
+                                                                                </div>
+                                                                            ) : null}
+                                                                        </td>
+                                                                        <td className="border border-black px-1 py-1.5 text-center align-middle font-bold">
+                                                                            {left ? (
+                                                                                isAnswerKey ? (
+                                                                                    <span className="inline-block border border-black px-2 py-0.5 text-[11px]">
+                                                                                        {left.correctLetter || '-'}
+                                                                                    </span>
+                                                                                ) : (
+                                                                                    <span className="inline-block w-7 h-6 border border-black align-middle"></span>
+                                                                                )
+                                                                            ) : null}
+                                                                        </td>
+                                                                        <td className="border border-black px-2 py-1.5 align-top">
+                                                                            {right ? (
+                                                                                <div className="flex items-start gap-1.5">
+                                                                                    <span className="font-bold shrink-0">{right.letter}.</span>
+                                                                                    <span
+                                                                                        dir={right.dir}
+                                                                                        className={`flex-1 ${
+                                                                                            right.hasArabic ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : ''
+                                                                                        } ${right.dir === 'rtl' ? 'text-right' : ''}`}
+                                                                                    >
+                                                                                        {right.text || '-'}
+                                                                                    </span>
+                                                                                </div>
+                                                                            ) : null}
+                                                                        </td>
+                                                                    </tr>
+                                                                );
+                                                            })}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            )}
+
+                                            {/* Essay */}
+                                            {q.type === 'essay' && (
+                                                <div className="mt-2">
+                                                    {isAnswerKey ? (
+                                                        <div className="border border-black px-2.5 py-2 text-[11px] bg-slate-50">
+                                                            <div className="font-bold text-[10px] uppercase tracking-wide mb-0.5">
+                                                                Panduan / Rubrik Koreksi (Maks. {q.points} poin):
+                                                            </div>
+                                                            <div
+                                                                dir={getAutoTextDir(q.essayKeyNote || '')}
+                                                                className={`whitespace-pre-line leading-relaxed ${
+                                                                    containsArabicText(q.essayKeyNote) ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : ''
+                                                                } ${getAutoTextDir(q.essayKeyNote || '') === 'rtl' ? 'text-right' : ''}`}
+                                                            >
+                                                                {q.essayKeyNote?.trim() || '(Belum ada catatan rubrik koreksi untuk soal ini)'}
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-1.5 mt-1.5">
+                                                            <div className="text-[10px] font-semibold">Jawaban:</div>
+                                                            {Array.from({ length: Math.max(2, essayLines) }).map((_, lineIdx) => (
+                                                                <div
+                                                                    key={lineIdx}
+                                                                    className="border-b border-dotted border-black/75 h-5"
+                                                                ></div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </section>
+                            ))}
+                        </div>
+
+                        {/* Examiner Signature Footer */}
+                        {showExaminerSign && (
+                            <div className="mt-6 pt-3 border-t border-black/40 flex flex-wrap justify-between gap-6 text-[10.5px] wt-print-question">
+                                <div className="w-44 text-center">
+                                    <div>Pengawas Ruang,</div>
+                                    <div className="h-12"></div>
+                                    <div className="border-b border-black">( ________________________ )</div>
+                                </div>
+                                <div className="w-44 text-center">
+                                    <div>{isAnswerKey ? 'Panitia Seleksi / Penyusun,' : 'Korektor / Penguji,'}</div>
+                                    <div className="h-12"></div>
+                                    <div className="border-b border-black">( ________________________ )</div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* App Credit Footer */}
+                        <div className="mt-5 pt-2 border-t border-black/20 flex items-center justify-between text-[9px] text-slate-600">
+                            <span>dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</span>
+                            <span>
+                                {isAnswerKey ? 'Kunci Jawaban' : 'Lembar Soal Peserta'} · {model.packetCode}
+                            </span>
+                        </div>
+                    </div>
+                </main>
+            </div>
+        </div>,
+        document.body
+    );
+};

@@ -22,10 +22,11 @@ const PsbDashboard = React.lazy(() => import('./psb/PsbDashboard').then((module)
 const PsbRekap = React.lazy(() => import('./psb/PsbRekap').then((module) => ({ default: module.PsbRekap })));
 const PsbFormBuilder = React.lazy(() => import('./psb/PsbFormBuilder').then((module) => ({ default: module.PsbFormBuilder })));
 const PsbPosterMaker = React.lazy(() => import('./psb/PsbPosterMaker').then((module) => ({ default: module.PsbPosterMaker })));
+const PsbWrittenTest = React.lazy(() => import('./psb/PsbWrittenTest').then((module) => ({ default: module.PsbWrittenTest })));
 
 const PSB: React.FC = () => {
     const { settings, onSaveSettings, showToast, currentUser } = useAppContext();
-    const [activeTab, setActiveTab] = useState<'dashboard' | 'rekap' | 'form' | 'poster'>('dashboard');
+    const [activeTab, setActiveTab] = useState<'dashboard' | 'rekap' | 'form' | 'tes' | 'poster'>('dashboard');
     
     // Reactive live query ensures Firebase Realtime updates from Hub replicate to UI instantly
     const livePendaftarList = useLiveQuery(() => db.pendaftar.filter(p => !p.deleted).toArray(), []);
@@ -35,7 +36,7 @@ const PSB: React.FC = () => {
     const canWrite = currentUser?.role === 'admin' || currentUser?.permissions?.psb === 'write';
 
     useEffect(() => {
-        if (!canWrite && (activeTab === 'form' || activeTab === 'poster')) {
+        if (!canWrite && (activeTab === 'form' || activeTab === 'tes' || activeTab === 'poster')) {
             setActiveTab('dashboard');
         }
     }, [canWrite, activeTab]);
@@ -129,12 +130,14 @@ const PSB: React.FC = () => {
                     <HeaderTabs
                         value={activeTab}
                         onChange={setActiveTab}
+                        forceEqualWidth
                         tabs={[
                             { value: 'dashboard', label: 'Dashboard', icon: 'bi-speedometer2' },
                             { value: 'rekap', label: 'Rekap Pendaftar', icon: 'bi-people-fill' },
                             ...(canWrite
                                 ? [
                                       { value: 'form' as const, label: 'Desain Formulir', icon: 'bi-ui-checks' },
+                                      { value: 'tes' as const, label: 'Tes Tertulis', icon: 'bi-journal-check' },
                                       { value: 'poster' as const, label: 'Poster AI', icon: 'bi-stars' },
                                   ]
                                 : []),
@@ -146,6 +149,7 @@ const PSB: React.FC = () => {
                 {activeTab === 'dashboard' && <PsbDashboard pendaftarList={pendaftarList} config={psbConfig} settings={settings} onSaveConfig={handleSaveConfig} />}
                 {activeTab === 'rekap' && <PsbRekap pendaftarList={pendaftarList} settings={settings} onImportFromWA={handleImportFromWA} onUpdateList={fetchPendaftar} canWrite={canWrite} onSaveConfig={handleSaveConfig} />}
                 {activeTab === 'form' && canWrite && <PsbFormBuilder config={psbConfig} settings={settings} onSave={handleSaveConfig} />}
+                {activeTab === 'tes' && canWrite && <PsbWrittenTest pendaftarList={pendaftarList} config={psbConfig} settings={settings} currentYear={currentPsbYear} onSaveConfig={handleSaveConfig} />}
                 {activeTab === 'poster' && canWrite && <PsbPosterMaker config={psbConfig} onSave={handleSaveConfig} settings={settings} />}
             </Suspense>
         </div>

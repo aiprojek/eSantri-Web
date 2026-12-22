@@ -15,6 +15,7 @@ interface HeaderTabsProps<T extends TabValue> {
     value: T;
     onChange: (value: T) => void;
     className?: string;
+    forceEqualWidth?: boolean;
 }
 
 export const HeaderTabs = <T extends TabValue>({
@@ -22,12 +23,13 @@ export const HeaderTabs = <T extends TabValue>({
     value,
     onChange,
     className = '',
+    forceEqualWidth = false,
 }: HeaderTabsProps<T>) => {
     const desktopRailRef = useRef<HTMLDivElement | null>(null);
     const [isOverflowing, setIsOverflowing] = useState(false);
-    const preferScrollable = tabs.length > 4;
-    const useScrollable = preferScrollable || isOverflowing;
-    const useEqualWidth = !useScrollable;
+    const preferScrollable = !forceEqualWidth && tabs.length > 4;
+    const useScrollable = preferScrollable || (!forceEqualWidth && isOverflowing);
+    const useEqualWidth = forceEqualWidth || !useScrollable;
 
     useEffect(() => {
         const rail = desktopRailRef.current;

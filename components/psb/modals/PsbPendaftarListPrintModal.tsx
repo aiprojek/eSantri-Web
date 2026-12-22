@@ -14,6 +14,7 @@ import {
     CURRENCY_SUMMARY_COLUMNS,
     DEFAULT_PSB_PRINT_COLUMNS,
     PSB_COLUMN_PRESETS,
+    PSB_KOTA_EMPTY_KEY,
     PSB_PRINT_COLUMNS,
     PsbCustomFeeItem,
     PsbFinanceConfig,
@@ -24,6 +25,8 @@ import {
     computePendaftarFinanceSummary,
     getDefaultEnrollmentBiayaIds,
     getPendaftarColumnValue,
+    getPendaftarKotaKey,
+    getPendaftarKotaLabel,
     getPsbColumnWeight,
     getPsbCustomPrintColumns,
     getPsbFormChecklistCatalog,
@@ -84,7 +87,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     const [scopeMode, setScopeMode] = useState<PsbPrintScopeMode>(initialScopeMode);
     const [modalJenjangFilter, setModalJenjangFilter] = useState<string>('');
     const [modalStatusFilter, setModalStatusFilter] = useState<string>('');
-    const [sortBy, setSortBy] = useState<'default' | 'nama' | 'noReg' | 'jenjang'>('default');
+    const [modalKotaFilter, setModalKotaFilter] = useState<string>('');
+    const [sortBy, setSortBy] = useState<'default' | 'nama' | 'noReg' | 'jenjang' | 'kota'>('default');
 
     // Document Layout Config
     const [reportTitle, setReportTitle] = useState<string>('DAFTAR PENDAFTAR SANTRI BARU & REKAP KEUANGAN');
@@ -93,6 +97,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     const [orientationMode, setOrientationMode] = useState<'auto' | 'portrait' | 'landscape'>('auto');
     const [paperSize, setPaperSize] = useState<'A4' | 'F4'>('A4');
     const [showStatsSummary, setShowStatsSummary] = useState<boolean>(true);
+    const [showKotaSummary, setShowKotaSummary] = useState<boolean>(true);
     const [showSignatures, setShowSignatures] = useState<boolean>(true);
     const [zoomLevel, setZoomLevel] = useState<'fit' | '75' | '90' | '100'>('fit');
     const [pageBreakPerTable, setPageBreakPerTable] = useState<boolean>(true);
@@ -379,8 +384,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         };
     }, [isOpen, mobileView, orientationMode, paperSize, measurePreviewGeometry]);
 
-    // Determine source rows
-    const scopedRows = useMemo(() => {
+    // Determine base rows before kota filter so dropdown counts stay accurate
+    const preKotaRows = useMemo(() => {
         let base: Pendaftar[];
         if (scopeMode === 'selected' && selectedPendaftarList.length > 0) {
             base = [...selectedPendaftarList];
@@ -392,11 +397,46 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             base = [...filteredPendaftarList];
         }
 
-        const filtered = base.filter(p => {
+        return base.filter(p => {
             if (modalJenjangFilter && String(p.jenjangId || '') !== modalJenjangFilter) return false;
             if (modalStatusFilter && p.status !== modalStatusFilter) return false;
             return true;
         });
+    }, [scopeMode, selectedPendaftarList, acceptedPendaftarList, allPendaftarList, filteredPendaftarList, modalJenjangFilter, modalStatusFilter]);
+
+    const kotaOptions = useMemo(() => {
+        const map = new Map<string, { key: string; label: string; count: number }>();
+        for (const p of preKotaRows) {
+            const key = getPendaftarKotaKey(p);
+            const rawLabel = getPendaftarKotaLabel(p);
+            const displayLabel = rawLabel || 'Belum Diisi';
+            const existing = map.get(key);
+            if (existing) {
+                existing.count += 1;
+            } else {
+                map.set(key, { key, label: displayLabel, count: 1 });
+            }
+        }
+        return Array.from(map.values()).sort((a, b) => {
+            if (a.key === PSB_KOTA_EMPTY_KEY && b.key !== PSB_KOTA_EMPTY_KEY) return 1;
+            if (b.key === PSB_KOTA_EMPTY_KEY && a.key !== PSB_KOTA_EMPTY_KEY) return -1;
+            if (b.count !== a.count) return b.count - a.count;
+            return a.label.localeCompare(b.label, 'id');
+        });
+    }, [preKotaRows]);
+
+    const activeKotaLabel = useMemo(() => {
+        if (!modalKotaFilter) return 'Semua Kota/Kab';
+        const match = kotaOptions.find(k => k.key === modalKotaFilter);
+        if (match) return match.label;
+        return modalKotaFilter === PSB_KOTA_EMPTY_KEY ? 'Belum Diisi' : modalKotaFilter;
+    }, [modalKotaFilter, kotaOptions]);
+
+    // Determine source rows
+    const scopedRows = useMemo(() => {
+        const filtered = modalKotaFilter
+            ? preKotaRows.filter(p => getPendaftarKotaKey(p) === modalKotaFilter)
+            : [...preKotaRows];
 
         if (sortBy === 'nama') {
             filtered.sort((a, b) => (a.namaLengkap || '').localeCompare(b.namaLengkap || '', 'id'));
@@ -413,9 +453,33 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                 const cmp = ja.localeCompare(jb, 'id');
                 return cmp !== 0 ? cmp : (a.namaLengkap || '').localeCompare(b.namaLengkap || '', 'id');
             });
+        } else if (sortBy === 'kota') {
+            filtered.sort((a, b) => {
+                const ka = getPendaftarKotaLabel(a) || 'zzz';
+                const kb = getPendaftarKotaLabel(b) || 'zzz';
+                const cmp = ka.localeCompare(kb, 'id');
+                return cmp !== 0 ? cmp : (a.namaLengkap || '').localeCompare(b.namaLengkap || '', 'id');
+            });
         }
         return filtered;
-    }, [scopeMode, selectedPendaftarList, acceptedPendaftarList, allPendaftarList, filteredPendaftarList, modalJenjangFilter, modalStatusFilter, sortBy, settings.jenjang]);
+    }, [preKotaRows, modalKotaFilter, sortBy, settings.jenjang]);
+
+    const scopedKotaSummary = useMemo(() => {
+        const map = new Map<string, { key: string; label: string; count: number }>();
+        for (const p of scopedRows) {
+            const key = getPendaftarKotaKey(p);
+            const label = getPendaftarKotaLabel(p) || 'Belum Diisi';
+            const existing = map.get(key);
+            if (existing) existing.count += 1;
+            else map.set(key, { key, label, count: 1 });
+        }
+        return Array.from(map.values()).sort((a, b) => {
+            if (a.key === PSB_KOTA_EMPTY_KEY && b.key !== PSB_KOTA_EMPTY_KEY) return 1;
+            if (b.key === PSB_KOTA_EMPTY_KEY && a.key !== PSB_KOTA_EMPTY_KEY) return -1;
+            if (b.count !== a.count) return b.count - a.count;
+            return a.label.localeCompare(b.label, 'id');
+        });
+    }, [scopedRows]);
 
     const financeConfig: PsbFinanceConfig = useMemo(
         () => ({
@@ -1034,6 +1098,36 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                     <option value="nama">Nama A-Z</option>
                                                     <option value="noReg">No. Reg</option>
                                                     <option value="jenjang">Jenjang</option>
+                                                    <option value="kota">Kota / Kab</option>
+                                                </select>
+                                            </div>
+                                            <div className="col-span-2 sm:col-span-3 min-w-0">
+                                                <div className="flex items-center justify-between mb-1">
+                                                    <label className="block text-[11px] font-semibold text-slate-600">Kota / Kabupaten</label>
+                                                    {modalKotaFilter && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setModalKotaFilter('')}
+                                                            className="text-[10px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                                                        >
+                                                            Reset
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                <select
+                                                    value={modalKotaFilter}
+                                                    onChange={e => setModalKotaFilter(e.target.value)}
+                                                    className="w-full min-w-0 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] text-slate-800"
+                                                >
+                                                    <option value="">Semua Kota / Kabupaten ({preKotaRows.length} orang)</option>
+                                                    {kotaOptions.map(opt => (
+                                                        <option key={opt.key} value={opt.key}>
+                                                            {opt.label} ({opt.count} orang)
+                                                        </option>
+                                                    ))}
+                                                    {modalKotaFilter && !kotaOptions.some(o => o.key === modalKotaFilter) && (
+                                                        <option value={modalKotaFilter}>{activeKotaLabel} (0 orang)</option>
+                                                    )}
                                                 </select>
                                             </div>
                                         </div>
@@ -1050,6 +1144,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                             >
                                                 <option value="jenjang">Per Jenjang (Pisah Tabel + Subtotal per Jenjang)</option>
                                                 <option value="jenjang_jenisKelamin">Per Jenjang + Jenis Kelamin (2 Tabel: Laki-laki &amp; Perempuan)</option>
+                                                <option value="kota">Per Kota / Kabupaten (Rekap &amp; Subtotal per Kota)</option>
                                                 <option value="jalur">Per Jalur Pendaftaran</option>
                                                 <option value="status">Per Status Seleksi</option>
                                                 <option value="jenisKelamin">Per Jenis Kelamin (Putra / Putri)</option>
@@ -1105,6 +1200,15 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                     className="w-4 h-4 rounded text-teal-600"
                                                 />
                                                 <span>Tampilkan Ringkasan Pendaftar &amp; Total Keuangan</span>
+                                            </label>
+                                            <label className="flex items-center gap-2 cursor-pointer text-slate-700">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={showKotaSummary}
+                                                    onChange={e => setShowKotaSummary(e.target.checked)}
+                                                    className="w-4 h-4 rounded text-teal-600"
+                                                />
+                                                <span>Tampilkan Sebaran Jumlah per Kota / Kabupaten</span>
                                             </label>
                                             <label className="flex items-center gap-2 cursor-pointer text-slate-700">
                                                 <input
@@ -1881,38 +1985,58 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                         <span>Jenjang: <strong className="text-slate-900">{modalJenjangFilter ? (settings.jenjang.find(j => String(j.id) === modalJenjangFilter)?.nama || 'Filter') : 'Semua Jenjang'}</strong></span>
                                         <span aria-hidden="true">·</span>
                                         <span>Status: <strong className="text-slate-900">{modalStatusFilter || (scopeMode === 'accepted' ? 'Diterima' : 'Semua Status')}</strong></span>
+                                        {modalKotaFilter && (
+                                            <>
+                                                <span aria-hidden="true">·</span>
+                                                <span>Kota/Kab: <strong className="text-slate-900">{activeKotaLabel}</strong></span>
+                                            </>
+                                        )}
                                         <span aria-hidden="true">·</span>
                                         <span>Dicetak: {todayFormatted}</span>
                                     </div>
                                 </div>
 
                                 {/* RINGKASAN STATISTIK & KEUANGAN */}
-                                {showStatsSummary && (
-                                    <div className="mb-3 grid grid-cols-4 gap-2 text-[10px] border border-slate-300 rounded-lg p-2 bg-slate-50">
-                                        <div className="px-1.5 border-r border-slate-200 last:border-r-0">
-                                            <div className="text-slate-500">Total Pendaftar</div>
-                                            <div className="font-bold text-slate-900 text-xs tabular-nums">
-                                                {grandStats.total} Orang <span className="font-normal text-[10px] text-slate-600">({grandStats.l} L / {grandStats.p} P)</span>
+                                {(showStatsSummary || (showKotaSummary && scopedKotaSummary.length > 0)) && (
+                                    <div className="mb-3 border border-slate-300 rounded-lg bg-slate-50 overflow-hidden">
+                                        {showStatsSummary && (
+                                            <div className="grid grid-cols-4 gap-2 text-[10px] p-2">
+                                                <div className="px-1.5 border-r border-slate-200 last:border-r-0">
+                                                    <div className="text-slate-500">Total Pendaftar</div>
+                                                    <div className="font-bold text-slate-900 text-xs tabular-nums">
+                                                        {grandStats.total} Orang <span className="font-normal text-[10px] text-slate-600">({grandStats.l} L / {grandStats.p} P)</span>
+                                                    </div>
+                                                </div>
+                                                <div className="px-1.5 border-r border-slate-200 last:border-r-0">
+                                                    <div className="text-slate-500">Total Kewajiban Daftar Ulang</div>
+                                                    <div className="font-bold text-teal-900 text-xs font-mono tabular-nums">
+                                                        {formatRupiah(grandStats.totalBiayaMasuk)}
+                                                    </div>
+                                                </div>
+                                                <div className="px-1.5 border-r border-slate-200 last:border-r-0">
+                                                    <div className="text-slate-500">Sudah Terbayar (App)</div>
+                                                    <div className="font-bold text-emerald-800 text-xs font-mono tabular-nums">
+                                                        {formatRupiah(grandStats.totalTerbayar)}
+                                                    </div>
+                                                </div>
+                                                <div className="px-1.5">
+                                                    <div className="text-slate-500">Perlu Didaftarkan / Sisa</div>
+                                                    <div className="font-bold text-amber-900 text-xs font-mono tabular-nums">
+                                                        {formatRupiah(grandStats.totalSisa)} <span className="font-sans font-normal text-[10px] text-slate-600">({grandStats.belumTerdaftarCount} blm tercatat)</span>
+                                                    </div>
+                                                </div>
                                             </div>
-                                        </div>
-                                        <div className="px-1.5 border-r border-slate-200 last:border-r-0">
-                                            <div className="text-slate-500">Total Kewajiban Daftar Ulang</div>
-                                            <div className="font-bold text-teal-900 text-xs font-mono tabular-nums">
-                                                {formatRupiah(grandStats.totalBiayaMasuk)}
+                                        )}
+                                        {showKotaSummary && scopedKotaSummary.length > 0 && (
+                                            <div className={`${showStatsSummary ? 'border-t border-slate-200 ' : ''}bg-white/80 px-2.5 py-1.5 text-[9.5px] text-slate-700 leading-relaxed`}>
+                                                <strong className="text-slate-900 mr-1.5">Sebaran Kota/Kab ({scopedKotaSummary.length}):</strong>
+                                                {scopedKotaSummary.map((k, idx) => (
+                                                    <span key={k.key} className="inline-block mr-2 tabular-nums">
+                                                        {k.label}: <strong className="text-teal-900">{k.count}</strong>{idx < scopedKotaSummary.length - 1 ? ' ·' : ''}
+                                                    </span>
+                                                ))}
                                             </div>
-                                        </div>
-                                        <div className="px-1.5 border-r border-slate-200 last:border-r-0">
-                                            <div className="text-slate-500">Sudah Terbayar (App)</div>
-                                            <div className="font-bold text-emerald-800 text-xs font-mono tabular-nums">
-                                                {formatRupiah(grandStats.totalTerbayar)}
-                                            </div>
-                                        </div>
-                                        <div className="px-1.5">
-                                            <div className="text-slate-500">Perlu Didaftarkan / Sisa</div>
-                                            <div className="font-bold text-amber-900 text-xs font-mono tabular-nums">
-                                                {formatRupiah(grandStats.totalSisa)} <span className="font-sans font-normal text-[10px] text-slate-600">({grandStats.belumTerdaftarCount} blm tercatat)</span>
-                                            </div>
-                                        </div>
+                                        )}
                                     </div>
                                 )}
 

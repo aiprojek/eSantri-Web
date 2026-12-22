@@ -1509,6 +1509,7 @@ export const buildPsbStandaloneCloudHelperJs = (options: {
     e2eePublicKey?: string;
     e2eeKeyId?: string;
     e2eeFingerprint?: string;
+    recordType?: string;
 }): string => {
     const providerLiteral = JSON.stringify(options.provider || 'gas');
     const embeddedClientKey =
@@ -1538,6 +1539,7 @@ const PSB_SUPABASE_BUCKET = ${bucketLiteral};
 const PSB_TAHUN_AJARAN = ${taLiteral};
 const PSB_JENJANG_ID = ${jenjangLiteral};
 const PSB_SHEET_NAME = ${sheetLiteral};
+const PSB_RECORD_TYPE = ${JSON.stringify(options.recordType || '')};
 
 function _dParam(str){
     if(!str) return '';
@@ -1927,6 +1929,7 @@ async function collectPsbFormPayload(form, statusCallback){
     data.jenjangId = PSB_JENJANG_ID;
     data.tahunAjaranAktif = PSB_TAHUN_AJARAN;
     data.sheetName = PSB_SHEET_NAME;
+    if(PSB_RECORD_TYPE) data.recordType = PSB_RECORD_TYPE;
 
     return { data: data, pendingFiles: pendingFiles };
 }
@@ -1935,7 +1938,7 @@ async function buildEncryptedPsbWirePayload(rawData, attachmentKeys) {
     if (typeof window.__esantriEncryptHybrid !== 'function') {
         return rawData;
     }
-    const metaKeys = ['nomorRegistrasi', 'tanggalDaftar', 'jenjangId', 'tahunAjaranAktif', 'sheetName', 'status', '_hp', 'website_hp'];
+    const metaKeys = ['nomorRegistrasi', 'tanggalDaftar', 'jenjangId', 'tahunAjaranAktif', 'sheetName', 'status', '_hp', 'website_hp', 'recordType', 'testId'];
     const wirePayload = {};
     const sensitiveBio = {};
     const attSet = {};
@@ -2263,8 +2266,9 @@ function gasJsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function collectAllPsbSubmissions(ss, filterTa) {
+function collectAllPsbSubmissions(ss, filterTa, filterRecordType) {
   var cleanTa = filterTa ? String(filterTa).trim() : '';
+  var cleanType = filterRecordType ? String(filterRecordType).trim().toLowerCase() : '';
   var sheets = ss.getSheets();
   var combinedData = [];
 
@@ -2300,6 +2304,12 @@ function collectAllPsbSubmissions(ss, filterTa) {
 
       if (!record.sheetName) record.sheetName = sheet.getName();
       if (cleanTa && record.tahunAjaranAktif && String(record.tahunAjaranAktif).trim() !== cleanTa) continue;
+      if (cleanType) {
+        var rowType = String(record.recordType || '').trim().toLowerCase();
+        var isTestRow = rowType === 'written_test' || String(record.sheetName || '').toLowerCase().indexOf('hasil tes psb') === 0;
+        if (cleanType === 'written_test' && !isTestRow) continue;
+        if (cleanType === 'pendaftar' && isTestRow) continue;
+      }
       combinedData.push(record);
     }
   }
@@ -2603,7 +2613,7 @@ function doPost(e) {
           message: 'Spreadsheet aktif tidak ditemukan. Pastikan project Apps Script dibuat dari Google Sheets (Ekstensi > Apps Script), bukan script standalone.'
         });
       }
-      var records = collectAllPsbSubmissions(listSs, rawData.tahunAjaran);
+      var records = collectAllPsbSubmissions(listSs, rawData.tahunAjaran, rawData.recordType);
       var listRes = {
         result: 'success',
         success: true,
@@ -2832,6 +2842,9 @@ function doPost(e) {
       if (rawVal === undefined || rawVal === null) return "";
       if (Array.isArray(rawVal)) return rawVal.join(", ");
       if (rawVal instanceof Date) return rawVal;
+      if (typeof rawVal === 'object') {
+        try { return JSON.stringify(rawVal); } catch (jsonErr) { return ""; }
+      }
       var strVal = String(rawVal);
       // Cegah angka 0 di depan terpotong atau NIK 16 digit berubah menjadi notasi ilmiah (3.51E+15)
       if (
@@ -2963,7 +2976,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_FIELDS = 120;
 const MAX_FILES = 12;
 const CROCKFORD_SAFE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const LONG_E2EE_FIELDS = new Set(["customData", "__e2ee_bio", "e2eeEnvelope", "e2eeBio", "rawCustomData"]);
+const LONG_E2EE_FIELDS = new Set(["customData", "__e2ee_bio", "e2eeEnvelope", "e2eeBio", "rawCustomData", "answersJson"]);
 const ALLOWED_MIME_TO_EXT = {
   "application/pdf": "pdf",
   "image/jpeg": "jpg",
@@ -3436,6 +3449,7 @@ export default {
         results = res.results || [];
       }
 
+      const filterType = String(url.searchParams.get("recordType") || "").trim().toLowerCase();
       const records = results.map((r) => {
         let parsed = {};
         try { parsed = JSON.parse(r.data_json || "{}"); } catch {}
@@ -3448,6 +3462,13 @@ export default {
           sheetName: parsed.sheetName || r.sheet_name || "Cloudflare D1",
           namaLengkap: parsed.namaLengkap || r.nama_lengkap || ""
         };
+      }).filter((rec) => {
+        if (!filterType) return true;
+        const rt = String(rec.recordType || "").trim().toLowerCase();
+        const isTest = rt === "written_test" || String(rec.sheetName || "").toLowerCase().startsWith("hasil tes psb");
+        if (filterType === "written_test") return isTest;
+        if (filterType === "pendaftar") return !isTest;
+        return true;
       });
       return jsonResponse({
         result: "success",
@@ -3629,7 +3650,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_FIELDS = 120;
 const MAX_FILES = 12;
 const CROCKFORD_SAFE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const LONG_E2EE_FIELDS = new Set(["customData", "__e2ee_bio", "e2eeEnvelope", "e2eeBio", "rawCustomData"]);
+const LONG_E2EE_FIELDS = new Set(["customData", "__e2ee_bio", "e2eeEnvelope", "e2eeBio", "rawCustomData", "answersJson"]);
 const ALLOWED_MIME_TO_EXT = {
   "application/pdf": "pdf",
   "image/jpeg": "jpg",
@@ -4116,11 +4137,20 @@ export default {
         }
       }
 
+      const filterType = String(url.searchParams.get("recordType") || "").trim().toLowerCase();
+      const filteredRecords = filterType ? records.filter((rec) => {
+        const rt = String(rec.recordType || "").trim().toLowerCase();
+        const isTest = rt === "written_test" || String(rec.sheetName || "").toLowerCase().startsWith("hasil tes psb");
+        if (filterType === "written_test") return isTest;
+        if (filterType === "pendaftar") return !isTest;
+        return true;
+      }) : records;
+
       return jsonResponse({
         result: "success",
         success: true,
         scriptVersion: SCRIPT_VERSION,
-        records,
+        records: filteredRecords,
         nextCursor: listed && listed.truncated ? listed.cursor : null,
         truncated: Boolean(listed && listed.truncated)
       });
@@ -4346,6 +4376,11 @@ CREATE TABLE IF NOT EXISTS public.psb_submissions (
 
 CREATE INDEX IF NOT EXISTS idx_psb_submissions_ta
   ON public.psb_submissions (tahun_ajaran, created_at);
+
+-- Mendukung 1 tabel terpadu untuk Formulir Pendaftaran & Hasil Tes Tertulis PSB
+-- (dibedakan lewat kolom sheet_name = 'Hasil Tes PSB' dan data_json->>'recordType' = 'written_test')
+CREATE INDEX IF NOT EXISTS idx_psb_submissions_sheet
+  ON public.psb_submissions (sheet_name);
 
 ALTER TABLE public.psb_submissions ENABLE ROW LEVEL SECURITY;
 

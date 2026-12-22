@@ -214,6 +214,7 @@ export const psbPanduan: PanduanSectionData = {
                             <li><strong>GAS v4:</strong> Isi <code>PUBLIC_KEY</code> &amp; <code>ADMIN_KEY</code> (&ge; 32 karakter, tidak boleh sama), salin skrip ke Apps Script, Deploy <em>Version: New version</em>, jalankan <code>makeExistingFilesPrivate()</code> untuk file lama, lalu terbitkan ulang HTML jika kunci publik berubah.</li>
                             <li><strong>Cloudflare Worker v2 (D1+R2 / R2):</strong> Pasang Secret <code>PUBLIC_WRITE_KEY</code> &amp; <code>ADMIN_KEY</code> di Cloudflare Dashboard, pastikan R2 Bucket bersifat privat, tempel kode Worker v2 terbaru &amp; deploy, lalu uji di <strong>Koneksi Cloud</strong> (aplikasi otomatis memperingatkan bila Worker masih versi lama).</li>
                             <li><strong>Supabase v3:</strong> Buat akun Admin panitia di <em>Authentication &gt; Users</em>, jalankan SQL Setup v3 di <em>SQL Editor</em> (membuat tabel <code>psb_admins</code>, fungsi <code>is_psb_admin()</code> &amp; <code>psb_is_admin_session()</code>, <code>psb_schema_version()</code> v3, serta bucket privat <code>psb-berkas</code>), jalankan perintah <code>INSERT INTO public.psb_admins</code> untuk mendaftarkan admin, matikan <em>Allow new users to sign up</em>, lalu masuk lewat tombol <strong>Login Admin Supabase</strong> dan uji koneksi.</li>
+                            <li><strong>1 Database Terpadu untuk Formulir &amp; Tes Tertulis:</strong> Semua provider di atas (GAS, Cloudflare D1+R2, Cloudflare R2, dan Supabase) otomatis dipakai ulang oleh tab <strong>Tes Tertulis</strong> dengan penanda <code>sheetName = &quot;Hasil Tes PSB&quot;</code> dan <code>recordType = &quot;written_test&quot;</code>. Re-deploy GAS/Worker disarankan bila ingin penyaringan berjalan langsung di sisi server, namun deployment lama tetap aman karena filter juga aktif di sisi aplikasi.</li>
                         </ol>
                     </div>
 
@@ -330,7 +331,48 @@ export const psbPanduan: PanduanSectionData = {
             )
         },
         {
-            title: '6. Integrasi Lintas Modul: Santri Aktif, Keuangan, Data Lain & WhatsApp Center',
+            title: '6. Tes Tertulis PSB (Desainer Tes & Rekap Nilai Terpadu)',
+            color: 'teal',
+            content: (
+                <div className="space-y-3 text-sm text-gray-700">
+                    <p className="text-xs text-gray-600 leading-relaxed">
+                        Tab <strong>Tes Tertulis</strong> menggunakan <strong>1 database, URL endpoint, dan provider Cloud yang sama</strong> dengan <em>Desain Formulir</em> (otomatis mengikuti pilihan GAS, Cloudflare D1+R2, Cloudflare R2, atau Supabase) tanpa perlu setup ulang. Menu ini terdiri dari dua sub-tab:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        <div className="bg-teal-50/70 p-3 rounded-xl border border-teal-200 space-y-1.5">
+                            <strong className="text-teal-950 font-bold flex items-center gap-1.5">
+                                <i className="bi bi-ui-radios text-teal-700"></i> Sub-Tab Desainer Tes
+                            </strong>
+                            <ul className="list-disc pl-4 text-[11px] text-gray-700 space-y-1">
+                                <li><strong>3 Jenis Soal:</strong> <em>Pilihan Ganda</em> (koreksi otomatis), <em>Menjodohkan</em> (koreksi otomatis dengan skor parsial &amp; sisi kanan selalu diacak), dan <em>Isian</em> (koreksi manual dengan rubrik admin).</li>
+                                <li><strong>5 Gaya Desain &amp; Opsi Ujian:</strong> Tersedia tema <em>Classic, Modern, Bold, Dark,</em> dan <em>Ceria</em>, plus opsi <strong>timer pengerjaan</strong> (otomatis kirim saat waktu habis) serta <strong>acak soal/pilihan</strong>.</li>
+                                <li><strong>Identitas Peserta Fleksibel:</strong> Meminta <strong>No. Registrasi PSB</strong> (disarankan) dengan fallback pencocokan otomatis lewat <em>Nama Lengkap + Tanggal Lahir (<code>dd/mm/yyyy</code>) / No. WA</em>.</li>
+                                <li><strong>Kunci Jawaban Aman:</strong> Kunci benar &amp; rubrik koreksi isian hanya tersimpan di aplikasi admin dan <strong>tidak pernah disertakan</strong> ke file HTML peserta.</li>
+                            </ul>
+                        </div>
+                        <div className="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-1.5">
+                            <strong className="text-indigo-950 font-bold flex items-center gap-1.5">
+                                <i className="bi bi-clipboard-data-fill text-indigo-700"></i> Sub-Tab Rekap &amp; Penilaian
+                            </strong>
+                            <ul className="list-disc pl-4 text-[11px] text-gray-700 space-y-1">
+                                <li><strong>Tarik Cloud, Manual &amp; Cadangan WA:</strong> Ambil jawaban langsung dari Cloud (terpisah otomatis dari baris pendaftar), input nilai manual, atau impor blok <code>PSB_TEST_START...PSB_TEST_END</code> dari pesan WA / file <code>.txt</code>.</li>
+                                <li><strong>Koreksi Otomatis &amp; Manual:</strong> Pilihan Ganda dan Menjodohkan langsung dinilai otomatis saat ditarik; soal Isian ditandai <em>Menunggu Koreksi</em> sampai penguji memasukkan skornya (tersedia pula override nilai akhir 0–100).</li>
+                                <li><strong>KKM &amp; Status Kelulusan:</strong> Atur nilai minimal (KKM) per tes atau keseluruhan untuk menetapkan status <em>Lulus</em> / <em>Tidak Lulus</em> secara cepat.</li>
+                                <li><strong>Konfirmasi Sebelum Terapkan:</strong> Penerapan nilai &amp; status ke <em>Data Pendaftar</em> (satuan maupun massal) selalu melewati <strong>modal konfirmasi</strong> dengan peringatan jika ada peserta yang belum selesai dikoreksi atau belum cocok dengan data pendaftar.</li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-950 flex items-start gap-2">
+                        <i className="bi bi-lightbulb-fill text-amber-600 text-sm shrink-0 mt-0.5"></i>
+                        <span>
+                            <strong>Tips Sebelum Membagikan Soal:</strong> Jika Anda mengganti provider cloud atau URL endpoint di <em>Desain Formulir</em>, unduh ulang file HTML tes dari <strong>Desainer Tes</strong> agar mengarah ke endpoint terbaru. Data hasil tes tetap tidak akan masuk sebagai pendaftar ganda di tab <em>Rekap Pendaftar</em>.
+                        </span>
+                    </div>
+                </div>
+            )
+        },
+        {
+            title: '7. Integrasi Lintas Modul: Santri Aktif, Keuangan, Data Lain & WhatsApp Center',
             color: 'emerald',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
@@ -383,7 +425,7 @@ export const psbPanduan: PanduanSectionData = {
             )
         },
         {
-            title: '7. SOP Kerja Multi-Admin (Hub & Spoke) & Kebijakan Penyimpanan Pasca-PSB',
+            title: '8. SOP Kerja Multi-Admin (Hub & Spoke) & Kebijakan Penyimpanan Pasca-PSB',
             color: 'teal',
             content: (
                 <div className="space-y-3.5 text-sm text-gray-700">

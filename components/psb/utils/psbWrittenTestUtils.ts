@@ -1,0 +1,870 @@
+import {
+    Pendaftar,
+    PondokSettings,
+    PsbCloudProvider,
+    PsbConfig,
+    PsbDesignStyle,
+    PsbWrittenTestQuestion,
+    PsbWrittenTestSubmission,
+    PsbWrittenTestTemplate,
+} from '../../../types';
+import { getStandaloneDocumentStylesSync } from '../../../utils/standaloneStyles';
+import { buildPsbStandaloneCloudHelperJs } from '../../../services/psbCloudService';
+import { escapePsbHtml, formatPsbWaNumber } from './psbUtils';
+
+export const PSB_WRITTEN_TEST_RECORD_TYPE = 'written_test';
+export const PSB_WRITTEN_TEST_SHEET_NAME = 'Hasil Tes PSB';
+
+export function isWrittenTestSubmissionRow(row: unknown): boolean {
+    if (!row || typeof row !== 'object') return false;
+    const r = row as Record<string, any>;
+    const recType = String(r.recordType || r.record_type || '').trim().toLowerCase();
+    if (recType === PSB_WRITTEN_TEST_RECORD_TYPE) return true;
+    const sheet = String(r.sheetName || r.sheet_name || '').trim().toLowerCase();
+    return sheet.startsWith('hasil tes psb');
+}
+
+const ARABIC_CHAR_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const ARABIC_GLOBAL_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g;
+const LATIN_GLOBAL_REGEX = /[A-Za-z]/g;
+
+export function containsArabicText(val?: string | null): boolean {
+    return ARABIC_CHAR_REGEX.test(String(val || ''));
+}
+
+export function getAutoTextDir(val?: string | null): 'rtl' | 'ltr' {
+    const str = String(val || '');
+    const arMatches = str.match(ARABIC_GLOBAL_REGEX);
+    if (!arMatches || arMatches.length === 0) return 'ltr';
+    const latinMatches = str.match(LATIN_GLOBAL_REGEX);
+    const latinCount = latinMatches ? latinMatches.length : 0;
+    return arMatches.length >= latinCount ? 'rtl' : 'ltr';
+}
+
+export function normalizeRegNo(val?: string | null): string {
+    return String(val || '')
+        .trim()
+        .toUpperCase()
+        .replace(/\s+/g, '');
+}
+
+export function normalizeNameKey(val?: string | null): string {
+    return String(val || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
+}
+
+export function normalizePhoneDigits(val?: string | null): string {
+    const digits = String(val || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('62')) return '0' + digits.slice(2);
+    if (digits.startsWith('8')) return '0' + digits;
+    return digits;
+}
+
+export function createDefaultWrittenTestTemplate(
+    tahunAjaranAktif?: string,
+    targetJenjangId?: number
+): PsbWrittenTestTemplate {
+    return {
+        id: `test_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: 'Tes Tulis Seleksi Masuk',
+        tahunAjaranAktif: tahunAjaranAktif || '',
+        targetJenjangId: targetJenjangId || undefined,
+        designStyle: 'modern',
+        instructions:
+            'Bacalah Basmalah sebelum mengerjakan. Isi identitas peserta sesuai data pendaftaran PSB. Jawab seluruh pertanyaan dengan teliti dan jujur.',
+        durationMinutes: 0,
+        shuffleQuestions: false,
+        shuffleOptions: false,
+        passingScore: 70,
+        targetScoreField: 'akademik',
+        submissionMethod: 'google_sheet',
+        questions: [],
+    };
+}
+
+export function matchWrittenTestToPendaftar(
+    submission: Pick<PsbWrittenTestSubmission, 'nomorRegistrasi' | 'namaLengkap' | 'tanggalLahir' | 'noHp' | 'tahunAjaran'>,
+    pendaftarList: Pendaftar[],
+    activeYear?: string
+): { pendaftar: Pendaftar | null; matchReason: 'reg_no' | 'name_dob' | 'name_phone' | 'name_unique' | 'none' } {
+    const pool = pendaftarList.filter((p) => {
+        if (!activeYear || !submission.tahunAjaran) return true;
+        return !p.tahunAjaran || p.tahunAjaran === submission.tahunAjaran;
+    });
+    const candidates = pool.length > 0 ? pool : pendaftarList;
+
+    const regKey = normalizeRegNo(submission.nomorRegistrasi);
+    if (regKey) {
+        const exactReg = candidates.find((p) => normalizeRegNo(p.nomorRegistrasi) === regKey)
+            || pendaftarList.find((p) => normalizeRegNo(p.nomorRegistrasi) === regKey);
+        if (exactReg) return { pendaftar: exactReg, matchReason: 'reg_no' };
+    }
+
+    const nameKey = normalizeNameKey(submission.namaLengkap);
+    if (!nameKey) return { pendaftar: null, matchReason: 'none' };
+
+    const sameName = candidates.filter((p) => normalizeNameKey(p.namaLengkap) === nameKey);
+    const dobKey = String(submission.tanggalLahir || '').trim().slice(0, 10);
+    if (dobKey && sameName.length > 0) {
+        const matchDob = sameName.find((p) => String(p.tanggalLahir || '').trim().slice(0, 10) === dobKey);
+        if (matchDob) return { pendaftar: matchDob, matchReason: 'name_dob' };
+    }
+
+    const phoneKey = normalizePhoneDigits(submission.noHp);
+    if (phoneKey && sameName.length > 0) {
+        const matchPhone = sameName.find((p) => {
+            const pPhones = [p.telepon, p.nomorHpWali, p.teleponWali, p.teleponAyah, p.teleponIbu]
+                .map(normalizePhoneDigits)
+                .filter(Boolean);
+            return pPhones.includes(phoneKey);
+        });
+        if (matchPhone) return { pendaftar: matchPhone, matchReason: 'name_phone' };
+    }
+
+    if (sameName.length === 1) {
+        return { pendaftar: sameName[0], matchReason: 'name_unique' };
+    }
+
+    return { pendaftar: null, matchReason: 'none' };
+}
+
+export interface WrittenTestQuestionBreakdown {
+    questionId: string;
+    type: PsbWrittenTestQuestion['type'];
+    earned: number;
+    max: number;
+    isAutoGraded: boolean;
+    isCorrect?: boolean;
+    needsManualScore: boolean;
+    matchedPairsCount?: number;
+    totalPairsCount?: number;
+}
+
+export interface WrittenTestGradeResult {
+    autoScoreEarned: number;
+    autoScoreMax: number;
+    essayScoreEarned: number;
+    essayScoreMax: number;
+    totalEarned: number;
+    totalMax: number;
+    finalScore: number;
+    gradingStatus: 'selesai' | 'menunggu_koreksi';
+    passStatus: 'belum' | 'lulus' | 'tidak_lulus';
+    breakdown: WrittenTestQuestionBreakdown[];
+}
+
+export function gradeWrittenTestSubmission(
+    template: PsbWrittenTestTemplate | undefined,
+    answers: Record<string, string | Record<string, string>>,
+    essayScores: Record<string, number>,
+    passingScore: number = 70,
+    manualOverrideScore?: number
+): WrittenTestGradeResult {
+    if (manualOverrideScore !== undefined && manualOverrideScore !== null && Number.isFinite(Number(manualOverrideScore))) {
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(manualOverrideScore) * 10) / 10));
+        return {
+            autoScoreEarned: 0,
+            autoScoreMax: 0,
+            essayScoreEarned: clamped,
+            essayScoreMax: 100,
+            totalEarned: clamped,
+            totalMax: 100,
+            finalScore: clamped,
+            gradingStatus: 'selesai',
+            passStatus: clamped >= passingScore ? 'lulus' : 'tidak_lulus',
+            breakdown: [],
+        };
+    }
+
+    const questions = template?.questions || [];
+    let autoScoreEarned = 0;
+    let autoScoreMax = 0;
+    let essayScoreEarned = 0;
+    let essayScoreMax = 0;
+    let hasUngradedEssay = false;
+    const breakdown: WrittenTestQuestionBreakdown[] = [];
+
+    for (const q of questions) {
+        const pts = Math.max(0, Number(q.points) || 0);
+        const rawAns = answers[q.id];
+
+        if (q.type === 'multiple_choice') {
+            autoScoreMax += pts;
+            const correctIdx = typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : -1;
+            let isCorrect = false;
+            if (typeof rawAns === 'string' && rawAns.trim() !== '' && correctIdx >= 0) {
+                const asNum = Number(rawAns);
+                if (Number.isInteger(asNum) && String(asNum) === rawAns.trim()) {
+                    isCorrect = asNum === correctIdx;
+                } else if (q.options && q.options[correctIdx] !== undefined) {
+                    isCorrect = rawAns.trim().toLowerCase() === q.options[correctIdx].trim().toLowerCase();
+                }
+            }
+            const earned = isCorrect ? pts : 0;
+            autoScoreEarned += earned;
+            breakdown.push({
+                questionId: q.id,
+                type: q.type,
+                earned,
+                max: pts,
+                isAutoGraded: true,
+                isCorrect,
+                needsManualScore: false,
+            });
+        } else if (q.type === 'matching') {
+            autoScoreMax += pts;
+            const pairs = (q.matchingPairs || []).filter((pair) => pair.left.trim() && pair.right.trim());
+            const totalPairs = pairs.length;
+            let matchedCount = 0;
+            if (totalPairs > 0 && rawAns && typeof rawAns === 'object' && !Array.isArray(rawAns)) {
+                for (const pair of pairs) {
+                    const chosen = String((rawAns as Record<string, string>)[pair.id] || '').trim().toLowerCase();
+                    if (chosen && chosen === pair.right.trim().toLowerCase()) {
+                        matchedCount++;
+                    }
+                }
+            }
+            const earned = totalPairs > 0 ? Math.round((pts * (matchedCount / totalPairs)) * 100) / 100 : 0;
+            autoScoreEarned += earned;
+            breakdown.push({
+                questionId: q.id,
+                type: q.type,
+                earned,
+                max: pts,
+                isAutoGraded: true,
+                isCorrect: totalPairs > 0 && matchedCount === totalPairs,
+                needsManualScore: false,
+                matchedPairsCount: matchedCount,
+                totalPairsCount: totalPairs,
+            });
+        } else {
+            // essay (manual correction)
+            essayScoreMax += pts;
+            const rawAward = essayScores[q.id];
+            const hasScore = rawAward !== undefined && rawAward !== null && Number.isFinite(Number(rawAward));
+            const earned = hasScore ? Math.max(0, Math.min(pts, Number(rawAward))) : 0;
+            if (!hasScore) {
+                hasUngradedEssay = true;
+            }
+            essayScoreEarned += earned;
+            breakdown.push({
+                questionId: q.id,
+                type: q.type,
+                earned,
+                max: pts,
+                isAutoGraded: false,
+                needsManualScore: !hasScore,
+            });
+        }
+    }
+
+    const totalEarned = Math.round((autoScoreEarned + essayScoreEarned) * 100) / 100;
+    const totalMax = Math.round((autoScoreMax + essayScoreMax) * 100) / 100;
+    const finalScore = totalMax > 0 ? Math.round(((totalEarned / totalMax) * 100) * 10) / 10 : 0;
+    const gradingStatus: 'selesai' | 'menunggu_koreksi' = hasUngradedEssay ? 'menunggu_koreksi' : 'selesai';
+    const passStatus: 'belum' | 'lulus' | 'tidak_lulus' =
+        gradingStatus === 'menunggu_koreksi'
+            ? 'belum'
+            : finalScore >= passingScore
+            ? 'lulus'
+            : 'tidak_lulus';
+
+    return {
+        autoScoreEarned: Math.round(autoScoreEarned * 100) / 100,
+        autoScoreMax: Math.round(autoScoreMax * 100) / 100,
+        essayScoreEarned: Math.round(essayScoreEarned * 100) / 100,
+        essayScoreMax: Math.round(essayScoreMax * 100) / 100,
+        totalEarned,
+        totalMax,
+        finalScore,
+        gradingStatus,
+        passStatus,
+        breakdown,
+    };
+}
+
+export function deriveWrittenTestSubmissionId(raw: Record<string, any>): string {
+    const existing = String(raw.id || raw.submissionId || '').trim();
+    if (existing) return existing;
+    const seed = [
+        raw.testId || 'test',
+        normalizeRegNo(raw.nomorRegistrasi) || normalizeNameKey(raw.namaLengkap) || 'anon',
+        String(raw.submittedAt || raw.Timestamp || Date.now()),
+    ].join('|');
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+        hash ^= seed.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return `wt_${(hash >>> 0).toString(36)}_${Date.now().toString(36)}`;
+}
+
+export function parseWrittenTestAnswers(rawAnswers: unknown): Record<string, string | Record<string, string>> {
+    if (!rawAnswers) return {};
+    if (typeof rawAnswers === 'string') {
+        try {
+            const parsed = JSON.parse(rawAnswers);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                return parsed as Record<string, string | Record<string, string>>;
+            }
+        } catch {
+            return {};
+        }
+    }
+    if (typeof rawAnswers === 'object' && !Array.isArray(rawAnswers)) {
+        return rawAnswers as Record<string, string | Record<string, string>>;
+    }
+    return {};
+}
+
+export function parseWrittenTestWaBackup(text: string): Record<string, any> | null {
+    const match = String(text || '').match(/PSB_TEST_START([\s\S]*?)PSB_TEST_END/);
+    if (!match || !match[1]) return null;
+    try {
+        const parsed = JSON.parse(match[1].trim());
+        return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+export function buildWrittenTestStandaloneHtml(options: {
+    template: PsbWrittenTestTemplate;
+    config: PsbConfig;
+    settings: PondokSettings;
+}): string {
+    const { template, config, settings } = options;
+    const style: PsbDesignStyle = template.designStyle || 'modern';
+    const submissionMethod = template.submissionMethod || 'google_sheet';
+    const backendProvider: PsbCloudProvider = config.backendProvider || 'gas';
+    const rawEndpoint = (config.googleScriptUrl || '').trim();
+    const obfuscatedEndpoint = rawEndpoint
+        ? btoa(encodeURIComponent(rawEndpoint)).split('').reverse().join('')
+        : '';
+    const endpointExpr = `_dParam(${JSON.stringify(obfuscatedEndpoint)})`;
+    const adminPhone = formatPsbWaNumber(config.nomorHpAdmin || settings.telepon || '');
+    const safePonpesName = escapePsbHtml(settings.namaPonpes || 'Pondok Pesantren');
+    const safeTestName = escapePsbHtml(template.name || 'Tes Tulis Seleksi Masuk');
+    const safeInstructions = escapePsbHtml(template.instructions || '');
+    const targetJenjang = settings.jenjang.find((j) => j.id === template.targetJenjangId);
+    const jenjangName = targetJenjang ? targetJenjang.nama : 'Semua Jenjang';
+    const tahunAjaran = template.tahunAjaranAktif || config.tahunAjaranAktif || '';
+    const durationMinutes = Math.max(0, Number(template.durationMinutes) || 0);
+
+    // CRITICAL SECURITY: Strip correctOptionIndex, essayKeyNote, and canonical matching answer pairs!
+    // Only send safe question payloads for rendering.
+    const safeQuestions = (template.questions || []).map((q) => {
+        if (q.type === 'multiple_choice') {
+            return {
+                id: q.id,
+                type: q.type,
+                prompt: q.prompt,
+                points: q.points,
+                options: (q.options || []).map((label, idx) => ({ idx: String(idx), label })),
+            };
+        }
+        if (q.type === 'matching') {
+            const pairs = (q.matchingPairs || []).filter((p) => p.left.trim() && p.right.trim());
+            const rightPool = pairs.map((p) => p.right);
+            return {
+                id: q.id,
+                type: q.type,
+                prompt: q.prompt,
+                points: q.points,
+                leftItems: pairs.map((p) => ({ pairId: p.id, left: p.left })),
+                rightPool,
+            };
+        }
+        return {
+            id: q.id,
+            type: q.type,
+            prompt: q.prompt,
+            points: q.points,
+        };
+    });
+
+    const e2eeActive = Boolean(
+        settings.e2eeConfig?.enabled &&
+            settings.e2eeConfig?.modules?.psb &&
+            settings.e2eeConfig?.publicKeySpki &&
+            settings.e2eeConfig?.keyId
+    );
+
+    const cloudHelperJs =
+        submissionMethod === 'whatsapp'
+            ? ''
+            : buildPsbStandaloneCloudHelperJs({
+                  provider: backendProvider,
+                  endpointObfuscatedExpr: endpointExpr,
+                  apiKey: config.cloudApiKey,
+                  publicKey: config.cloudPublicKey,
+                  supabaseBucket: config.supabaseBucket,
+                  tahunAjaranAktif: tahunAjaran,
+                  jenjangId: template.targetJenjangId,
+                  sheetName: PSB_WRITTEN_TEST_SHEET_NAME,
+                  fieldLabelMapJson: '{}',
+                  e2eePublicKey: e2eeActive ? settings.e2eeConfig?.publicKeySpki : undefined,
+                  e2eeKeyId: e2eeActive ? settings.e2eeConfig?.keyId : undefined,
+                  e2eeFingerprint: e2eeActive ? config.pinnedE2eeFingerprint || settings.e2eeConfig?.publicKeyFingerprint : undefined,
+                  recordType: PSB_WRITTEN_TEST_RECORD_TYPE,
+              });
+
+    const standaloneStyles = getStandaloneDocumentStylesSync();
+
+    // Match the 5 PSB design styles
+    let bodyClass = 'bg-slate-100 text-slate-900 font-sans py-8 px-3 sm:px-6 min-h-screen';
+    let cardClass = 'max-w-3xl mx-auto bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden';
+    let headerClass = 'bg-gradient-to-r from-blue-600 to-indigo-700 text-white p-6 sm:p-8';
+    let qCardClass = 'p-4 sm:p-5 rounded-xl border border-slate-200 bg-white space-y-3';
+    let inputClass = 'w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none';
+    let btnClass = 'bg-blue-600 hover:bg-blue-700 text-white';
+    let badgeClass = 'bg-blue-50 text-blue-700 border border-blue-200';
+    let labelClass = 'block text-xs font-bold text-slate-700 mb-1 uppercase tracking-wide';
+
+    if (style === 'classic') {
+        bodyClass = 'bg-[#f4f1ea] text-slate-900 font-serif py-8 px-3 sm:px-6 min-h-screen';
+        cardClass = 'max-w-3xl mx-auto bg-[#fffdf9] rounded-lg shadow-xl border-4 border-double border-[#1B4D3E] overflow-hidden';
+        headerClass = 'bg-[#1B4D3E] text-[#F8F1D5] p-6 sm:p-8 border-b-4 border-[#D4AF37]';
+        qCardClass = 'p-4 sm:p-5 rounded border border-[#1B4D3E]/25 bg-white space-y-3';
+        inputClass = 'w-full bg-transparent border-0 border-b-2 border-stone-300 focus:border-[#1B4D3E] px-2 py-2 text-sm text-slate-900 outline-none font-serif';
+        btnClass = 'bg-[#1B4D3E] hover:bg-[#143b2f] text-[#F8F1D5]';
+        badgeClass = 'bg-emerald-50 text-[#1B4D3E] border border-[#1B4D3E]/30';
+        labelClass = 'block text-xs font-bold text-[#1B4D3E] mb-1 uppercase tracking-wider font-serif';
+    } else if (style === 'bold') {
+        bodyClass = 'bg-zinc-100 text-zinc-900 font-sans py-8 px-3 sm:px-6 min-h-screen';
+        cardClass = 'max-w-3xl mx-auto bg-white rounded-none shadow-2xl border-t-8 border-red-700 overflow-hidden';
+        headerClass = 'bg-zinc-900 text-white p-6 sm:p-8 border-b-4 border-red-700';
+        qCardClass = 'p-4 sm:p-5 border-l-4 border-red-700 bg-zinc-50 space-y-3';
+        inputClass = 'w-full bg-white border-0 border-b-2 border-zinc-400 focus:border-red-700 px-2 py-2 text-sm text-zinc-900 outline-none';
+        btnClass = 'bg-red-700 hover:bg-red-800 text-white';
+        badgeClass = 'bg-red-50 text-red-700 border border-red-200';
+        labelClass = 'block text-xs font-bold text-zinc-800 mb-1 uppercase tracking-wide';
+    } else if (style === 'dark') {
+        bodyClass = 'bg-slate-950 text-slate-100 font-sans py-8 px-3 sm:px-6 min-h-screen';
+        cardClass = 'max-w-3xl mx-auto bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 overflow-hidden';
+        headerClass = 'bg-gradient-to-r from-slate-900 to-slate-800 text-amber-400 p-6 sm:p-8 border-b border-amber-500/40';
+        qCardClass = 'p-4 sm:p-5 rounded-xl border border-slate-700 bg-slate-800/80 space-y-3';
+        inputClass = 'w-full bg-slate-950 border border-slate-600 focus:border-amber-400 rounded-lg px-3 py-2 text-sm text-slate-100 outline-none';
+        btnClass = 'bg-amber-500 hover:bg-amber-400 text-slate-950';
+        badgeClass = 'bg-amber-500/15 text-amber-300 border border-amber-500/30';
+        labelClass = 'block text-xs font-bold text-amber-400 mb-1 uppercase tracking-wider';
+    } else if (style === 'ceria') {
+        bodyClass = 'bg-gradient-to-br from-orange-50 via-amber-50 to-teal-50 text-slate-800 font-comic py-8 px-3 sm:px-6 min-h-screen';
+        cardClass = 'max-w-3xl mx-auto bg-white rounded-3xl shadow-xl border-4 border-orange-200 overflow-hidden';
+        headerClass = 'bg-gradient-to-r from-orange-400 to-amber-500 text-white p-6 sm:p-8';
+        qCardClass = 'p-4 sm:p-5 rounded-2xl border-2 border-orange-100 bg-orange-50/40 space-y-3';
+        inputClass = 'w-full bg-white border-2 border-orange-200 focus:border-orange-400 rounded-xl px-3 py-2 text-sm text-slate-800 outline-none font-sans';
+        btnClass = 'bg-orange-500 hover:bg-orange-600 text-white';
+        badgeClass = 'bg-orange-100 text-orange-700 border border-orange-300';
+        labelClass = 'block text-xs font-bold text-orange-700 mb-1 uppercase';
+    }
+
+    const totalPoints = safeQuestions.reduce((acc, q) => acc + Math.max(0, Number(q.points) || 0), 0);
+
+    return `<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${safeTestName} - ${safePonpesName}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700;800&family=Comic+Neue:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = { theme: { extend: { fontFamily: { sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui'], serif: ['"Playfair Display"', 'Georgia', 'serif'], comic: ['"Comic Neue"', 'cursive', 'sans-serif'], arabic: ['"Amiri"', '"Traditional Arabic"', 'serif'] } } } };
+</script>
+<style>
+${standaloneStyles}
+.wt-ar { font-family: 'Amiri', 'Traditional Arabic', serif; font-size: 1.15em; line-height: 2; }
+.wt-rtl { direction: rtl; text-align: right; }
+</style>
+</head>
+<body class="${bodyClass}">
+<div class="${cardClass}">
+  <div class="${headerClass}">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <div class="text-xs uppercase tracking-widest opacity-85 font-semibold">${safePonpesName}</div>
+        <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">${safeTestName}</h1>
+        <div class="mt-2 flex flex-wrap gap-2 text-xs opacity-90">
+          <span><i class="bi bi-mortarboard mr-1"></i>${escapePsbHtml(jenjangName)}</span>
+          ${tahunAjaran ? `<span>• TA ${escapePsbHtml(tahunAjaran)}</span>` : ''}
+          <span>• ${safeQuestions.length} Soal (${totalPoints} Poin)</span>
+          ${durationMinutes > 0 ? `<span>• <i class="bi bi-stopwatch mr-1"></i>${durationMinutes} Menit</span>` : ''}
+        </div>
+      </div>
+      ${durationMinutes > 0 ? `<div id="timerBox" class="shrink-0 px-3 py-2 rounded-xl bg-black/20 backdrop-blur text-center"><div class="text-[10px] uppercase tracking-wider opacity-80">Sisa Waktu</div><div id="timerText" class="text-lg font-mono font-extrabold">${String(durationMinutes).padStart(2, '0')}:00</div></div>` : ''}
+    </div>
+  </div>
+
+  <div class="p-5 sm:p-8 space-y-6">
+    ${safeInstructions ? `<div class="p-3.5 rounded-xl text-xs sm:text-sm leading-relaxed ${badgeClass}"><i class="bi bi-info-circle-fill mr-1.5"></i>${safeInstructions}</div>` : ''}
+
+    <form id="psbTestForm" class="space-y-6" onsubmit="event.preventDefault();">
+      <section class="${qCardClass}">
+        <h2 class="text-sm font-bold flex items-center gap-2"><i class="bi bi-person-vcard"></i> Identitas Peserta Tes</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="${labelClass}">No. Registrasi PSB (Disarankan)</label>
+            <input type="text" id="wt_regno" placeholder="Contoh: PSB-2026-SMP-001" class="${inputClass}" />
+            <p class="text-[11px] opacity-70 mt-1">Isi jika sudah tercantum pada Kartu Peserta / Bukti Daftar.</p>
+          </div>
+          <div>
+            <label class="${labelClass}">Nama Lengkap Calon Santri <span class="text-red-500">*</span></label>
+            <input type="text" id="wt_nama" required placeholder="Sesuai formulir pendaftaran" class="${inputClass}" />
+          </div>
+          <div>
+            <label class="${labelClass}">Tanggal Lahir (dd/mm/yyyy) <span class="text-red-500">*</span></label>
+            <input type="text" id="wt_dob" inputmode="numeric" maxlength="10" required placeholder="dd/mm/yyyy" class="${inputClass}" />
+            <p class="text-[11px] opacity-70 mt-1">Digunakan untuk mencocokkan data jika No. Reg belum diisi.</p>
+          </div>
+          <div>
+            <label class="${labelClass}">No. WhatsApp / HP Wali <span class="text-red-500">*</span></label>
+            <input type="tel" id="wt_phone" inputmode="numeric" required placeholder="081234567890" class="${inputClass}" />
+          </div>
+        </div>
+      </section>
+
+      <div id="questionsContainer" class="space-y-4"></div>
+
+      <div id="wtErrorBanner" style="display:none;" class="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-medium"></div>
+
+      <button type="button" id="wtSubmitBtn" onclick="submitWrittenTest()" class="w-full py-3.5 rounded-xl font-bold text-sm shadow-md transition flex items-center justify-center gap-2 ${btnClass}">
+        <i class="bi bi-send-check-fill text-lg"></i> Kirim Jawaban Tes
+      </button>
+    </form>
+
+    <div class="pt-4 border-t border-slate-200/60 text-center text-[11px] opacity-70">
+      dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id
+    </div>
+  </div>
+</div>
+
+<!-- Modal Hasil & Cadangan -->
+<div id="wtResultModal" style="display:none;" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white text-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+    <div id="wtResultIcon" class="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-3xl">
+      <i class="bi bi-check-circle-fill"></i>
+    </div>
+    <h3 id="wtResultTitle" class="text-lg font-extrabold text-center">Jawaban Terkirim</h3>
+    <p id="wtResultDesc" class="text-xs text-slate-600 text-center leading-relaxed"></p>
+    <div class="space-y-2">
+      <button type="button" id="wtBtnDownloadTxt" onclick="downloadWtBackupTxt()" class="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-2">
+        <i class="bi bi-file-earmark-arrow-down-fill"></i> Unduh Cadangan Jawaban (.txt)
+      </button>
+      <button type="button" id="wtBtnCopyWa" onclick="copyWtText()" style="display:none;" class="w-full py-2.5 px-4 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs flex items-center justify-center gap-2">
+        <i class="bi bi-clipboard-check-fill"></i> Salin Format Jawaban
+      </button>
+      <button type="button" id="wtBtnOpenWa" onclick="openWtWa()" style="display:none;" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2">
+        <i class="bi bi-whatsapp"></i> Kirim Konfirmasi via WhatsApp
+      </button>
+      <button type="button" onclick="document.getElementById('wtResultModal').style.display='none'" class="w-full py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold text-xs hover:bg-slate-50">
+        Tutup
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+${cloudHelperJs}
+const WT_META = ${JSON.stringify({
+        testId: template.id,
+        testName: template.name,
+        tahunAjaran,
+        jenjangId: template.targetJenjangId || '',
+        submissionMethod,
+        shuffleQuestions: Boolean(template.shuffleQuestions),
+        shuffleOptions: Boolean(template.shuffleOptions),
+        durationMinutes,
+        adminPhone,
+        ponpesName: settings.namaPonpes || 'Pondok Pesantren',
+        sheetName: PSB_WRITTEN_TEST_SHEET_NAME,
+        recordType: PSB_WRITTEN_TEST_RECORD_TYPE,
+    }).replace(/<\//g, '<\\/')};
+const WT_QUESTIONS = ${JSON.stringify(safeQuestions).replace(/<\//g, '<\\/')};
+
+function shuffleArr(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+}
+function escHtml(s) {
+    return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function hasArabic(s) {
+    return /[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\uFB50-\\uFDFF\\uFE70-\\uFEFF]/.test(String(s || ''));
+}
+function getTextDir(s) {
+    const str = String(s || '');
+    const ar = str.match(/[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\uFB50-\\uFDFF\\uFE70-\\uFEFF]/g);
+    if (!ar || !ar.length) return 'ltr';
+    const lat = str.match(/[A-Za-z]/g);
+    return ar.length >= (lat ? lat.length : 0) ? 'rtl' : 'ltr';
+}
+function arabicTextClasses(s) {
+    const ar = hasArabic(s);
+    const rtl = getTextDir(s) === 'rtl';
+    return (ar ? ' wt-ar' : '') + (rtl ? ' wt-rtl' : '');
+}
+function maskDmy(val) {
+    const d = String(val || '').replace(/\\D/g,'').slice(0,8);
+    if (d.length <= 2) return d;
+    if (d.length <= 4) return d.slice(0,2) + '/' + d.slice(2);
+    return d.slice(0,2) + '/' + d.slice(2,4) + '/' + d.slice(4);
+}
+function dmyToIso(raw) {
+    const m = String(raw || '').trim().match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4})$/);
+    if (!m) return '';
+    const day = Number(m[1]), mo = Number(m[2]), yr = Number(m[3]);
+    const dt = new Date(yr, mo - 1, day);
+    if (dt.getFullYear() !== yr || dt.getMonth() !== mo - 1 || dt.getDate() !== day) return '';
+    return m[3] + '-' + m[2] + '-' + m[1];
+}
+
+const dobEl = document.getElementById('wt_dob');
+if (dobEl) {
+    dobEl.addEventListener('input', function() { dobEl.value = maskDmy(dobEl.value); });
+}
+
+const renderedQuestions = WT_META.shuffleQuestions ? shuffleArr(WT_QUESTIONS) : WT_QUESTIONS;
+const qContainer = document.getElementById('questionsContainer');
+if (qContainer) {
+    qContainer.innerHTML = renderedQuestions.map(function(q, idx) {
+        let body = '';
+        if (q.type === 'multiple_choice') {
+            const opts = WT_META.shuffleOptions ? shuffleArr(q.options || []) : (q.options || []);
+            body = '<div class="space-y-2">' + opts.map(function(o) {
+                const oRtl = getTextDir(o.label) === 'rtl';
+                return '<label dir="' + (oRtl ? 'rtl' : 'ltr') + '" class="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 cursor-pointer hover:bg-slate-50/80' + (oRtl ? ' text-right' : '') + '">' +
+                    '<input type="radio" name="ans_' + escHtml(q.id) + '" value="' + escHtml(o.idx) + '" class="mt-1 accent-blue-600 shrink-0" />' +
+                    '<span class="text-sm leading-snug' + arabicTextClasses(o.label) + '" dir="auto">' + escHtml(o.label) + '</span>' +
+                '</label>';
+            }).join('') + '</div>';
+        } else if (q.type === 'matching') {
+            const rights = shuffleArr(q.rightPool || []);
+            const lefts = WT_META.shuffleOptions ? shuffleArr(q.leftItems || []) : (q.leftItems || []);
+            const anyRightAr = rights.some(hasArabic);
+            body = '<div class="space-y-2.5">' + lefts.map(function(li) {
+                const liRtl = getTextDir(li.left) === 'rtl';
+                return '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center p-2.5 rounded-lg border border-slate-200/80">' +
+                    '<div dir="' + (liRtl ? 'rtl' : 'auto') + '" class="text-sm font-semibold' + arabicTextClasses(li.left) + '">' + escHtml(li.left) + '</div>' +
+                    '<select dir="' + (anyRightAr ? 'auto' : 'ltr') + '" name="match_' + escHtml(q.id) + '__' + escHtml(li.pairId) + '" class="${inputClass}' + (anyRightAr ? ' wt-ar' : '') + '">' +
+                        '<option value="">-- Pilih Pasangan --</option>' +
+                        rights.map(function(r) { return '<option value="' + escHtml(r) + '" class="' + (hasArabic(r) ? 'wt-ar' : '') + '">' + escHtml(r) + '</option>'; }).join('') +
+                    '</select>' +
+                '</div>';
+            }).join('') + '</div>';
+        } else {
+            const qHasAr = hasArabic(q.prompt);
+            body = '<textarea dir="auto" name="ans_' + escHtml(q.id) + '" rows="3" placeholder="Tulis jawaban Anda di sini..." class="${inputClass} wt-essay-input' + (qHasAr ? ' wt-ar' : '') + '"></textarea>';
+        }
+        const typeLabel = q.type === 'multiple_choice' ? 'Pilihan Ganda' : (q.type === 'matching' ? 'Menjodohkan' : 'Isian');
+        const pRtl = getTextDir(q.prompt) === 'rtl';
+        return '<div class="${qCardClass}" data-qid="' + escHtml(q.id) + '">' +
+            '<div class="flex items-center justify-between gap-2">' +
+                '<span class="text-xs font-bold px-2 py-0.5 rounded-full ${badgeClass}">Soal ' + (idx + 1) + ' • ' + typeLabel + '</span>' +
+                '<span class="text-xs font-semibold opacity-75">' + q.points + ' poin</span>' +
+            '</div>' +
+            '<div dir="' + (pRtl ? 'rtl' : 'auto') + '" class="text-sm sm:text-base font-semibold leading-relaxed whitespace-pre-wrap' + arabicTextClasses(q.prompt) + '">' + escHtml(q.prompt) + '</div>' +
+            body +
+        '</div>';
+    }).join('');
+    qContainer.querySelectorAll('.wt-essay-input').forEach(function(el) {
+        el.addEventListener('input', function() {
+            const v = el.value || '';
+            el.classList.toggle('wt-ar', hasArabic(v));
+            el.classList.toggle('wt-rtl', getTextDir(v) === 'rtl');
+        });
+    });
+}
+
+let wtTimerInterval = null;
+let wtSubmitted = false;
+if (WT_META.durationMinutes > 0) {
+    let remainingSec = WT_META.durationMinutes * 60;
+    const timerEl = document.getElementById('timerText');
+    wtTimerInterval = setInterval(function() {
+        if (wtSubmitted) { clearInterval(wtTimerInterval); return; }
+        remainingSec--;
+        if (remainingSec < 0) remainingSec = 0;
+        const mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
+        const ss = String(remainingSec % 60).padStart(2, '0');
+        if (timerEl) timerEl.textContent = mm + ':' + ss;
+        if (remainingSec <= 60 && timerEl) timerEl.classList.add('text-amber-300');
+        if (remainingSec <= 0) {
+            clearInterval(wtTimerInterval);
+            submitWrittenTest(true);
+        }
+    }, 1000);
+}
+
+function collectWrittenTestPayload() {
+    const nama = (document.getElementById('wt_nama')?.value || '').trim();
+    const regno = (document.getElementById('wt_regno')?.value || '').trim();
+    const dobRaw = (document.getElementById('wt_dob')?.value || '').trim();
+    const dobIso = dmyToIso(dobRaw);
+    const phone = (document.getElementById('wt_phone')?.value || '').replace(/\\D/g,'');
+    const answers = {};
+    WT_QUESTIONS.forEach(function(q) {
+        if (q.type === 'multiple_choice') {
+            const sel = document.querySelector('input[name="ans_' + q.id + '"]:checked');
+            answers[q.id] = sel ? sel.value : '';
+        } else if (q.type === 'matching') {
+            const map = {};
+            (q.leftItems || []).forEach(function(li) {
+                const el = document.querySelector('select[name="match_' + q.id + '__' + li.pairId + '"]');
+                map[li.pairId] = el ? el.value : '';
+            });
+            answers[q.id] = map;
+        } else {
+            const el = document.querySelector('textarea[name="ans_' + q.id + '"]');
+            answers[q.id] = el ? el.value.trim() : '';
+        }
+    });
+    const subId = 'wt_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+    return {
+        id: subId,
+        recordType: WT_META.recordType,
+        sheetName: WT_META.sheetName,
+        testId: WT_META.testId,
+        testName: WT_META.testName,
+        tahunAjaranAktif: WT_META.tahunAjaran,
+        jenjangId: WT_META.jenjangId,
+        nomorRegistrasi: regno,
+        namaLengkap: nama,
+        tanggalLahir: dobIso,
+        noHp: phone,
+        submittedAt: new Date().toISOString(),
+        tanggalDaftar: new Date().toISOString(),
+        answersJson: JSON.stringify(answers),
+        answers: answers,
+    };
+}
+
+function downloadWtBackupTxt() {
+    const txt = window.__wtBackupTxt || '';
+    if (!txt) return;
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = window.__wtBackupName || 'Jawaban_Tes_PSB.txt';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function copyWtText() {
+    const txt = window.__wtWaMessage || '';
+    if (!txt) return;
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+        navigator.clipboard.writeText(txt).then(function() { alert('Berhasil disalin!'); }).catch(function() { fallbackCopy(txt); });
+    } else {
+        fallbackCopy(txt);
+    }
+}
+function fallbackCopy(txt) {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.fontSize = '16px';
+    document.body.appendChild(ta); ta.focus(); ta.select(); ta.setSelectionRange(0, txt.length);
+    let ok = false; try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+    alert(ok ? 'Berhasil disalin!' : 'Silakan unduh file .txt sebagai cadangan.');
+}
+function openWtWa() {
+    const msg = window.__wtWaMessage || '';
+    if (!msg || !WT_META.adminPhone) return;
+    window.open('https://wa.me/' + WT_META.adminPhone + '?text=' + encodeURIComponent(msg), '_blank');
+}
+
+async function submitWrittenTest(fromTimer) {
+    const errEl = document.getElementById('wtErrorBanner');
+    const btn = document.getElementById('wtSubmitBtn');
+    const payload = collectWrittenTestPayload();
+
+    if (!fromTimer) {
+        if (!payload.namaLengkap || !payload.tanggalLahir || !payload.noHp) {
+            if (errEl) {
+                errEl.style.display = 'block';
+                errEl.textContent = 'Mohon lengkapi Nama Lengkap, Tanggal Lahir (dd/mm/yyyy valid), dan No. WhatsApp/HP.';
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+        }
+    } else if (!payload.namaLengkap) {
+        payload.namaLengkap = 'Peserta (Waktu Habis)';
+    }
+    if (errEl) errEl.style.display = 'none';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i> Mengirim Jawaban...'; }
+
+    const compactBackup = 'PSB_TEST_START\\n' + JSON.stringify({
+        id: payload.id,
+        testId: payload.testId,
+        testName: payload.testName,
+        tahunAjaranAktif: payload.tahunAjaranAktif,
+        nomorRegistrasi: payload.nomorRegistrasi,
+        namaLengkap: payload.namaLengkap,
+        tanggalLahir: payload.tanggalLahir,
+        noHp: payload.noHp,
+        submittedAt: payload.submittedAt,
+        answers: payload.answers,
+    }) + '\\nPSB_TEST_END';
+
+    window.__wtBackupTxt = compactBackup;
+    window.__wtBackupName = 'Jawaban_' + (payload.namaLengkap || 'Peserta').replace(/[^a-zA-Z0-9_-]/g, '_') + '.txt';
+    const shortWa = "Assalamu'alaikum Admin PSB " + WT_META.ponpesName + ",\\n\\nSaya telah menyelesaikan *" + WT_META.testName + "*.\\n• Nama: *" + payload.namaLengkap + "*" + (payload.nomorRegistrasi ? "\\n• No. Reg: " + payload.nomorRegistrasi : "") + "\\n• No. WA: " + payload.noHp;
+    window.__wtWaMessage = WT_META.submissionMethod === 'whatsapp' ? (shortWa + "\\n\\n" + compactBackup) : shortWa;
+
+    const modal = document.getElementById('wtResultModal');
+    const titleEl = document.getElementById('wtResultTitle');
+    const descEl = document.getElementById('wtResultDesc');
+    const btnWa = document.getElementById('wtBtnOpenWa');
+    const btnCopy = document.getElementById('wtBtnCopyWa');
+
+    if (WT_META.submissionMethod === 'whatsapp') {
+        wtSubmitted = true;
+        if (wtTimerInterval) clearInterval(wtTimerInterval);
+        if (titleEl) titleEl.textContent = 'Jawaban Siap Dikirim via WhatsApp';
+        if (descEl) descEl.textContent = 'Klik tombol Kirim Konfirmasi via WhatsApp di bawah. Jika pesan terlalu panjang di ponsel Anda, silakan unduh file cadangan .txt dan kirimkan ke panitia.';
+        if (btnWa && WT_META.adminPhone) btnWa.style.display = 'flex';
+        if (btnCopy) btnCopy.style.display = 'flex';
+        if (modal) modal.style.display = 'flex';
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-check-circle-fill"></i> Jawaban Sudah Disiapkan'; }
+        return;
+    }
+
+    try {
+        if (typeof dispatchPsbToCloud !== 'function') {
+            throw new Error('Koneksi Cloud PSB belum dikonfigurasi pada Desain Formulir.');
+        }
+        const wireData = Object.assign({}, payload);
+        await dispatchPsbToCloud(null, { data: wireData, pendingFiles: [] });
+        wtSubmitted = true;
+        if (wtTimerInterval) clearInterval(wtTimerInterval);
+        if (titleEl) titleEl.textContent = fromTimer ? 'Waktu Habis — Jawaban Terkirim!' : 'Jawaban Berhasil Terkirim!';
+        if (descEl) descEl.textContent = WT_META.submissionMethod === 'hybrid'
+            ? 'Jawaban Anda sudah masuk ke server panitia. Simpan file cadangan (.txt) sebagai arsip dan kirim konfirmasi singkat ke WhatsApp admin.'
+            : 'Jawaban tes tertulis Anda berhasil disimpan ke server panitia PSB. Panitia akan memeriksa hasil tes Anda.';
+        if (WT_META.submissionMethod === 'hybrid' && btnWa && WT_META.adminPhone) btnWa.style.display = 'flex';
+        if (btnCopy) btnCopy.style.display = 'none';
+        if (modal) modal.style.display = 'flex';
+        if (btn) { btn.innerHTML = '<i class="bi bi-check-circle-fill"></i> Terkirim ke Server'; }
+    } catch (err) {
+        if (titleEl) titleEl.textContent = 'Gagal Mengirim ke Server';
+        if (descEl) descEl.textContent = 'Terjadi kendala koneksi: ' + (err && err.message ? err.message : err) + '. Silakan unduh file cadangan (.txt) atau salin format jawaban untuk dikirim manual ke panitia.';
+        if (btnWa && WT_META.adminPhone) btnWa.style.display = 'flex';
+        if (btnCopy) btnCopy.style.display = 'flex';
+        if (modal) modal.style.display = 'flex';
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send-check-fill text-lg"></i> Coba Kirim Ulang'; }
+    }
+}
+</script>
+</body>
+</html>`;
+}

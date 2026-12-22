@@ -78,7 +78,7 @@ export interface PsbPendaftarFinanceSummary {
     rincianText: string;
 }
 
-export type PsbPrintGroupingMode = 'none' | 'jenjang' | 'jenjang_jenisKelamin' | 'jalur' | 'status' | 'jenisKelamin';
+export type PsbPrintGroupingMode = 'none' | 'jenjang' | 'jenjang_jenisKelamin' | 'jalur' | 'status' | 'jenisKelamin' | 'kota';
 
 export interface PsbPrintColumnPreset {
     id: string;
@@ -977,6 +977,35 @@ export const getPsbTableDensityStyle = (colCount: number): {
     return { fontSize: '8.5pt', lineHeight: '1.3', cellPadding: 'px-2 py-1' };
 };
 
+export const PSB_KOTA_EMPTY_KEY = '__empty__';
+
+export const getPendaftarKotaLabel = (p: Pendaftar): string => {
+    const rawFromAlamat = typeof p.alamat === 'object' && p.alamat
+        ? String(p.alamat.kabupatenKota || '').trim()
+        : '';
+    if (rawFromAlamat) return rawFromAlamat.replace(/\s+/g, ' ');
+    const custom = (p.customData && typeof p.customData === 'object') ? p.customData as Record<string, any> : null;
+    if (custom) {
+        const rawFromCustom = String(
+            custom.kabupatenKota ||
+                custom.kabupaten ||
+                custom.kota ||
+                custom['Kota/Kabupaten'] ||
+                custom['Kabupaten/Kota'] ||
+                custom['Kota / Kabupaten'] ||
+                custom['Kabupaten / Kota'] ||
+                ''
+        ).trim();
+        if (rawFromCustom) return rawFromCustom.replace(/\s+/g, ' ');
+    }
+    return '';
+};
+
+export const getPendaftarKotaKey = (p: Pendaftar): string => {
+    const label = getPendaftarKotaLabel(p);
+    return label ? label.toLowerCase() : PSB_KOTA_EMPTY_KEY;
+};
+
 export interface PsbPendaftarGroup {
     key: string;
     title: string;
@@ -1022,6 +1051,10 @@ export const groupPendaftarList = (
             const isPerempuan = String(p.jenisKelamin || '').toLowerCase().startsWith('p') || p.jenisKelamin === 'Perempuan';
             key = isPerempuan ? 'Perempuan' : 'Laki-laki';
             title = isPerempuan ? 'Calon Santri Putri (P)' : 'Calon Santri Putra (L)';
+        } else if (groupingMode === 'kota') {
+            const label = getPendaftarKotaLabel(p);
+            key = label ? label.toLowerCase() : PSB_KOTA_EMPTY_KEY;
+            title = label ? `Kota / Kabupaten: ${label}` : 'Kota / Kabupaten: Belum Diisi';
         }
 
         const bucket = map.get(key) || { title, items: [] };
@@ -1060,6 +1093,13 @@ export const groupPendaftarList = (
             const orderA = a.key === 'unassigned' ? 99999 : (jenjangIndexMap.get(Number(a.key)) ?? 9999);
             const orderB = b.key === 'unassigned' ? 99999 : (jenjangIndexMap.get(Number(b.key)) ?? 9999);
             return orderA - orderB;
+        });
+    } else if (groupingMode === 'kota') {
+        list.sort((a, b) => {
+            if (a.key === PSB_KOTA_EMPTY_KEY && b.key !== PSB_KOTA_EMPTY_KEY) return 1;
+            if (b.key === PSB_KOTA_EMPTY_KEY && a.key !== PSB_KOTA_EMPTY_KEY) return -1;
+            if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+            return a.title.localeCompare(b.title, 'id');
         });
     }
 

@@ -655,6 +655,78 @@ export interface PsbConfig {
     examCardTanggalUjianDefault?: string;
     examCardRuangUjianDefault?: string;
     archives?: PsbArchiveRecord[];
+    writtenTestConfig?: PsbWrittenTestConfig;
+}
+
+export type PsbWrittenTestQuestionType = 'multiple_choice' | 'essay' | 'matching';
+
+export interface PsbWrittenTestMatchingPair {
+    id: string;
+    left: string;
+    right: string;
+}
+
+export interface PsbWrittenTestQuestion {
+    id: string;
+    type: PsbWrittenTestQuestionType;
+    prompt: string;
+    points: number;
+    options?: string[];
+    correctOptionIndex?: number; // Disimpan hanya di sisi admin, tidak pernah masuk ke HTML peserta
+    matchingPairs?: PsbWrittenTestMatchingPair[]; // Pasangan left-right benar disimpan hanya di sisi admin
+    essayKeyNote?: string; // Panduan/rubrik koreksi manual admin
+}
+
+export interface PsbWrittenTestTemplate {
+    id: string;
+    name: string;
+    tahunAjaranAktif?: string;
+    targetJenjangId?: number;
+    designStyle?: PsbDesignStyle;
+    instructions?: string;
+    durationMinutes?: number; // Opsional; 0 atau undefined = tanpa timer
+    shuffleQuestions?: boolean;
+    shuffleOptions?: boolean;
+    passingScore?: number; // KKM 0-100
+    targetScoreField?: PsbNilaiUjianScoreKey;
+    submissionMethod?: PsbSubmissionMethod;
+    questions: PsbWrittenTestQuestion[];
+}
+
+export interface PsbWrittenTestSubmission {
+    id: string;
+    testId: string;
+    testName: string;
+    tahunAjaran?: string;
+    submittedAt: string;
+    source: 'cloud' | 'manual' | 'wa_import';
+    nomorRegistrasi?: string;
+    namaLengkap: string;
+    tanggalLahir?: string;
+    noHp?: string;
+    matchedPendaftarId?: number;
+    answers: Record<string, string | Record<string, string>>;
+    essayScores: Record<string, number>;
+    autoScoreEarned: number;
+    autoScoreMax: number;
+    essayScoreEarned: number;
+    essayScoreMax: number;
+    totalEarned: number;
+    totalMax: number;
+    finalScore: number; // Skala 0-100
+    gradingStatus: 'selesai' | 'menunggu_koreksi';
+    passStatus: 'belum' | 'lulus' | 'tidak_lulus';
+    manualOverrideScore?: number;
+    catatanPenguji?: string;
+    appliedToPendaftarAt?: string;
+    appliedPendaftarId?: number;
+}
+
+export interface PsbWrittenTestConfig {
+    activeTestId?: string;
+    passingScoreDefault?: number;
+    templates: PsbWrittenTestTemplate[];
+    submissions: PsbWrittenTestSubmission[];
 }
 
 export type PsbNilaiUjianScoreKey = 'bacaQuran' | 'tahfizh' | 'akademik' | 'wawancara' | 'none';

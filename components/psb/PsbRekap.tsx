@@ -26,6 +26,7 @@ import {
 } from '../../services/psbCloudService';
 import { decryptAnyEnvelope, ensureDeviceVaultHydrated, isDeviceUnlockedForConfig, tryParseE2eeEnvelope } from '../../services/e2eeService';
 import { sanitizePendaftar } from '../../utils/sanitizePendaftar';
+import { isWrittenTestSubmissionRow } from './utils/psbWrittenTestUtils';
 import { LoadingFallback } from '../common/LoadingFallback';
 import { PsbExamCardModal } from './modals/PsbExamCardModal';
 import { PsbAcceptanceModal, PsbAttachmentOption, PsbBillingOption, PsbPlacementOption } from './modals/PsbAcceptanceModal';
@@ -572,8 +573,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             }
 
             const requirePsbE2ee = Boolean(settings.e2eeConfig?.enabled && settings.e2eeConfig?.modules?.psb);
+            const pendaftarOnlyRaw = combinedRawData.filter((row) => !isWrittenTestSubmissionRow(row));
             const psbDecryptRes = await decryptPsbCloudRowsWithReport(
-                combinedRawData,
+                pendaftarOnlyRaw,
                 settings.e2eeConfig?.enabled ? settings.e2eeConfig.keyId : undefined,
                 { requireEncrypted: requirePsbE2ee }
             );
@@ -614,6 +616,8 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 if (!rawEntry || typeof rawEntry !== 'object') continue;
                 // Lewati baris konfigurasi internal (_psb_portal_config / portals) jika script lama tidak menyaringnya
                 if (rawEntry.partCount !== undefined && rawEntry.payloadPart1 !== undefined && !rawEntry.namaLengkap) continue;
+                // Lewati baris hasil Tes Tertulis PSB agar tidak masuk sebagai data pendaftar ganda
+                if (isWrittenTestSubmissionRow(rawEntry)) continue;
 
                 // Unpack rawJson jika berasal dari portal_psb_submissions
                 const item: Record<string, any> = { ...rawEntry };

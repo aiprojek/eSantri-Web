@@ -20,6 +20,7 @@ import {
 } from './utils/psbWrittenTestUtils';
 import { PsbWrittenTestPrintModal } from './modals/PsbWrittenTestPrintModal';
 import { PsbWrittenTestPointsModal } from './modals/PsbWrittenTestPointsModal';
+import { PsbSmartInputModal } from './modals/PsbSmartInputModal';
 
 const DESIGN_STYLES: { id: PsbDesignStyle; label: string; swatch: string; desc: string }[] = [
     { id: 'classic', label: 'Classic', swatch: 'bg-[#1B4D3E] border-[#D4AF37]', desc: 'Klasik islami hijau-emas' },
@@ -94,6 +95,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
     const [previewHtml, setPreviewHtml] = useState<string | null>(null);
     const [isPrintOpen, setIsPrintOpen] = useState(false);
     const [isPointsModalOpen, setIsPointsModalOpen] = useState(false);
+    const [isSmartInputOpen, setIsSmartInputOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
     const providerMeta = getPsbCloudProviderMeta(config.backendProvider);
@@ -561,6 +563,14 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                         <div className="flex flex-wrap gap-2">
                             <button
                                 type="button"
+                                onClick={() => setIsSmartInputOpen(true)}
+                                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 shadow-2xs"
+                                title="Tempel soal dari Word atau teks biasa dan deteksi jenis soal otomatis"
+                            >
+                                <i className="bi bi-magic"></i> Smart Input
+                            </button>
+                            <button
+                                type="button"
                                 onClick={() => addQuestion('multiple_choice')}
                                 className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1"
                             >
@@ -828,6 +838,24 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                 onApply={(updatedQuestions, actualTotal) => {
                     updateActive({ questions: updatedQuestions }, true);
                     showToast(`Poin soal berhasil diatur ke total ${actualTotal} poin. Anda tetap bisa mengubah tiap soal secara manual.`, 'success');
+                }}
+            />
+
+            <PsbSmartInputModal
+                isOpen={isSmartInputOpen}
+                onClose={() => setIsSmartInputOpen(false)}
+                existingCount={activeTemplate.questions.length}
+                onApply={(incoming, mode) => {
+                    const nextQuestions = mode === 'replace'
+                        ? incoming
+                        : [...activeTemplate.questions, ...incoming];
+                    updateActive({ questions: nextQuestions }, true);
+                    showToast(
+                        mode === 'replace'
+                            ? `${incoming.length} soal berhasil diterapkan menggantikan daftar lama.`
+                            : `${incoming.length} soal berhasil ditambahkan ke daftar.`,
+                        'success'
+                    );
                 }}
             />
         </div>

@@ -953,6 +953,13 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
         ${isCalendarPrint ? '#calendar-print-area .printable-content-wrapper { width: 21cm; min-height: 29.7cm; box-sizing: border-box; }' : ''}
     </style>`;
 
+    const safeDocTitle = String(fileName || 'Dokumen')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     doc.open();
     doc.write(`
         <!DOCTYPE html>
@@ -960,7 +967,7 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
         <head>
             <meta charset="UTF-8" />
             <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
-            <title>${fileName}</title>
+            <title>${safeDocTitle}</title>
             ${styles}
         </head>
         <body>

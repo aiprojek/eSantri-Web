@@ -350,6 +350,7 @@ export const psbPanduan: PanduanSectionData = {
                                 <li><strong>Kunci Jawaban Aman:</strong> Kunci benar &amp; rubrik koreksi isian hanya tersimpan di aplikasi admin dan <strong>tidak pernah disertakan</strong> ke file HTML peserta.</li>
                                 <li><strong>Cetak Soal (Tes Luring):</strong> Tersedia tombol <em>Cetak Soal</em> (A4/F4) dengan kop resmi, kotak identitas tulis tangan, garis jawab isian, dukungan RTL/font Arab otomatis, kode paket acak, serta opsi terpisah <em>Kunci Jawaban (Khusus Penguji)</em>.</li>
                                 <li><strong>Atur Bobot Poin ke 100:</strong> Gunakan tombol <em>Atur Bobot ke 100</em> di daftar soal untuk membagi poin otomatis (rasio jenis, persentase kategori, atau bagi rata) dengan total tepat bulat. Poin tiap soal tetap bebas diubah manual.</li>
+                                <li><strong>Smart Input (Paste dari Word):</strong> Tempel banyak soal sekaligus untuk dideteksi otomatis menjadi PG, Menjodohkan (<code>→</code>, <code>=</code>, <code>|</code>, atau Tab Word), maupun Isian (termasuk isian bersub-poin <code>a./b.</code> dengan opsi <em>Pecah Sub-soal</em>).</li>
                             </ul>
                         </div>
                         <div className="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-1.5">

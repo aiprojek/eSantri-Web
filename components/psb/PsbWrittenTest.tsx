@@ -322,7 +322,9 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
         const parsedEssay: Record<string, number> = {};
         for (const [qid, raw] of Object.entries(gradingEssayScores)) {
             if (raw !== '' && Number.isFinite(Number(raw))) {
-                parsedEssay[qid] = Number(raw);
+                const qObj = template?.questions.find((q) => q.id === qid);
+                const maxPts = qObj ? Math.max(0, Number(qObj.points) || 0) : 100;
+                parsedEssay[qid] = Math.max(0, Math.min(maxPts, Number(raw)));
             }
         }
         const overrideVal =
@@ -933,7 +935,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                         <span className="font-bold text-slate-800">Soal {idx + 1}:</span>{' '}
                                                         <span
                                                             dir={getAutoTextDir(q.prompt)}
-                                                            className={`font-bold text-slate-800 ${containsArabicText(q.prompt) ? 'font-serif text-[15px] leading-loose' : ''} ${getAutoTextDir(q.prompt) === 'rtl' ? 'block text-right mt-1' : ''}`}
+                                                            className={`font-bold text-slate-800 whitespace-pre-line ${containsArabicText(q.prompt) ? 'font-serif text-[15px] leading-loose' : ''} ${getAutoTextDir(q.prompt) === 'rtl' ? 'block text-right mt-1' : ''}`}
                                                         >
                                                             {q.prompt}
                                                         </span>
@@ -1000,7 +1002,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                         {q.essayKeyNote && (
                                                             <div
                                                                 dir={getAutoTextDir(q.essayKeyNote)}
-                                                                className={`text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 ${
+                                                                className={`text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 whitespace-pre-line ${
                                                                     containsArabicText(q.essayKeyNote) ? 'font-serif text-sm leading-loose' : ''
                                                                 } ${getAutoTextDir(q.essayKeyNote) === 'rtl' ? 'text-right' : ''}`}
                                                             >

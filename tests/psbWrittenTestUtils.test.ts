@@ -6,6 +6,7 @@ import {
     buildWrittenTestPrintableModel,
     buildWrittenTestStandaloneHtml,
     containsArabicText,
+    deriveWrittenTestSubmissionId,
     distributeWrittenTestPoints,
     getAutoTextDir,
     getSuggestedTypePercentages,
@@ -145,9 +146,19 @@ describe('psbWrittenTestUtils', () => {
         expect(matchWrittenTestToPendaftar({ namaLengkap: 'Ahmad Fauzi' }, pendaftar).matchReason).toBe('none');
     });
 
-    it('parses answers safely and parses WA backup blocks', () => {
+    it('parses answers safely (stripping unsafe keys) and parses WA backup blocks', () => {
         expect(parseWrittenTestAnswers('[object Object]')).toEqual({});
         expect(parseWrittenTestAnswers('{"q1":"1"}')).toEqual({ q1: '1' });
+        const polluted = parseWrittenTestAnswers('{"q1":"2","__proto__":{"polluted":"yes"},"constructor":{"bad":"1"},"q2":{"p1":"ok","prototype":"no"}}');
+        expect(Object.prototype.hasOwnProperty.call(polluted, '__proto__')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(polluted, 'constructor')).toBe(false);
+        expect(polluted.q1).toBe('2');
+        expect(polluted.q2).toEqual({ p1: 'ok' });
+
+        // Deterministic IDs prevent duplicates when re-pulling identical cloud rows
+        const row = { testId: 't1', nomorRegistrasi: 'PSB-2026-001', submittedAt: '2026-12-22T10:00:00.000Z' };
+        expect(deriveWrittenTestSubmissionId(row)).toBe(deriveWrittenTestSubmissionId({ ...row }));
+
         const backup = parseWrittenTestWaBackup('Halo\nPSB_TEST_START\n{"testId":"t1","namaLengkap":"Budi","answers":{"q1":"2"}}\nPSB_TEST_END\nTerima kasih');
         expect(backup?.namaLengkap).toBe('Budi');
         expect(backup?.answers?.q1).toBe('2');
@@ -193,6 +204,8 @@ describe('psbWrittenTestUtils', () => {
         expect(trickyHtml).toContain('<\\/script>');
         expect(trickyHtml).toContain('family=Amiri');
         expect(trickyHtml).toContain('function getTextDir');
+        expect(trickyHtml).toContain('document.getElementsByName');
+        expect(trickyHtml).not.toContain('querySelector(\'input[name="ans_\' + q.id');
     });
 
     it('detects Arabic text and computes automatic RTL direction accurately', () => {

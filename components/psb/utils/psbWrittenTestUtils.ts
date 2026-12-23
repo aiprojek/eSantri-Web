@@ -289,17 +289,40 @@ export function gradeWrittenTestSubmission(
 export function deriveWrittenTestSubmissionId(raw: Record<string, any>): string {
     const existing = String(raw.id || raw.submissionId || '').trim();
     if (existing) return existing;
+    const submittedStamp = String(raw.submittedAt || raw.Timestamp || '').trim();
     const seed = [
         raw.testId || 'test',
         normalizeRegNo(raw.nomorRegistrasi) || normalizeNameKey(raw.namaLengkap) || 'anon',
-        String(raw.submittedAt || raw.Timestamp || Date.now()),
+        submittedStamp || 'no_ts',
     ].join('|');
     let hash = 2166136261;
     for (let i = 0; i < seed.length; i++) {
         hash ^= seed.charCodeAt(i);
         hash = Math.imul(hash, 16777619);
     }
-    return `wt_${(hash >>> 0).toString(36)}_${Date.now().toString(36)}`;
+    const base = `wt_${(hash >>> 0).toString(36)}`;
+    // Keep ID deterministic when submittedAt/Timestamp is present so cloud re-pulls update instead of duplicating.
+    return submittedStamp ? base : `${base}_${Date.now().toString(36)}`;
+}
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeParsedAnswersObject(input: Record<string, unknown>): Record<string, string | Record<string, string>> {
+    const clean: Record<string, string | Record<string, string>> = Object.create(null);
+    for (const [k, v] of Object.entries(input)) {
+        if (UNSAFE_OBJECT_KEYS.has(k)) continue;
+        if (typeof v === 'string') {
+            clean[k] = v;
+        } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+            const nested: Record<string, string> = Object.create(null);
+            for (const [nk, nv] of Object.entries(v as Record<string, unknown>)) {
+                if (UNSAFE_OBJECT_KEYS.has(nk)) continue;
+                if (typeof nv === 'string') nested[nk] = nv;
+            }
+            clean[k] = nested;
+        }
+    }
+    return { ...clean };
 }
 
 export function parseWrittenTestAnswers(rawAnswers: unknown): Record<string, string | Record<string, string>> {
@@ -308,14 +331,14 @@ export function parseWrittenTestAnswers(rawAnswers: unknown): Record<string, str
         try {
             const parsed = JSON.parse(rawAnswers);
             if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                return parsed as Record<string, string | Record<string, string>>;
+                return sanitizeParsedAnswersObject(parsed as Record<string, unknown>);
             }
         } catch {
             return {};
         }
     }
     if (typeof rawAnswers === 'object' && !Array.isArray(rawAnswers)) {
-        return rawAnswers as Record<string, string | Record<string, string>>;
+        return sanitizeParsedAnswersObject(rawAnswers as Record<string, unknown>);
     }
     return {};
 }
@@ -671,7 +694,7 @@ if (qContainer) {
         return '<div class="${qCardClass}" data-qid="' + escHtml(q.id) + '">' +
             '<div class="flex items-center justify-between gap-2">' +
                 '<span class="text-xs font-bold px-2 py-0.5 rounded-full ${badgeClass}">Soal ' + (idx + 1) + ' • ' + typeLabel + '</span>' +
-                '<span class="text-xs font-semibold opacity-75">' + q.points + ' poin</span>' +
+                '<span class="text-xs font-semibold opacity-75">' + (Number(q.points) || 0) + ' poin</span>' +
             '</div>' +
             '<div dir="' + (pRtl ? 'rtl' : 'auto') + '" class="text-sm sm:text-base font-semibold leading-relaxed whitespace-pre-wrap' + arabicTextClasses(q.prompt) + '">' + escHtml(q.prompt) + '</div>' +
             body +
@@ -715,18 +738,22 @@ function collectWrittenTestPayload() {
     const answers = {};
     WT_QUESTIONS.forEach(function(q) {
         if (q.type === 'multiple_choice') {
-            const sel = document.querySelector('input[name="ans_' + q.id + '"]:checked');
-            answers[q.id] = sel ? sel.value : '';
+            const radios = document.getElementsByName('ans_' + q.id);
+            let picked = '';
+            for (let i = 0; i < radios.length; i++) {
+                if (radios[i].checked) { picked = radios[i].value; break; }
+            }
+            answers[q.id] = picked;
         } else if (q.type === 'matching') {
             const map = {};
             (q.leftItems || []).forEach(function(li) {
-                const el = document.querySelector('select[name="match_' + q.id + '__' + li.pairId + '"]');
-                map[li.pairId] = el ? el.value : '';
+                const nodes = document.getElementsByName('match_' + q.id + '__' + li.pairId);
+                map[li.pairId] = nodes && nodes[0] ? nodes[0].value : '';
             });
             answers[q.id] = map;
         } else {
-            const el = document.querySelector('textarea[name="ans_' + q.id + '"]');
-            answers[q.id] = el ? el.value.trim() : '';
+            const nodes = document.getElementsByName('ans_' + q.id);
+            answers[q.id] = nodes && nodes[0] ? nodes[0].value.trim() : '';
         }
     });
     const subId = 'wt_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);

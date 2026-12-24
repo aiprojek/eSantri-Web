@@ -1,20 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import type { Pendaftar, PondokSettings, PsbConfig, PsbWrittenTestTemplate } from '../types';
 import {
+    DEFAULT_PSB_TEST_WA_OFFLINE_TEMPLATE,
+    DEFAULT_PSB_TEST_WA_ONLINE_TEMPLATE,
     PSB_WRITTEN_TEST_RECORD_TYPE,
     PSB_WRITTEN_TEST_SHEET_NAME,
     buildWrittenTestPrintableModel,
     buildWrittenTestStandaloneHtml,
+    buildWrittenTestWaOnlineRulesText,
+    buildWrittenTestWaVars,
     containsArabicText,
     deriveWrittenTestSubmissionId,
     distributeWrittenTestPoints,
+    formatIsoDateToDmy,
     getAutoTextDir,
     getSuggestedTypePercentages,
+    getWrittenTestOnlineLink,
+    getWrittenTestWaLogKey,
+    getWrittenTestWaMissingWarnings,
+    getWrittenTestWaSentLog,
     gradeWrittenTestSubmission,
     isWrittenTestSubmissionRow,
     matchWrittenTestToPendaftar,
     parseWrittenTestAnswers,
     parseWrittenTestWaBackup,
+    renderWrittenTestWaMessage,
+    resolveWrittenTestTemplateForPendaftar,
 } from '../components/psb/utils/psbWrittenTestUtils';
 
 const sampleTemplate: PsbWrittenTestTemplate = {
@@ -361,5 +372,221 @@ describe('psbWrittenTestUtils', () => {
         const suggested = getSuggestedTypePercentages(onlyPgEssay);
         expect(suggested.matching).toBe(0);
         expect(suggested.multiple_choice + suggested.matching + suggested.essay).toBe(100);
+    });
+
+    it('renders optional schedule gate, anti-leave warning tolerance, and online-only rules without affecting offline print', () => {
+        const guardedTemplate: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            durationMinutes: 30,
+            activeWindowEnabled: true,
+            activeStartDate: '2026-12-27',
+            activeStartTime: '09:00',
+            activeEndDate: '2026-12-27',
+            activeEndTime: '13:00',
+            antiLeaveEnabled: true,
+            antiLeaveMaxWarnings: 2,
+        };
+
+        const guardedHtml = buildWrittenTestStandaloneHtml({
+            template: guardedTemplate,
+            config: sampleConfig,
+            settings: sampleSettings,
+        });
+
+        expect(guardedHtml).toContain('id="wtOnlineRulesBox"');
+        expect(guardedHtml).toContain('Tata Tertib Ujian Online');
+        expect(guardedHtml).toContain('id="wtScheduleGate"');
+        expect(guardedHtml).toContain('id="wtLeaveWarningModal"');
+        expect(guardedHtml).toContain('id="wtPendingBanner"');
+        expect(guardedHtml).toContain('"activeWindowEnabled":true');
+        expect(guardedHtml).toContain('"antiLeaveEnabled":true');
+        expect(guardedHtml).toContain('"antiLeaveMaxWarnings":2');
+        expect(guardedHtml).toContain('27/12/2026 pukul 09:00');
+        expect(guardedHtml).toContain('27/12/2026 pukul 13:00');
+        expect(guardedHtml).toContain('2× peringatan');
+        expect(guardedHtml).toContain('otomatis mengirim jawaban seadanya');
+
+        // Zero tolerance copy when antiLeaveMaxWarnings = 0
+        const strictHtml = buildWrittenTestStandaloneHtml({
+            template: { ...guardedTemplate, antiLeaveMaxWarnings: 0 },
+            config: sampleConfig,
+            settings: sampleSettings,
+        });
+        expect(strictHtml).toContain('"antiLeaveMaxWarnings":0');
+        expect(strictHtml).toContain('percobaan pertama meninggalkan halaman');
+
+        // Disabled controls must omit Tata Tertib Ujian Online box
+        const relaxedTemplate: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            durationMinutes: 0,
+            activeWindowEnabled: false,
+            antiLeaveEnabled: false,
+        };
+        const relaxedHtml = buildWrittenTestStandaloneHtml({
+            template: relaxedTemplate,
+            config: sampleConfig,
+            settings: sampleSettings,
+        });
+        expect(relaxedHtml).not.toContain('id="wtOnlineRulesBox"');
+        expect(relaxedHtml).toContain('"activeWindowEnabled":false');
+        expect(relaxedHtml).toContain('"antiLeaveEnabled":false');
+
+        // Validate inline <script> syntax for both guarded and relaxed outputs
+        for (const out of [guardedHtml, strictHtml, relaxedHtml]) {
+            const scripts = [...out.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)]
+                .map((m) => m[1])
+                .filter((code) => code.trim().length > 0);
+            expect(scripts.length).toBeGreaterThanOrEqual(2);
+            for (const code of scripts) {
+                expect(() => new Function(code)).not.toThrow();
+            }
+        }
+
+        // Offline print model must not leak online-only rule settings
+        const offlineModel = buildWrittenTestPrintableModel(guardedTemplate, { mode: 'participant', seed: 1234 });
+        const offlineJson = JSON.stringify(offlineModel);
+        expect(offlineJson).not.toContain('Tata Tertib Ujian Online');
+        expect(offlineJson).not.toContain('antiLeave');
+        expect(offlineJson).not.toContain('activeWindow');
+    });
+
+    it('builds online and offline WA invitation messages with dd/mm/yyyy DOB, rules, and missing-data warnings', () => {
+        expect(formatIsoDateToDmy('2012-05-10')).toBe('10/05/2012');
+        expect(formatIsoDateToDmy('5/6/2013')).toBe('05/06/2013');
+        expect(formatIsoDateToDmy('')).toBe('');
+
+        const guardedTemplate: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            durationMinutes: 45,
+            activeWindowEnabled: true,
+            activeStartDate: '2026-12-27',
+            activeStartTime: '09:00',
+            activeEndDate: '2026-12-27',
+            activeEndTime: '13:00',
+            antiLeaveEnabled: true,
+            antiLeaveMaxWarnings: 1,
+        };
+        const rulesText = buildWrittenTestWaOnlineRulesText(guardedTemplate);
+        expect(rulesText).toContain('27/12/2026 pukul 09:00');
+        expect(rulesText).toContain('45 menit');
+        expect(rulesText).toContain('1× peringatan');
+
+        const pendaftar = {
+            id: 10,
+            nomorRegistrasi: 'PSB-2026-MTS-010',
+            namaLengkap: 'Ahmad Fauzi',
+            tanggalLahir: '2012-05-10',
+            nomorHpWali: '081234567890',
+            jenjangId: 1,
+            jalurPendaftaran: 'Prestasi',
+            gelombang: 2,
+            namaWali: 'Bpk. Hasan',
+        } as unknown as Pendaftar;
+
+        const waSettings = {
+            mode: 'online' as const,
+            onlineLink: 'https://contoh.id/tes.html',
+            offlineDate: '2026-12-28',
+            offlineTime: '08:00',
+            offlineLocation: 'Aula Utama',
+            offlineNotes: 'Bawa pensil 2B',
+        };
+
+        const vars = buildWrittenTestWaVars(pendaftar, sampleSettings, guardedTemplate, waSettings);
+        expect(vars.noReg).toBe('PSB-2026-MTS-010');
+        expect(vars.tanggalLahir).toBe('10/05/2012');
+        expect(vars.linkTes).toBe('https://contoh.id/tes.html');
+        expect(vars.ruangUjian).toBe('Aula Utama');
+
+        const onlineMsg = renderWrittenTestWaMessage(DEFAULT_PSB_TEST_WA_ONLINE_TEMPLATE, vars);
+        expect(onlineMsg).toContain('PSB-2026-MTS-010');
+        expect(onlineMsg).toContain('10/05/2012');
+        expect(onlineMsg).toContain('https://contoh.id/tes.html');
+        expect(onlineMsg).toContain('1× peringatan');
+        expect(onlineMsg).not.toContain('{noReg}');
+        expect(onlineMsg).not.toContain('{linkTes}');
+
+        const offlineMsg = renderWrittenTestWaMessage(DEFAULT_PSB_TEST_WA_OFFLINE_TEMPLATE, vars);
+        expect(offlineMsg).toContain('Aula Utama');
+        expect(offlineMsg).toContain('Bawa pensil 2B');
+        expect(offlineMsg).toContain('08:00 WIB');
+
+        // Prototype-safety: unknown/constructor keys stay literal
+        expect(renderWrittenTestWaMessage('Tes {constructor} {__proto__}', vars)).toContain('{constructor}');
+
+        // Missing-data warnings
+        expect(getWrittenTestWaMissingWarnings(pendaftar, 'online', waSettings)).toEqual([]);
+        expect(getWrittenTestWaMissingWarnings({}, 'online', { mode: 'online' })).toEqual([
+            'No. WA kosong/tidak valid',
+            'Tgl lahir kosong',
+            'Link tes online belum diisi',
+        ]);
+        expect(getWrittenTestWaMissingWarnings({}, 'offline', { mode: 'offline' })).toEqual([
+            'No. WA kosong/tidak valid',
+            'Tgl lahir kosong',
+        ]);
+    });
+
+    it('matches test templates and online links per jenjang without leaking URLs across jenjang', () => {
+        const tplMts: PsbWrittenTestTemplate = { ...sampleTemplate, id: 'tpl_mts', name: 'Tes MTs', targetJenjangId: 1 };
+        const tplMa: PsbWrittenTestTemplate = { ...sampleTemplate, id: 'tpl_ma', name: 'Tes MA', targetJenjangId: 2 };
+        const templates = [tplMts, tplMa];
+
+        const pMts = { id: 1, namaLengkap: 'Santri MTs', jenjangId: 1, tanggalLahir: '2012-01-01', nomorHpWali: '081234567890' } as unknown as Pendaftar;
+        const pMa = { id: 2, namaLengkap: 'Santri MA', jenjangId: 2, tanggalLahir: '2009-01-01', nomorHpWali: '081234567891' } as unknown as Pendaftar;
+        const pSmk = { id: 3, namaLengkap: 'Santri SMK', jenjangId: 3, tanggalLahir: '2009-02-02', nomorHpWali: '081234567892' } as unknown as Pendaftar;
+
+        const waSettings = {
+            mode: 'online' as const,
+            autoMatchByJenjang: true,
+            selectedTestId: 'tpl_mts',
+            onlineLink: 'https://legacy-mts.id/tes.html', // legacy fallback only for tpl_mts
+            onlineLinksByTestId: {
+                tpl_mts: 'https://mts.id/tes.html',
+                // tpl_ma intentionally empty
+            },
+        };
+
+        // Exact auto-matching
+        const matchMts = resolveWrittenTestTemplateForPendaftar(pMts, templates, waSettings);
+        expect(matchMts.template?.id).toBe('tpl_mts');
+        expect(matchMts.matchType).toBe('exact_jenjang');
+        expect(matchMts.isMismatch).toBe(false);
+        expect(getWrittenTestOnlineLink(waSettings, matchMts.template?.id)).toBe('https://mts.id/tes.html');
+        expect(getWrittenTestWaMissingWarnings(pMts, 'online', waSettings, matchMts)).toEqual([]);
+
+        // MA must get tpl_ma and EMPTY link (NEVER MTs's URL or legacy fallback!)
+        const matchMa = resolveWrittenTestTemplateForPendaftar(pMa, templates, waSettings);
+        expect(matchMa.template?.id).toBe('tpl_ma');
+        expect(matchMa.matchType).toBe('exact_jenjang');
+        expect(getWrittenTestOnlineLink(waSettings, matchMa.template?.id)).toBe('');
+        expect(getWrittenTestWaMissingWarnings(pMa, 'online', waSettings, matchMa)).toEqual([
+            'Link tes "Tes MA" belum diisi',
+        ]);
+
+        // Unmapped jenjang falls back with mismatch warning
+        const matchSmk = resolveWrittenTestTemplateForPendaftar(pSmk, templates, waSettings);
+        expect(matchSmk.matchType).toBe('fallback');
+        expect(matchSmk.isMismatch).toBe(true);
+        expect(getWrittenTestWaMissingWarnings(pSmk, 'online', waSettings, matchSmk)).toContain('Jenjang paket tes berbeda');
+
+        // Forced manual mode triggers mismatch warning when jenjang differs
+        const forcedMaWithMts = resolveWrittenTestTemplateForPendaftar(pMa, templates, {
+            ...waSettings,
+            autoMatchByJenjang: false,
+            selectedTestId: 'tpl_mts',
+        });
+        expect(forcedMaWithMts.template?.id).toBe('tpl_mts');
+        expect(forcedMaWithMts.isMismatch).toBe(true);
+
+        // Per-test sent log isolation (plus legacy backward compatibility)
+        const logs = {
+            [getWrittenTestWaLogKey(1, 'tpl_mts')]: { mode: 'online' as const, sentAt: '2026-12-23T10:00:00.000Z', testId: 'tpl_mts' },
+            '2': { mode: 'online' as const, sentAt: '2026-12-22T10:00:00.000Z', testId: 'tpl_ma' },
+        };
+        expect(getWrittenTestWaSentLog(logs, 1, 'tpl_mts')?.testId).toBe('tpl_mts');
+        expect(getWrittenTestWaSentLog(logs, 1, 'tpl_ma')).toBeUndefined();
+        expect(getWrittenTestWaSentLog(logs, 2, 'tpl_ma')?.testId).toBe('tpl_ma');
+        expect(getWrittenTestWaSentLog(logs, 2, 'tpl_mts')).toBeUndefined();
     });
 });

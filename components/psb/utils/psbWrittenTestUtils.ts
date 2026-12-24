@@ -7,10 +7,13 @@ import {
     PsbWrittenTestQuestion,
     PsbWrittenTestSubmission,
     PsbWrittenTestTemplate,
+    PsbWrittenTestWaMode,
+    PsbWrittenTestWaSettings,
 } from '../../../types';
 import { getStandaloneDocumentStylesSync } from '../../../utils/standaloneStyles';
 import { buildPsbStandaloneCloudHelperJs } from '../../../services/psbCloudService';
-import { escapePsbHtml, formatPsbWaNumber } from './psbUtils';
+import { cleanPhoneNumber, escapePsbHtml, formatPsbWaNumber, getPsbRegistrationNumber } from './psbUtils';
+import { appendPsbWaFooter, formatIndonesianDateSafe, stripPsbWaFooter } from './psbExamCardUtils';
 
 export const PSB_WRITTEN_TEST_RECORD_TYPE = 'written_test';
 export const PSB_WRITTEN_TEST_SHEET_NAME = 'Hasil Tes PSB';
@@ -376,6 +379,35 @@ export function buildWrittenTestStandaloneHtml(options: {
     const jenjangName = targetJenjang ? targetJenjang.nama : 'Semua Jenjang';
     const tahunAjaran = template.tahunAjaranAktif || config.tahunAjaranAktif || '';
     const durationMinutes = Math.max(0, Number(template.durationMinutes) || 0);
+    const activeStartDate = (template.activeStartDate || '').trim();
+    const activeStartTime = (template.activeStartTime || '09:00').trim();
+    const activeEndDate = (template.activeEndDate || '').trim();
+    const activeEndTime = (template.activeEndTime || '13:00').trim();
+    const hasValidWindowDates = Boolean(template.activeWindowEnabled && activeStartDate && activeEndDate);
+    const antiLeaveEnabled = Boolean(template.antiLeaveEnabled);
+    const antiLeaveMaxWarnings = Math.max(0, Math.min(10, Math.floor(Number(template.antiLeaveMaxWarnings ?? 1))));
+
+    const formatDmyLabel = (isoDate: string): string => {
+        const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        return m ? `${m[3]}/${m[2]}/${m[1]}` : isoDate;
+    };
+    const scheduleLabelStart = hasValidWindowDates ? `${formatDmyLabel(activeStartDate)} pukul ${activeStartTime}` : '';
+    const scheduleLabelEnd = hasValidWindowDates ? `${formatDmyLabel(activeEndDate)} pukul ${activeEndTime}` : '';
+
+    const onlineRules: string[] = [];
+    if (hasValidWindowDates) {
+        onlineRules.push(`Jadwal ujian hanya terbuka pada <strong>${escapePsbHtml(scheduleLabelStart)}</strong> s.d. <strong>${escapePsbHtml(scheduleLabelEnd)}</strong> (mengikuti waktu perangkat). Saat jam tutup tiba, jawaban yang sudah terisi otomatis dikirim.`);
+    }
+    if (durationMinutes > 0) {
+        onlineRules.push(`Durasi pengerjaan adalah <strong>${durationMinutes} menit</strong>. Jika waktu habis, aplikasi akan <strong>otomatis mengirim jawaban seadanya</strong> ke server.`);
+    }
+    if (antiLeaveEnabled) {
+        if (antiLeaveMaxWarnings === 0) {
+            onlineRules.push(`Dilarang berpindah tab, meminimalkan layar, atau menutup halaman soal. Pada percobaan pertama meninggalkan halaman, <strong>jawaban seadanya langsung dikirim otomatis</strong> ke server.`);
+        } else {
+            onlineRules.push(`Dilarang berpindah tab, meminimalkan layar, atau menutup halaman soal. Anda memiliki toleransi <strong>${antiLeaveMaxWarnings}× peringatan</strong>; pelanggaran berikutnya akan <strong>otomatis mengirim jawaban seadanya</strong> ke server.`);
+        }
+    }
 
     // CRITICAL SECURITY: Strip correctOptionIndex, essayKeyNote, and canonical matching answer pairs!
     // Only send safe question payloads for rendering.
@@ -527,6 +559,24 @@ ${standaloneStyles}
 
   <div class="p-5 sm:p-8 space-y-6">
     ${safeInstructions ? `<div class="p-3.5 rounded-xl text-xs sm:text-sm leading-relaxed ${badgeClass}"><i class="bi bi-info-circle-fill mr-1.5"></i>${safeInstructions}</div>` : ''}
+    ${onlineRules.length > 0 ? `<div id="wtOnlineRulesBox" class="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs leading-relaxed space-y-1.5"><div class="font-bold flex items-center gap-1.5 text-amber-900"><i class="bi bi-shield-exclamation"></i> Tata Tertib Ujian Online</div><ul class="list-disc pl-5 space-y-1">${onlineRules.map((r) => `<li>${r}</li>`).join('')}</ul></div>` : ''}
+
+    <div id="wtPendingBanner" style="display:none;" class="p-3.5 rounded-xl border border-blue-300 bg-blue-50 text-blue-950 text-xs flex flex-wrap items-center justify-between gap-2">
+      <span><i class="bi bi-cloud-arrow-up-fill mr-1 text-blue-700"></i><strong>Jawaban sesi sebelumnya ditemukan</strong> (belum sempat terkirim saat halaman tertutup).</span>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="resendWtPendingBackup()" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]">Kirim Sekarang</button>
+        <button type="button" onclick="dismissWtPendingBackup()" class="px-2.5 py-1.5 rounded-lg border border-blue-300 bg-white text-blue-800 font-semibold text-[11px]">Abaikan</button>
+      </div>
+    </div>
+
+    <div id="wtScheduleGate" style="display:none;" class="p-6 sm:p-8 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 text-slate-800 text-center space-y-3">
+      <div id="wtGateIcon" class="w-16 h-16 mx-auto rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-3xl">
+        <i class="bi bi-clock-history"></i>
+      </div>
+      <h2 id="wtGateTitle" class="text-lg sm:text-xl font-extrabold">Ujian Belum Dimulai</h2>
+      <p id="wtGateDesc" class="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed"></p>
+      <div id="wtGateCountdown" class="inline-block px-4 py-2 rounded-xl bg-white border border-slate-200 font-mono text-base sm:text-lg font-extrabold text-slate-900" style="display:none;"></div>
+    </div>
 
     <form id="psbTestForm" class="space-y-6" onsubmit="event.preventDefault();">
       <section class="${qCardClass}">
@@ -557,7 +607,7 @@ ${standaloneStyles}
 
       <div id="wtErrorBanner" style="display:none;" class="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-medium"></div>
 
-      <button type="button" id="wtSubmitBtn" onclick="submitWrittenTest()" class="w-full py-3.5 rounded-xl font-bold text-sm shadow-md transition flex items-center justify-center gap-2 ${btnClass}">
+      <button type="button" id="wtSubmitBtn" onclick="submitWrittenTest('manual')" class="w-full py-3.5 rounded-xl font-bold text-sm shadow-md transition flex items-center justify-center gap-2 ${btnClass}">
         <i class="bi bi-send-check-fill text-lg"></i> Kirim Jawaban Tes
       </button>
     </form>
@@ -593,6 +643,20 @@ ${standaloneStyles}
   </div>
 </div>
 
+<!-- Modal Peringatan Pindah Tab -->
+<div id="wtLeaveWarningModal" style="display:none;" class="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white text-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 border-t-4 border-rose-600">
+    <div class="w-14 h-14 mx-auto rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-3xl">
+      <i class="bi bi-exclamation-triangle-fill"></i>
+    </div>
+    <h3 id="wtLeaveWarnTitle" class="text-lg font-extrabold text-center text-rose-900">Peringatan Ujian</h3>
+    <p id="wtLeaveWarnDesc" class="text-xs text-slate-700 text-center leading-relaxed"></p>
+    <button type="button" onclick="document.getElementById('wtLeaveWarningModal').style.display='none'" class="w-full py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs">
+      Saya Mengerti, Lanjutkan Tes
+    </button>
+  </div>
+</div>
+
 <script>
 ${cloudHelperJs}
 const WT_META = ${JSON.stringify({
@@ -604,6 +668,15 @@ const WT_META = ${JSON.stringify({
         shuffleQuestions: Boolean(template.shuffleQuestions),
         shuffleOptions: Boolean(template.shuffleOptions),
         durationMinutes,
+        activeWindowEnabled: hasValidWindowDates,
+        activeStartDate: hasValidWindowDates ? activeStartDate : '',
+        activeStartTime: hasValidWindowDates ? activeStartTime : '',
+        activeEndDate: hasValidWindowDates ? activeEndDate : '',
+        activeEndTime: hasValidWindowDates ? activeEndTime : '',
+        scheduleLabelStart,
+        scheduleLabelEnd,
+        antiLeaveEnabled,
+        antiLeaveMaxWarnings,
         adminPhone,
         ponpesName: settings.namaPonpes || 'Pondok Pesantren',
         sheetName: PSB_WRITTEN_TEST_SHEET_NAME,
@@ -710,8 +783,36 @@ if (qContainer) {
 }
 
 let wtTimerInterval = null;
+let wtGateInterval = null;
 let wtSubmitted = false;
-if (WT_META.durationMinutes > 0) {
+let wtExamActive = false;
+let wtLeaveCount = 0;
+let wtLastLeaveAt = 0;
+let wtIsSubmitting = false;
+const WT_PENDING_KEY = 'esantri_wt_pending_' + String(WT_META.testId || 'default');
+
+function parseLocalDateTime(isoDate, hhmm) {
+    if (!isoDate) return null;
+    const dm = String(isoDate).match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+    if (!dm) return null;
+    const tm = String(hhmm || '00:00').match(/^(\\d{1,2}):(\\d{2})$/);
+    const hh = tm ? Number(tm[1]) : 0;
+    const mm = tm ? Number(tm[2]) : 0;
+    return new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), hh, mm, 0, 0).getTime();
+}
+
+function formatCountdownMs(ms) {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const days = Math.floor(totalSec / 86400);
+    const hrs = Math.floor((totalSec % 86400) / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const clock = String(hrs).padStart(2, '0') + ':' + String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+    return days > 0 ? (days + ' hari ' + clock) : clock;
+}
+
+function startExamTimer() {
+    if (wtTimerInterval || WT_META.durationMinutes <= 0) return;
     let remainingSec = WT_META.durationMinutes * 60;
     const timerEl = document.getElementById('timerText');
     wtTimerInterval = setInterval(function() {
@@ -724,12 +825,170 @@ if (WT_META.durationMinutes > 0) {
         if (remainingSec <= 60 && timerEl) timerEl.classList.add('text-amber-300');
         if (remainingSec <= 0) {
             clearInterval(wtTimerInterval);
-            submitWrittenTest(true);
+            submitWrittenTest('timeout');
         }
     }, 1000);
 }
 
-function collectWrittenTestPayload() {
+function unlockExamForm() {
+    const formEl = document.getElementById('psbTestForm');
+    const gateEl = document.getElementById('wtScheduleGate');
+    const timerBox = document.getElementById('timerBox');
+    if (gateEl) gateEl.style.display = 'none';
+    if (formEl) formEl.style.display = '';
+    if (timerBox) timerBox.style.display = '';
+    wtExamActive = true;
+    startExamTimer();
+}
+
+function checkPendingBackup() {
+    try {
+        const raw = localStorage.getItem(WT_PENDING_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && parsed.answers) {
+            const banner = document.getElementById('wtPendingBanner');
+            if (banner) banner.style.display = 'flex';
+        }
+    } catch (_) {}
+}
+
+function savePendingBackup(payload) {
+    try {
+        localStorage.setItem(WT_PENDING_KEY, JSON.stringify(payload));
+    } catch (_) {}
+}
+
+function dismissWtPendingBackup() {
+    try { localStorage.removeItem(WT_PENDING_KEY); } catch (_) {}
+    const banner = document.getElementById('wtPendingBanner');
+    if (banner) banner.style.display = 'none';
+}
+
+async function resendWtPendingBackup() {
+    try {
+        const raw = localStorage.getItem(WT_PENDING_KEY);
+        if (!raw) return;
+        const payload = JSON.parse(raw);
+        if (!payload || typeof payload !== 'object') return;
+        await submitWrittenTest(payload.submitReason || 'page_close', payload);
+    } catch (_) {}
+}
+
+(function initScheduleAndExam() {
+    checkPendingBackup();
+    const formEl = document.getElementById('psbTestForm');
+    const gateEl = document.getElementById('wtScheduleGate');
+    const gateTitle = document.getElementById('wtGateTitle');
+    const gateDesc = document.getElementById('wtGateDesc');
+    const gateIcon = document.getElementById('wtGateIcon');
+    const gateCd = document.getElementById('wtGateCountdown');
+    const timerBox = document.getElementById('timerBox');
+
+    const startTs = WT_META.activeWindowEnabled ? parseLocalDateTime(WT_META.activeStartDate, WT_META.activeStartTime) : null;
+    const endTs = WT_META.activeWindowEnabled ? parseLocalDateTime(WT_META.activeEndDate, WT_META.activeEndTime) : null;
+
+    if (!startTs || !endTs || endTs <= startTs) {
+        unlockExamForm();
+        return;
+    }
+
+    function tickSchedule() {
+        if (wtSubmitted) {
+            if (wtGateInterval) clearInterval(wtGateInterval);
+            return;
+        }
+        const now = Date.now();
+        if (now < startTs) {
+            wtExamActive = false;
+            if (formEl) formEl.style.display = 'none';
+            if (timerBox) timerBox.style.display = 'none';
+            if (gateEl) gateEl.style.display = 'block';
+            if (gateIcon) {
+                gateIcon.className = 'w-16 h-16 mx-auto rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-3xl';
+                gateIcon.innerHTML = '<i class="bi bi-clock-history"></i>';
+            }
+            if (gateTitle) gateTitle.textContent = 'Ujian Belum Dimulai';
+            if (gateDesc) gateDesc.textContent = 'Soal ini hanya dapat diakses pada ' + WT_META.scheduleLabelStart + ' s.d. ' + WT_META.scheduleLabelEnd + ' (waktu perangkat Anda). Halaman akan terbuka otomatis saat waktu dimulai.';
+            if (gateCd) {
+                gateCd.style.display = 'inline-block';
+                gateCd.textContent = 'Mulai dalam: ' + formatCountdownMs(startTs - now);
+            }
+        } else if (now >= endTs) {
+            if (wtExamActive) {
+                if (wtGateInterval) clearInterval(wtGateInterval);
+                submitWrittenTest('schedule_end');
+                return;
+            }
+            if (wtGateInterval) clearInterval(wtGateInterval);
+            if (formEl) formEl.style.display = 'none';
+            if (timerBox) timerBox.style.display = 'none';
+            if (gateEl) gateEl.style.display = 'block';
+            if (gateIcon) {
+                gateIcon.className = 'w-16 h-16 mx-auto rounded-full bg-rose-100 text-rose-700 flex items-center justify-center text-3xl';
+                gateIcon.innerHTML = '<i class="bi bi-calendar-x-fill"></i>';
+            }
+            if (gateTitle) gateTitle.textContent = 'Waktu Ujian Telah Berakhir / Kedaluwarsa';
+            if (gateDesc) gateDesc.textContent = 'Jadwal pengerjaan tes ini telah ditutup pada ' + WT_META.scheduleLabelEnd + '. Silakan hubungi panitia PSB jika Anda memerlukan bantuan.';
+            if (gateCd) gateCd.style.display = 'none';
+        } else if (!wtExamActive) {
+            unlockExamForm();
+        }
+    }
+
+    tickSchedule();
+    wtGateInterval = setInterval(tickSchedule, 1000);
+})();
+
+if (WT_META.antiLeaveEnabled) {
+    function handleLeaveViolation(reason) {
+        if (!wtExamActive || wtSubmitted || wtIsSubmitting) return;
+        const now = Date.now();
+        if (now - wtLastLeaveAt < 1500) return;
+        wtLastLeaveAt = now;
+        wtLeaveCount++;
+
+        const maxWarn = Number(WT_META.antiLeaveMaxWarnings) || 0;
+        if (wtLeaveCount <= maxWarn && reason !== 'page_close') {
+            const warnModal = document.getElementById('wtLeaveWarningModal');
+            const warnTitle = document.getElementById('wtLeaveWarnTitle');
+            const warnDesc = document.getElementById('wtLeaveWarnDesc');
+            if (warnTitle) warnTitle.textContent = 'Peringatan ' + wtLeaveCount + ' dari ' + maxWarn;
+            if (warnDesc) {
+                const sisa = maxWarn - wtLeaveCount;
+                warnDesc.textContent = sisa > 0
+                    ? 'Anda terdeteksi meninggalkan halaman tes. Harap tetap fokus di lembar soal. Tersisa ' + sisa + ' kali toleransi sebelum jawaban otomatis dikirim.'
+                    : 'Anda terdeteksi meninggalkan halaman tes. Ini peringatan terakhir — jika Anda kembali berpindah tab atau menutup halaman, jawaban seadanya akan otomatis dikirim ke server!';
+            }
+            if (warnModal) warnModal.style.display = 'flex';
+            return;
+        }
+
+        const snap = collectWrittenTestPayload(reason);
+        if (!snap.namaLengkap) snap.namaLengkap = reason === 'page_close' ? 'Peserta (Menutup Soal)' : 'Peserta (Meninggalkan Halaman)';
+        savePendingBackup(snap);
+        submitWrittenTest(reason, snap);
+    }
+
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden') {
+            handleLeaveViolation('tab_leave');
+        }
+    });
+
+    window.addEventListener('pagehide', function() {
+        if (!wtExamActive || wtSubmitted) return;
+        const maxWarn = Number(WT_META.antiLeaveMaxWarnings) || 0;
+        const snap = collectWrittenTestPayload('page_close');
+        if (!snap.namaLengkap) snap.namaLengkap = 'Peserta (Menutup Soal)';
+        savePendingBackup(snap);
+        if (wtLeaveCount + 1 > maxWarn) {
+            handleLeaveViolation('page_close');
+        }
+    });
+}
+
+function collectWrittenTestPayload(submitReason) {
     const nama = (document.getElementById('wt_nama')?.value || '').trim();
     const regno = (document.getElementById('wt_regno')?.value || '').trim();
     const dobRaw = (document.getElementById('wt_dob')?.value || '').trim();
@@ -771,6 +1030,8 @@ function collectWrittenTestPayload() {
         noHp: phone,
         submittedAt: new Date().toISOString(),
         tanggalDaftar: new Date().toISOString(),
+        submitReason: submitReason || 'manual',
+        leaveWarningCount: wtLeaveCount,
         answersJson: JSON.stringify(answers),
         answers: answers,
     };
@@ -810,12 +1071,18 @@ function openWtWa() {
     window.open('https://wa.me/' + WT_META.adminPhone + '?text=' + encodeURIComponent(msg), '_blank');
 }
 
-async function submitWrittenTest(fromTimer) {
+async function submitWrittenTest(reason, prebuiltPayload) {
+    const submitReason = (reason === true) ? 'timeout' : (typeof reason === 'string' && reason ? reason : 'manual');
+    const isAutoSubmit = submitReason !== 'manual';
+    if (wtSubmitted || wtIsSubmitting) return;
+
     const errEl = document.getElementById('wtErrorBanner');
     const btn = document.getElementById('wtSubmitBtn');
-    const payload = collectWrittenTestPayload();
+    const payload = prebuiltPayload || collectWrittenTestPayload(submitReason);
+    payload.submitReason = submitReason;
+    payload.leaveWarningCount = wtLeaveCount;
 
-    if (!fromTimer) {
+    if (!isAutoSubmit) {
         if (!payload.namaLengkap || !payload.tanggalLahir || !payload.noHp) {
             if (errEl) {
                 errEl.style.display = 'block';
@@ -825,8 +1092,15 @@ async function submitWrittenTest(fromTimer) {
             return;
         }
     } else if (!payload.namaLengkap) {
-        payload.namaLengkap = 'Peserta (Waktu Habis)';
+        payload.namaLengkap = submitReason === 'timeout'
+            ? 'Peserta (Waktu Habis)'
+            : submitReason === 'schedule_end'
+            ? 'Peserta (Jadwal Berakhir)'
+            : submitReason === 'page_close'
+            ? 'Peserta (Menutup Soal)'
+            : 'Peserta (Meninggalkan Halaman)';
     }
+    wtIsSubmitting = true;
     if (errEl) errEl.style.display = 'none';
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i> Mengirim Jawaban...'; }
 
@@ -840,6 +1114,8 @@ async function submitWrittenTest(fromTimer) {
         tanggalLahir: payload.tanggalLahir,
         noHp: payload.noHp,
         submittedAt: payload.submittedAt,
+        submitReason: payload.submitReason,
+        leaveWarningCount: payload.leaveWarningCount,
         answers: payload.answers,
     }) + '\\nPSB_TEST_END';
 
@@ -853,11 +1129,21 @@ async function submitWrittenTest(fromTimer) {
     const descEl = document.getElementById('wtResultDesc');
     const btnWa = document.getElementById('wtBtnOpenWa');
     const btnCopy = document.getElementById('wtBtnCopyWa');
+    const autoTitle = submitReason === 'timeout'
+        ? 'Waktu Habis — Jawaban Terkirim!'
+        : submitReason === 'schedule_end'
+        ? 'Jadwal Ujian Ditutup — Jawaban Terkirim!'
+        : (submitReason === 'tab_leave' || submitReason === 'page_close')
+        ? 'Meninggalkan Halaman — Jawaban Terkirim Otomatis!'
+        : 'Jawaban Berhasil Terkirim!';
 
     if (WT_META.submissionMethod === 'whatsapp') {
         wtSubmitted = true;
+        wtIsSubmitting = false;
+        dismissWtPendingBackup();
         if (wtTimerInterval) clearInterval(wtTimerInterval);
-        if (titleEl) titleEl.textContent = 'Jawaban Siap Dikirim via WhatsApp';
+        if (wtGateInterval) clearInterval(wtGateInterval);
+        if (titleEl) titleEl.textContent = isAutoSubmit ? autoTitle.replace('Terkirim', 'Siap Dikirim') : 'Jawaban Siap Dikirim via WhatsApp';
         if (descEl) descEl.textContent = 'Klik tombol Kirim Konfirmasi via WhatsApp di bawah. Jika pesan terlalu panjang di ponsel Anda, silakan unduh file cadangan .txt dan kirimkan ke panitia.';
         if (btnWa && WT_META.adminPhone) btnWa.style.display = 'flex';
         if (btnCopy) btnCopy.style.display = 'flex';
@@ -873,8 +1159,11 @@ async function submitWrittenTest(fromTimer) {
         const wireData = Object.assign({}, payload);
         await dispatchPsbToCloud(null, { data: wireData, pendingFiles: [] });
         wtSubmitted = true;
+        wtIsSubmitting = false;
+        dismissWtPendingBackup();
         if (wtTimerInterval) clearInterval(wtTimerInterval);
-        if (titleEl) titleEl.textContent = fromTimer ? 'Waktu Habis — Jawaban Terkirim!' : 'Jawaban Berhasil Terkirim!';
+        if (wtGateInterval) clearInterval(wtGateInterval);
+        if (titleEl) titleEl.textContent = autoTitle;
         if (descEl) descEl.textContent = WT_META.submissionMethod === 'hybrid'
             ? 'Jawaban Anda sudah masuk ke server panitia. Simpan file cadangan (.txt) sebagai arsip dan kirim konfirmasi singkat ke WhatsApp admin.'
             : 'Jawaban tes tertulis Anda berhasil disimpan ke server panitia PSB. Panitia akan memeriksa hasil tes Anda.';
@@ -883,8 +1172,10 @@ async function submitWrittenTest(fromTimer) {
         if (modal) modal.style.display = 'flex';
         if (btn) { btn.innerHTML = '<i class="bi bi-check-circle-fill"></i> Terkirim ke Server'; }
     } catch (err) {
+        wtIsSubmitting = false;
+        savePendingBackup(payload);
         if (titleEl) titleEl.textContent = 'Gagal Mengirim ke Server';
-        if (descEl) descEl.textContent = 'Terjadi kendala koneksi: ' + (err && err.message ? err.message : err) + '. Silakan unduh file cadangan (.txt) atau salin format jawaban untuk dikirim manual ke panitia.';
+        if (descEl) descEl.textContent = 'Terjadi kendala koneksi: ' + (err && err.message ? err.message : err) + '. Jawaban sudah diamankan sementara di browser. Silakan unduh file cadangan (.txt) atau salin format jawaban untuk dikirim manual ke panitia.';
         if (btnWa && WT_META.adminPhone) btnWa.style.display = 'flex';
         if (btnCopy) btnCopy.style.display = 'flex';
         if (modal) modal.style.display = 'flex';
@@ -1346,4 +1637,337 @@ export function distributeWrittenTestPoints(
     };
 }
 
+export const DEFAULT_PSB_TEST_WA_ONLINE_TEMPLATE = `*UNDANGAN TES TERTULIS ONLINE PSB*
+*{namaPonpesUpper}*
+Tahun Ajaran {tahunAjaran}
 
+Assalamu'alaikum Warahmatullahi Wabarakatuh,
+Yth. Bapak/Ibu Wali dari Calon Santri:
+*{namaLengkap}*
+
+Berikut informasi dan data identitas untuk mengisi formulir *Tes Tertulis Online ({namaTes})*:
+
+*Data Identitas Peserta (salin ke form tes):*
+• No. Registrasi: *{noReg}*
+• Nama Lengkap: *{namaLengkap}*
+• Tanggal Lahir: *{tanggalLahir}*
+• No. WA Wali: *{noHp}*
+• Jenjang Tujuan: *{jenjang}*
+
+*Link Tes Online:*
+{linkTes}
+
+*Jadwal & Durasi:*
+• Jadwal Aktif: {jadwalTes}
+• Durasi: {durasi}
+
+*Ketentuan Penting:*
+{aturanOnline}
+
+{catatanBlock}Mohon pastikan jaringan internet stabil sebelum memulai. Terima kasih atas perhatiannya.
+Wassalamu'alaikum Warahmatullahi Wabarakatuh.`;
+
+export const DEFAULT_PSB_TEST_WA_OFFLINE_TEMPLATE = `*UNDANGAN TES TERTULIS LURING (DATANG) PSB*
+*{namaPonpesUpper}*
+Tahun Ajaran {tahunAjaran}
+
+Assalamu'alaikum Warahmatullahi Wabarakatuh,
+Yth. Bapak/Ibu Wali dari Calon Santri:
+*{namaLengkap}*
+
+Kami mengundang ananda untuk mengikuti *Tes Tertulis Luring ({namaTes})* dengan rincian sebagai berikut:
+
+*Data Peserta:*
+• No. Registrasi: *{noReg}*
+• Nama Lengkap: *{namaLengkap}*
+• Tanggal Lahir: *{tanggalLahir}*
+• No. WA Wali: *{noHp}*
+• Jenjang / Jalur: *{jenjang}* ({jalur})
+
+*Jadwal & Lokasi Ujian:*
+• Hari/Tanggal: *{tanggalLuring}*
+• Waktu: *{jamLuring}*
+• Ruang / Lokasi: *{ruangUjian}*
+
+{catatanBlock}Mohon hadir 15 menit sebelum ujian dimulai. Terima kasih.
+Wassalamu'alaikum Warahmatullahi Wabarakatuh.`;
+
+export const PSB_TEST_WA_PLACEHOLDERS: ReadonlyArray<{ key: string; label: string }> = [
+    { key: 'noReg', label: 'No. Reg' },
+    { key: 'namaLengkap', label: 'Nama Santri' },
+    { key: 'tanggalLahir', label: 'Tgl Lahir (dd/mm/yyyy)' },
+    { key: 'noHp', label: 'No. WA Wali' },
+    { key: 'jenjang', label: 'Jenjang' },
+    { key: 'jalur', label: 'Jalur' },
+    { key: 'gelombang', label: 'Gelombang' },
+    { key: 'namaWali', label: 'Nama Wali' },
+    { key: 'namaTes', label: 'Nama Tes' },
+    { key: 'linkTes', label: 'Link Tes Online' },
+    { key: 'jadwalTes', label: 'Jadwal Aktif' },
+    { key: 'durasi', label: 'Durasi Timer' },
+    { key: 'aturanOnline', label: 'Aturan Online' },
+    { key: 'tanggalLuring', label: 'Tgl Luring' },
+    { key: 'jamLuring', label: 'Jam Luring' },
+    { key: 'ruangUjian', label: 'Ruang/Lokasi' },
+    { key: 'catatan', label: 'Catatan' },
+];
+
+export function formatIsoDateToDmy(val?: string | null): string {
+    const raw = String(val || '').trim();
+    if (!raw) return '';
+    const dmy = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (dmy) {
+        return `${dmy[1].padStart(2, '0')}/${dmy[2].padStart(2, '0')}/${dmy[3]}`;
+    }
+    const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) {
+        return `${iso[3]}/${iso[2]}/${iso[1]}`;
+    }
+    return raw;
+}
+
+export function getPendaftarWaPhone(p: Partial<Pendaftar>): string {
+    const candidates = [p.nomorHpWali, p.teleponWali, p.teleponAyah, p.teleponIbu, (p as any).telepon];
+    for (const c of candidates) {
+        const cleaned = cleanPhoneNumber(c);
+        if (cleaned) return cleaned;
+    }
+    return '';
+}
+
+export function getPendaftarDisplayPhone(p: Partial<Pendaftar>): string {
+    const rawCandidates = [p.nomorHpWali, p.teleponWali, p.teleponAyah, p.teleponIbu, (p as any).telepon];
+    for (const c of rawCandidates) {
+        const str = String(c || '').trim();
+        if (str && cleanPhoneNumber(str)) return str;
+    }
+    return '';
+}
+
+export function buildWrittenTestWaOnlineRulesText(template?: PsbWrittenTestTemplate): string {
+    if (!template) return '• Kerjakan dengan jujur dan mandiri sesuai arahan panitia.';
+    const rules: string[] = [];
+    const hasWindow = Boolean(
+        template.activeWindowEnabled &&
+            /^\d{4}-\d{2}-\d{2}$/.test(String(template.activeStartDate || '').trim()) &&
+            /^\d{4}-\d{2}-\d{2}$/.test(String(template.activeEndDate || '').trim())
+    );
+    if (hasWindow) {
+        const sDate = formatIsoDateToDmy(template.activeStartDate);
+        const sTime = String(template.activeStartTime || '09:00').trim();
+        const eDate = formatIsoDateToDmy(template.activeEndDate);
+        const eTime = String(template.activeEndTime || '13:00').trim();
+        rules.push(`• Link hanya aktif pada ${sDate} pukul ${sTime} s.d. ${eDate} pukul ${eTime} (waktu perangkat). Saat jam tutup tiba, jawaban otomatis dikirim.`);
+    }
+    const dur = Math.max(0, Math.round(Number(template.durationMinutes) || 0));
+    if (dur > 0) {
+        rules.push(`• Durasi pengerjaan ${dur} menit; jika waktu habis, jawaban seadanya otomatis dikirim ke server.`);
+    }
+    if (template.antiLeaveEnabled) {
+        const maxWarn = Math.max(0, Math.min(5, Math.round(Number(template.antiLeaveMaxWarnings ?? 1))));
+        if (maxWarn === 0) {
+            rules.push('• Dilarang pindah tab / menutup halaman soal; pelanggaran pertama langsung mengirim jawaban seadanya.');
+        } else {
+            rules.push(`• Dilarang pindah tab / menutup halaman soal (toleransi ${maxWarn}× peringatan; pelanggaran berikutnya otomatis mengirim jawaban seadanya).`);
+        }
+    }
+    if (rules.length === 0) {
+        rules.push('• Kerjakan dengan jujur dan mandiri sesuai arahan panitia.');
+    }
+    return rules.join('\n');
+}
+
+export interface WrittenTestTemplateMatchResult {
+    template?: PsbWrittenTestTemplate;
+    matchType: 'exact_jenjang' | 'manual' | 'fallback';
+    isMismatch: boolean;
+}
+
+export function getWrittenTestOnlineLink(
+    waSettings: PsbWrittenTestWaSettings,
+    templateId?: string
+): string {
+    const map = waSettings.onlineLinksByTestId;
+    if (templateId && map && Object.prototype.hasOwnProperty.call(map, templateId)) {
+        return String(map[templateId] || '').trim();
+    }
+    // Legacy single-link fallback ONLY applies to the explicitly selected template
+    // (or when no templateId is provided / map doesn't exist yet) so links never leak across jenjang.
+    const legacy = String(waSettings.onlineLink || '').trim();
+    if (!legacy) return '';
+    if (!templateId) return legacy;
+    if (waSettings.selectedTestId && waSettings.selectedTestId === templateId) return legacy;
+    if (!waSettings.selectedTestId && (!map || Object.keys(map).length === 0)) return legacy;
+    return '';
+}
+
+export function resolveWrittenTestTemplateForPendaftar(
+    p: Partial<Pendaftar>,
+    templates: PsbWrittenTestTemplate[],
+    waSettings: PsbWrittenTestWaSettings,
+    overrideTestId?: string
+): WrittenTestTemplateMatchResult {
+    if (!templates || templates.length === 0) {
+        return { template: undefined, matchType: 'fallback', isMismatch: false };
+    }
+
+    const fallbackTpl =
+        templates.find((t) => t.id === waSettings.selectedTestId) || templates[0];
+
+    if (overrideTestId) {
+        const chosen = templates.find((t) => t.id === overrideTestId) || fallbackTpl;
+        const isMismatch = Boolean(
+            chosen?.targetJenjangId &&
+                p.jenjangId &&
+                chosen.targetJenjangId !== p.jenjangId
+        );
+        return { template: chosen, matchType: 'manual', isMismatch };
+    }
+
+    const autoMatch = waSettings.autoMatchByJenjang !== false;
+    if (!autoMatch) {
+        const isMismatch = Boolean(
+            fallbackTpl?.targetJenjangId &&
+                p.jenjangId &&
+                fallbackTpl.targetJenjangId !== p.jenjangId
+        );
+        return { template: fallbackTpl, matchType: 'manual', isMismatch };
+    }
+
+    // Prefer selectedTestId if it already matches this participant's jenjang (useful when a jenjang has 2+ tests)
+    if (p.jenjangId != null) {
+        const selectedMatch = templates.find(
+            (t) => t.id === waSettings.selectedTestId && t.targetJenjangId === p.jenjangId
+        );
+        if (selectedMatch) {
+            return { template: selectedMatch, matchType: 'exact_jenjang', isMismatch: false };
+        }
+        const firstMatch = templates.find((t) => t.targetJenjangId === p.jenjangId);
+        if (firstMatch) {
+            return { template: firstMatch, matchType: 'exact_jenjang', isMismatch: false };
+        }
+    }
+
+    const isMismatch = Boolean(
+        fallbackTpl?.targetJenjangId &&
+            p.jenjangId &&
+            fallbackTpl.targetJenjangId !== p.jenjangId
+    );
+    return { template: fallbackTpl, matchType: 'fallback', isMismatch };
+}
+
+export function getWrittenTestWaLogKey(pendaftarId: number | string, testId?: string): string {
+    return testId ? `${pendaftarId}::${testId}` : String(pendaftarId);
+}
+
+export function getWrittenTestWaSentLog(
+    sentLogs: PsbWrittenTestWaSettings['sentLogs'],
+    pendaftarId: number | string,
+    testId?: string
+) {
+    if (!sentLogs) return undefined;
+    if (testId) {
+        const exact = sentLogs[getWrittenTestWaLogKey(pendaftarId, testId)];
+        if (exact) return exact;
+    }
+    const legacy = sentLogs[String(pendaftarId)];
+    if (!legacy) return undefined;
+    if (!testId || !legacy.testId || legacy.testId === testId) return legacy;
+    return undefined;
+}
+
+export function buildWrittenTestWaVars(
+    p: Pendaftar,
+    settings: PondokSettings,
+    template: PsbWrittenTestTemplate | undefined,
+    waSettings: PsbWrittenTestWaSettings
+): Record<string, string> {
+    const jenjang = settings.jenjang.find((j) => j.id === p.jenjangId)?.nama || '-';
+    const noReg = p.nomorRegistrasi?.trim() || getPsbRegistrationNumber(p, jenjang);
+    const namaPonpes = settings.namaPonpes || 'Pondok Pesantren';
+    const tahunAjaran = String(settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear());
+    const tglLahirDmy = formatIsoDateToDmy(p.tanggalLahir) || '-';
+    const noHp = getPendaftarDisplayPhone(p) || '-';
+    const namaWali = p.namaWali || p.namaAyah || p.namaIbu || '-';
+    const jalur = p.jalurPendaftaran || 'Reguler';
+    const gelombang = p.gelombang ? `Gelombang ${p.gelombang}` : '-';
+    const namaTes = template?.name || 'Tes Seleksi PSB';
+
+    const hasWindow = Boolean(
+        template?.activeWindowEnabled &&
+            /^\d{4}-\d{2}-\d{2}$/.test(String(template.activeStartDate || '').trim()) &&
+            /^\d{4}-\d{2}-\d{2}$/.test(String(template.activeEndDate || '').trim())
+    );
+    const jadwalTes = hasWindow
+        ? `${formatIsoDateToDmy(template!.activeStartDate)} pukul ${String(template!.activeStartTime || '09:00').trim()} s.d. ${formatIsoDateToDmy(template!.activeEndDate)} pukul ${String(template!.activeEndTime || '13:00').trim()}`
+        : 'Sesuai arahan panitia';
+    const durasi = (template?.durationMinutes || 0) > 0 ? `${Math.round(Number(template!.durationMinutes))} menit` : 'Tanpa batas timer';
+    const resolvedLink = getWrittenTestOnlineLink(waSettings, template?.id);
+    const linkTes = resolvedLink || '[TEMPEL LINK TES ONLINE DI SINI]';
+    const aturanOnline = buildWrittenTestWaOnlineRulesText(template);
+
+    const offlineDateFormatted = waSettings.offlineDate ? formatIndonesianDateSafe(waSettings.offlineDate) : 'Sesuai jadwal panitia';
+    const jamLuring = (waSettings.offlineTime || '').trim() ? `${waSettings.offlineTime!.trim()} WIB s.d. selesai` : 'Sesuai jadwal panitia';
+    const ruangUjian = (waSettings.offlineLocation || '').trim() || 'Ruang Ujian PSB';
+    const catatan = (waSettings.offlineNotes || '').trim();
+    const catatanBlock = catatan ? `*Catatan / Perlengkapan:* ${catatan}\n\n` : '';
+
+    return {
+        namaPonpes,
+        namaPonpesUpper: namaPonpes.toUpperCase(),
+        tahunAjaran,
+        noReg,
+        namaLengkap: p.namaLengkap || '-',
+        tanggalLahir: tglLahirDmy,
+        noHp,
+        jenjang,
+        jalur,
+        gelombang,
+        namaWali,
+        namaTes,
+        linkTes,
+        jadwalTes,
+        durasi,
+        aturanOnline,
+        tanggalLuring: offlineDateFormatted,
+        jamLuring,
+        ruangUjian,
+        catatan,
+        catatanBlock,
+    };
+}
+
+export function renderWrittenTestWaMessage(templateText: string, vars: Record<string, string>): string {
+    const cleanBody = stripPsbWaFooter(String(templateText || ''));
+    const rendered = cleanBody.replace(/\{(\w+)\}/g, (match, key) =>
+        Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
+    );
+    return appendPsbWaFooter(rendered);
+}
+
+export function getWrittenTestWaMissingWarnings(
+    p: Partial<Pendaftar>,
+    mode: PsbWrittenTestWaMode,
+    waSettings: PsbWrittenTestWaSettings,
+    matchInfo?: WrittenTestTemplateMatchResult
+): string[] {
+    const warnings: string[] = [];
+    if (!getPendaftarWaPhone(p)) warnings.push('No. WA kosong/tidak valid');
+    if (!formatIsoDateToDmy(p.tanggalLahir)) warnings.push('Tgl lahir kosong');
+    if (mode === 'online') {
+        const tplId = matchInfo?.template?.id;
+        if (!getWrittenTestOnlineLink(waSettings, tplId)) {
+            warnings.push(
+                matchInfo?.template
+                    ? `Link tes "${matchInfo.template.name}" belum diisi`
+                    : 'Link tes online belum diisi'
+            );
+        }
+        if (matchInfo?.isMismatch) {
+            warnings.push('Jenjang paket tes berbeda');
+        } else if (matchInfo?.matchType === 'fallback' && p.jenjangId != null) {
+            warnings.push('Belum ada paket khusus jenjang ini');
+        }
+    }
+    return warnings;
+}

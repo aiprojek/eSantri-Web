@@ -336,16 +336,17 @@ export const psbPanduan: PanduanSectionData = {
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
                     <p className="text-xs text-gray-600 leading-relaxed">
-                        Tab <strong>Tes Tertulis</strong> menggunakan <strong>1 database, URL endpoint, dan provider Cloud yang sama</strong> dengan <em>Desain Formulir</em> (otomatis mengikuti pilihan GAS, Cloudflare D1+R2, Cloudflare R2, atau Supabase) tanpa perlu setup ulang. Menu ini terdiri dari dua sub-tab:
+                        Tab <strong>Tes Tertulis</strong> menggunakan <strong>1 database, URL endpoint, dan provider Cloud yang sama</strong> dengan <em>Desain Formulir</em> (otomatis mengikuti pilihan GAS, Cloudflare D1+R2, Cloudflare R2, atau Supabase) tanpa perlu setup ulang. Menu ini terdiri dari tiga sub-tab:
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                         <div className="bg-teal-50/70 p-3 rounded-xl border border-teal-200 space-y-1.5">
                             <strong className="text-teal-950 font-bold flex items-center gap-1.5">
                                 <i className="bi bi-ui-radios text-teal-700"></i> Sub-Tab Desainer Tes
                             </strong>
                             <ul className="list-disc pl-4 text-[11px] text-gray-700 space-y-1">
                                 <li><strong>3 Jenis Soal:</strong> <em>Pilihan Ganda</em> (koreksi otomatis), <em>Menjodohkan</em> (koreksi otomatis dengan skor parsial &amp; sisi kanan selalu diacak), dan <em>Isian</em> (koreksi manual dengan rubrik admin).</li>
-                                <li><strong>5 Gaya Desain &amp; Opsi Ujian:</strong> Tersedia tema <em>Classic, Modern, Bold, Dark,</em> dan <em>Ceria</em>, plus opsi <strong>timer pengerjaan</strong> (otomatis kirim saat waktu habis) serta <strong>acak soal/pilihan</strong>.</li>
+                                <li><strong>5 Gaya Desain &amp; Opsi Ujian:</strong> Tersedia tema <em>Classic, Modern, Bold, Dark,</em> dan <em>Ceria</em>, plus opsi <strong>timer pengerjaan</strong> (otomatis kirim jawaban seadanya saat waktu habis) serta <strong>acak soal/pilihan</strong>.</li>
+                                <li><strong>Jadwal Aktif &amp; Anti-Curang (Khusus HTML Online):</strong> Opsional atur <strong>tanggal &amp; jam buka/tutup</strong> (di luar jadwal tampil layar <em>Belum Dimulai</em> dengan hitung mundur atau <em>Kedaluwarsa</em>), serta <strong>detektor pindah tab / tutup soal</strong> dengan pilihan batas toleransi peringatan sebelum kirim otomatis. <em>Tata Tertib</em> online hanya muncul di file HTML sesuai opsi yang aktif (tidak ikut tercetak di lembar luring).</li>
                                 <li><strong>Identitas Peserta Fleksibel:</strong> Meminta <strong>No. Registrasi PSB</strong> (disarankan) dengan fallback pencocokan otomatis lewat <em>Nama Lengkap + Tanggal Lahir (<code>dd/mm/yyyy</code>) / No. WA</em>.</li>
                                 <li><strong>Kunci Jawaban Aman:</strong> Kunci benar &amp; rubrik koreksi isian hanya tersimpan di aplikasi admin dan <strong>tidak pernah disertakan</strong> ke file HTML peserta.</li>
                                 <li><strong>Cetak Soal (Tes Luring):</strong> Tersedia tombol <em>Cetak Soal</em> (A4/F4) dengan kop resmi, kotak identitas tulis tangan, garis jawab isian, dukungan RTL/font Arab otomatis, kode paket acak, serta opsi terpisah <em>Kunci Jawaban (Khusus Penguji)</em>.</li>
@@ -362,6 +363,16 @@ export const psbPanduan: PanduanSectionData = {
                                 <li><strong>Koreksi Otomatis &amp; Manual:</strong> Pilihan Ganda dan Menjodohkan langsung dinilai otomatis saat ditarik; soal Isian ditandai <em>Menunggu Koreksi</em> sampai penguji memasukkan skornya (tersedia pula override nilai akhir 0–100).</li>
                                 <li><strong>KKM &amp; Status Kelulusan:</strong> Atur nilai minimal (KKM) per tes atau keseluruhan untuk menetapkan status <em>Lulus</em> / <em>Tidak Lulus</em> secara cepat.</li>
                                 <li><strong>Konfirmasi Sebelum Terapkan:</strong> Penerapan nilai &amp; status ke <em>Data Pendaftar</em> (satuan maupun massal) selalu melewati <strong>modal konfirmasi</strong> dengan peringatan jika ada peserta yang belum selesai dikoreksi atau belum cocok dengan data pendaftar.</li>
+                            </ul>
+                        </div>
+                        <div className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 space-y-1.5">
+                            <strong className="text-emerald-950 font-bold flex items-center gap-1.5">
+                                <i className="bi bi-whatsapp text-emerald-700"></i> Sub-Tab Kirim Undangan WA
+                            </strong>
+                            <ul className="list-disc pl-4 text-[11px] text-gray-700 space-y-1">
+                                <li><strong>2 Mode (Online &amp; Luring):</strong> Pilih undangan <em>Tes Online</em> (link tersimpan <strong>per paket soal / jenjang</strong> dan dicocokkan otomatis sesuai jenjang santri, lengkap dengan jadwal, durasi &amp; aturan) atau <em>Tes Luring</em> (tanggal, jam, ruang/lokasi &amp; catatan perlengkapan).</li>
+                                <li><strong>Data Lengkap Siap Salin:</strong> Otomatis mengisi No. Registrasi, Nama Lengkap, Tanggal Lahir (<code>dd/mm/yyyy</code>), dan No. WA wali dengan template yang bebas diedit &amp; disimpan sebagai default.</li>
+                                <li><strong>Status Kirim &amp; Anti Salah Kirim:</strong> Status <em>Terkirim</em> dicatat per <em>santri + paket tes</em>, disertai peringatan otomatis bila link paket jenjang belum diisi atau jenjang paket berbeda, tombol <em>Salin</em>, serta <em>Kirim &amp; Lanjut</em> via <code>wa.me</code>.</li>
                             </ul>
                         </div>
                     </div>

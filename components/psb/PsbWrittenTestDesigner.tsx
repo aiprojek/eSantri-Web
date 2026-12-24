@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { getPsbCloudProviderMeta } from '../../services/psbCloudService';
 import { triggerBlobDownload } from '../../utils/blobDownload';
+import { DateInput } from '../common/DateInput';
 import {
     buildWrittenTestStandaloneHtml,
     containsArabicText,
@@ -491,6 +492,119 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                             />
                             Acak urutan pilihan ganda / pasangan kiri
                         </label>
+                    </div>
+
+                    {/* Optional Online Schedule Window & Anti-Leave */}
+                    <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200 space-y-3">
+                        <div className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                            <i className="bi bi-shield-lock text-amber-700"></i> Jadwal &amp; Anti-Curang (Khusus Online)
+                        </div>
+                        <label className="flex items-start gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={Boolean(activeTemplate.activeWindowEnabled)}
+                                onChange={(e) =>
+                                    updateActive({
+                                        activeWindowEnabled: e.target.checked,
+                                        activeStartTime: activeTemplate.activeStartTime || '09:00',
+                                        activeEndTime: activeTemplate.activeEndTime || '13:00',
+                                    })
+                                }
+                                className="mt-0.5 rounded accent-amber-600"
+                            />
+                            <span>Batasi tanggal &amp; jam aktif soal HTML</span>
+                        </label>
+                        {activeTemplate.activeWindowEnabled && (
+                            <div className="space-y-2 pl-1">
+                                <div className="grid grid-cols-[1fr_92px] gap-2 items-end">
+                                    <div>
+                                        <label className="block text-[10.5px] font-bold text-slate-600 mb-0.5">Tanggal Mulai</label>
+                                        <DateInput
+                                            value={activeTemplate.activeStartDate || ''}
+                                            onChange={(e) => updateActive({ activeStartDate: e.target.value })}
+                                            className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10.5px] font-bold text-slate-600 mb-0.5">Jam Mulai</label>
+                                        <input
+                                            type="time"
+                                            value={activeTemplate.activeStartTime || '09:00'}
+                                            onChange={(e) => updateActive({ activeStartTime: e.target.value })}
+                                            className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-white font-semibold"
+                                        />
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-[1fr_92px] gap-2 items-end">
+                                    <div>
+                                        <label className="block text-[10.5px] font-bold text-slate-600 mb-0.5">Tanggal Selesai</label>
+                                        <DateInput
+                                            value={activeTemplate.activeEndDate || ''}
+                                            onChange={(e) => updateActive({ activeEndDate: e.target.value })}
+                                            className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10.5px] font-bold text-slate-600 mb-0.5">Jam Selesai</label>
+                                        <input
+                                            type="time"
+                                            value={activeTemplate.activeEndTime || '13:00'}
+                                            onChange={(e) => updateActive({ activeEndTime: e.target.value })}
+                                            className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-white font-semibold"
+                                        />
+                                    </div>
+                                </div>
+                                {activeTemplate.activeStartDate && activeTemplate.activeEndDate &&
+                                    `${activeTemplate.activeEndDate}T${activeTemplate.activeEndTime || '13:00'}` <=
+                                        `${activeTemplate.activeStartDate}T${activeTemplate.activeStartTime || '09:00'}` && (
+                                        <p className="text-[10.5px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1 font-semibold">
+                                            Waktu selesai harus lebih akhir daripada waktu mulai.
+                                        </p>
+                                    )}
+                                <p className="text-[10px] text-slate-600 leading-snug">
+                                    Di luar jadwal ini, HTML menampilkan layar <em>Belum Dimulai</em> (dengan hitung mundur) atau <em>Kedaluwarsa</em>.
+                                </p>
+                            </div>
+                        )}
+
+                        <div className="border-t border-amber-200/80 pt-2.5 space-y-2">
+                            <label className="flex items-start gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(activeTemplate.antiLeaveEnabled)}
+                                    onChange={(e) =>
+                                        updateActive({
+                                            antiLeaveEnabled: e.target.checked,
+                                            antiLeaveMaxWarnings: activeTemplate.antiLeaveMaxWarnings ?? 1,
+                                        })
+                                    }
+                                    className="mt-0.5 rounded accent-rose-600"
+                                />
+                                <span>Detektor pindah tab / tutup soal (kirim otomatis)</span>
+                            </label>
+                            {activeTemplate.antiLeaveEnabled && (
+                                <div className="space-y-1 pl-1">
+                                    <label className="block text-[10.5px] font-bold text-slate-600">
+                                        Batas Toleransi Peringatan
+                                    </label>
+                                    <select
+                                        value={activeTemplate.antiLeaveMaxWarnings ?? 1}
+                                        onChange={(e) =>
+                                            updateActive({ antiLeaveMaxWarnings: Math.max(0, Number(e.target.value) || 0) })
+                                        }
+                                        className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold"
+                                    >
+                                        <option value={0}>0 — Langsung kirim saat pertama kali</option>
+                                        <option value={1}>1× peringatan (pelanggaran ke-2 kirim otomatis)</option>
+                                        <option value={2}>2× peringatan (pelanggaran ke-3 kirim otomatis)</option>
+                                        <option value={3}>3× peringatan (pelanggaran ke-4 kirim otomatis)</option>
+                                    </select>
+                                    <p className="text-[10px] text-slate-600 leading-snug">
+                                        Aturan online ini otomatis masuk ke <em>Tata Tertib</em> di file HTML dan tidak ditampilkan pada cetakan luring.
+                                    </p>
+                                </div>
+                            )}
+                        </div>
                     </div>
 
                     {/* 5 Design Styles */}

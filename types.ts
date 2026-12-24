@@ -690,6 +690,14 @@ export interface PsbWrittenTestTemplate {
     passingScore?: number; // KKM 0-100
     targetScoreField?: PsbNilaiUjianScoreKey;
     submissionMethod?: PsbSubmissionMethod;
+    // Opsional khusus HTML online (tidak ditampilkan di cetak luring)
+    activeWindowEnabled?: boolean;
+    activeStartDate?: string; // ISO YYYY-MM-DD
+    activeStartTime?: string; // HH:mm
+    activeEndDate?: string; // ISO YYYY-MM-DD
+    activeEndTime?: string; // HH:mm
+    antiLeaveEnabled?: boolean;
+    antiLeaveMaxWarnings?: number; // 0 = langsung kirim, 1+ = beri N kali peringatan lalu kirim otomatis
     questions: PsbWrittenTestQuestion[];
 }
 
@@ -718,8 +726,34 @@ export interface PsbWrittenTestSubmission {
     passStatus: 'belum' | 'lulus' | 'tidak_lulus';
     manualOverrideScore?: number;
     catatanPenguji?: string;
+    submitReason?: 'manual' | 'timeout' | 'schedule_end' | 'tab_leave' | 'page_close';
+    leaveWarningCount?: number;
     appliedToPendaftarAt?: string;
     appliedPendaftarId?: number;
+}
+
+export type PsbWrittenTestWaMode = 'online' | 'offline';
+
+export interface PsbWrittenTestWaSentLog {
+    mode: PsbWrittenTestWaMode;
+    sentAt: string; // ISO string
+    testId?: string;
+    phone?: string;
+}
+
+export interface PsbWrittenTestWaSettings {
+    mode: PsbWrittenTestWaMode;
+    autoMatchByJenjang?: boolean; // Default true: cocokkan paket soal & link berdasarkan jenjang peserta
+    selectedTestId?: string; // Paket soal pilihan manual atau fallback jika jenjang belum punya paket khusus
+    onlineLink?: string; // Legacy fallback single link
+    onlineLinksByTestId?: Record<string, string>; // Link tes online per template.id (anti salah kirim antar jenjang)
+    onlineMessageTemplate?: string;
+    offlineDate?: string; // ISO YYYY-MM-DD
+    offlineTime?: string; // HH:mm
+    offlineLocation?: string;
+    offlineNotes?: string;
+    offlineMessageTemplate?: string;
+    sentLogs?: Record<string, PsbWrittenTestWaSentLog>; // Key: `${pendaftarId}::${testId}` (legacy: `${pendaftarId}`)
 }
 
 export interface PsbWrittenTestConfig {
@@ -727,6 +761,7 @@ export interface PsbWrittenTestConfig {
     passingScoreDefault?: number;
     templates: PsbWrittenTestTemplate[];
     submissions: PsbWrittenTestSubmission[];
+    waSettings?: PsbWrittenTestWaSettings;
 }
 
 export type PsbNilaiUjianScoreKey = 'bacaQuran' | 'tahfizh' | 'akademik' | 'wawancara' | 'none';

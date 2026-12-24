@@ -8,6 +8,7 @@ import {
     PsbWrittenTestConfig,
     PsbWrittenTestSubmission,
     PsbWrittenTestTemplate,
+    PsbWrittenTestWaSettings,
 } from '../../types';
 import { db } from '../../db';
 import { useAppContext } from '../../AppContext';
@@ -19,6 +20,7 @@ import {
 import { logActivity } from '../../services/logService';
 import { DateInput } from '../common/DateInput';
 import { PsbWrittenTestDesigner } from './PsbWrittenTestDesigner';
+import { PsbWrittenTestWaSender } from './PsbWrittenTestWaSender';
 import {
     containsArabicText,
     createDefaultWrittenTestTemplate,
@@ -55,7 +57,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
     onSaveConfig,
 }) => {
     const { showToast, currentUser } = useAppContext();
-    const [subTab, setSubTab] = useState<'rekap' | 'designer'>('rekap');
+    const [subTab, setSubTab] = useState<'rekap' | 'designer' | 'wa_sender'>('rekap');
     const [isSyncing, setIsSyncing] = useState(false);
 
     // Ensure at least 1 template exists cleanly
@@ -67,6 +69,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                 passingScoreDefault: existing.passingScoreDefault ?? 70,
                 templates: existing.templates,
                 submissions: Array.isArray(existing.submissions) ? existing.submissions : [],
+                waSettings: existing.waSettings,
             };
         }
         const def = createDefaultWrittenTestTemplate(currentYear, config.targetJenjangId);
@@ -76,6 +79,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
             passingScoreDefault: 70,
             templates: [def],
             submissions: existing?.submissions || [],
+            waSettings: existing?.waSettings,
         };
     }, [config.writtenTestConfig, config.targetJenjangId, currentYear]);
 
@@ -131,6 +135,13 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
             ...writtenConfig,
             activeTestId: activeId,
             templates,
+        });
+    };
+
+    const handleSaveWaSettings = async (nextWaSettings: PsbWrittenTestWaSettings) => {
+        await saveWrittenConfig({
+            ...writtenConfig,
+            waSettings: nextWaSettings,
         });
     };
 
@@ -223,6 +234,12 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                     : grade.passStatus,
                 manualOverrideScore: prev?.manualOverrideScore,
                 catatanPenguji: prev?.catatanPenguji || '',
+                submitReason: (['manual', 'timeout', 'schedule_end', 'tab_leave', 'page_close'] as const).includes(row.submitReason)
+                    ? row.submitReason
+                    : prev?.submitReason,
+                leaveWarningCount: Number.isFinite(Number(row.leaveWarningCount))
+                    ? Math.max(0, Math.floor(Number(row.leaveWarningCount)))
+                    : prev?.leaveWarningCount,
                 appliedToPendaftarAt: prev?.appliedToPendaftarAt,
                 appliedPendaftarId: prev?.appliedPendaftarId,
             };
@@ -574,8 +591,8 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
 
     return (
         <div className="space-y-5">
-            {/* 2 Sub-Tabs */}
-            <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+            {/* 3 Sub-Tabs */}
+            <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200 gap-1">
                 <button
                     type="button"
                     onClick={() => setSubTab('rekap')}
@@ -600,6 +617,18 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                     <i className="bi bi-ui-radios"></i>
                     Desainer Tes ({writtenConfig.templates.length})
                 </button>
+                <button
+                    type="button"
+                    onClick={() => setSubTab('wa_sender')}
+                    className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition ${
+                        subTab === 'wa_sender'
+                            ? 'bg-white text-emerald-800 shadow-2xs border border-emerald-200'
+                            : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                >
+                    <i className="bi bi-whatsapp text-emerald-600"></i>
+                    Kirim Undangan WA ({pendaftarList.filter((p) => p.status !== 'Ditolak').length})
+                </button>
             </div>
 
             {subTab === 'designer' ? (
@@ -611,6 +640,16 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                     currentYear={currentYear}
                     onSelectTemplate={setActiveTemplateId}
                     onSaveTemplates={handleSaveTemplates}
+                    showToast={showToast}
+                />
+            ) : subTab === 'wa_sender' ? (
+                <PsbWrittenTestWaSender
+                    pendaftarList={pendaftarList}
+                    templates={writtenConfig.templates}
+                    activeTemplateId={activeTemplateId}
+                    settings={settings}
+                    waSettings={writtenConfig.waSettings}
+                    onSaveWaSettings={handleSaveWaSettings}
                     showToast={showToast}
                 />
             ) : (
@@ -811,7 +850,27 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                 </td>
                                                 <td className="p-3">
                                                     <div className="font-semibold text-slate-800">{sub.testName}</div>
-                                                    <div className="text-[10px] text-slate-500 capitalize">{sub.source.replace('_', ' ')}</div>
+                                                    <div className="text-[10px] text-slate-500 capitalize flex flex-wrap items-center gap-1 mt-0.5">
+                                                        <span>{sub.source.replace('_', ' ')}</span>
+                                                        {sub.submitReason && sub.submitReason !== 'manual' && (
+                                                            <span
+                                                                className={`px-1.5 py-0.5 rounded font-bold normal-case border ${
+                                                                    sub.submitReason === 'tab_leave' || sub.submitReason === 'page_close'
+                                                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                                                }`}
+                                                                title={sub.leaveWarningCount ? `Terdeteksi meninggalkan halaman ${sub.leaveWarningCount}×` : undefined}
+                                                            >
+                                                                {sub.submitReason === 'timeout'
+                                                                    ? 'Auto: Waktu Habis'
+                                                                    : sub.submitReason === 'schedule_end'
+                                                                    ? 'Auto: Jam Tutup'
+                                                                    : sub.submitReason === 'page_close'
+                                                                    ? `Auto: Tutup Soal${sub.leaveWarningCount ? ` (${sub.leaveWarningCount}×)` : ''}`
+                                                                    : `Auto: Pindah Tab${sub.leaveWarningCount ? ` (${sub.leaveWarningCount}×)` : ''}`}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </td>
                                                 <td className="p-3 text-center font-mono">
                                                     {sub.autoScoreMax > 0 ? `${sub.autoScoreEarned}/${sub.autoScoreMax}` : '-'}

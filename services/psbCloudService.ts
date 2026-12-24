@@ -103,8 +103,8 @@ export const getPsbCloudProviderMeta = (
                 apiKeyHelp: '',
                 usesDriveFolder: true,
                 usesSupabaseBucket: false,
-                scriptButtonLabel: 'Kode Script GAS (Code.gs v3.1) & Panduan Drive',
-                scriptBadge: 'v3.1 Smart Multi-Sheet & GDrive',
+                scriptButtonLabel: 'Kode Script GAS (Code.gs v4) & Panduan Drive',
+                scriptBadge: 'v4 Smart Multi-Sheet & GDrive',
                 helperSummary: '1 link GAS yang sama bisa dipakai lintas tahun: tab Google Sheets & folder Google Drive otomatis terpisah per tahun ajaran, dan penarikan data memfilter tahun ajaran aktif.'
             };
     }
@@ -2125,7 +2125,7 @@ async function dispatchPsbToCloud(form, existingPayload, statusCallback){
 };
 
 /* ============================================================================
- * 1. GOOGLE APPS SCRIPT v3.1 (Fokus HTML Formulir + Google Drive + Multi-Tab)
+ * 1. GOOGLE APPS SCRIPT v4 (Fokus HTML Formulir + Google Drive + Multi-Tab)
  * ============================================================================ */
 const escapeGasLiteral = (val: string = ''): string =>
     String(val || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').trim();
@@ -2138,7 +2138,7 @@ export const buildPsbGasScriptV31 = (
     const safeFolderId = escapeGasLiteral(cleanDriveFolderId);
     const safePublicKey = escapeGasLiteral(defaultPublicKey);
     const safeAdminKey = escapeGasLiteral(defaultAdminKey);
-    return `/* GOOGLE APPS SCRIPT FOR ESANTRI WEB - SMART PSB v3.1 (Formulir HTML + Google Drive + Multi-Sheet) */
+    return `/* GOOGLE APPS SCRIPT FOR ESANTRI WEB - SMART PSB v4 (Formulir HTML + Google Drive + Multi-Sheet) */
 var SCRIPT_VERSION = 4;
 var PSB_INTERNAL_SHEETS = ['_psb_portal_config', 'portals', 'portal_sync_logs'];
 var DEFAULT_DRIVE_FOLDER_ID = "${safeFolderId}";

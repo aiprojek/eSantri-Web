@@ -2907,7 +2907,7 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                                         Panduan Google Sheets &amp; Drive (Otomatis Per Tahun Ajaran):
                                                     </div>
                                                     <ol className="list-decimal pl-4 space-y-1 text-gray-700">
-                                                        <li>Di Google Spreadsheet panitia, buka <strong>Ekstensi &gt; Apps Script</strong>, hapus isi <code>Code.gs</code>, lalu tempel kode v3.1 di bawah.</li>
+                                                        <li>Di Google Spreadsheet panitia, buka <strong>Ekstensi &gt; Apps Script</strong>, hapus isi <code>Code.gs</code>, lalu tempel kode v4 di bawah.</li>
                                                         <li><strong>1 Link GAS Bisa Lintas Tahun:</strong> Setiap pendaftar masuk, tab Google Sheets otomatis diberi penanda tahun (mis. <code>Pendaftar MTs (2026-2027)</code>) dan berkasnya dikelompokkan ke folder <code>berkas-psb-&lt;tahun-ajaran&gt;</code>. Anda cukup pakai 1 link <code>/exec</code> yang sama untuk tahun-tahun berikutnya (membuat Spreadsheet baru hanya opsional bila ingin file terpisah).</li>
                                                         <li>Klik <strong>Deploy &gt; Deployment Baru &gt; Aplikasi Web</strong> &gt; Akses: <strong>Siapa Saja (Anyone)</strong>, lalu salin URL <code>/exec</code>.</li>
                                                         <li>Bila memperbarui isi <code>Code.gs</code>, wajib deploy via <strong>Deploy &gt; Manage deployments (Kelola Deployment) &gt; Edit &gt; Version: New version</strong>, lalu terbitkan ulang formulir HTML.</li>

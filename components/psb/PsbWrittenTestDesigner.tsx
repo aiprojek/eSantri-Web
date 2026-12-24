@@ -18,6 +18,7 @@ import {
     containsArabicText,
     createDefaultWrittenTestTemplate,
     getAutoTextDir,
+    hasValidMultipleChoiceKey,
 } from './utils/psbWrittenTestUtils';
 import { PsbWrittenTestPrintModal } from './modals/PsbWrittenTestPrintModal';
 import { PsbWrittenTestPointsModal } from './modals/PsbWrittenTestPointsModal';
@@ -768,15 +769,46 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                     />
                                 </div>
 
-                                {q.type === 'multiple_choice' && (
+                                {q.type === 'multiple_choice' && (() => {
+                                    const hasMcKey = hasValidMultipleChoiceKey(q);
+                                    return (
                                     <div className="space-y-2">
-                                        <div className="text-[11px] font-bold text-slate-500">Pilihan Jawaban (pilih tombol bulat untuk Kunci Benar):</div>
-                                        {(q.options || []).map((opt, optIdx) => (
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="text-[11px] font-bold text-slate-500">
+                                                Pilihan Jawaban (pilih tombol bulat untuk Kunci Benar):
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    updateQuestion(q.id, {
+                                                        correctOptionIndex: hasMcKey ? -1 : 0,
+                                                    })
+                                                }
+                                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 ${
+                                                    !hasMcKey
+                                                        ? 'bg-amber-100 border-amber-400 text-amber-900'
+                                                        : 'bg-white border-slate-300 text-slate-600 hover:border-amber-400 hover:text-amber-800'
+                                                }`}
+                                                title="Kosongkan kunci agar soal PG ini dikoreksi manual"
+                                            >
+                                                <i className={`bi ${!hasMcKey ? 'bi-check-square-fill' : 'bi-square'}`}></i>
+                                                Tanpa Kunci (Manual)
+                                            </button>
+                                        </div>
+                                        {!hasMcKey && (
+                                            <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                                                <i className="bi bi-pencil-square mr-1"></i>
+                                                Koreksi otomatis dimatikan untuk soal ini — nilai diisi manual saat koreksi.
+                                            </div>
+                                        )}
+                                        {(q.options || []).map((opt, optIdx) => {
+                                            const isKeyOpt = hasMcKey && q.correctOptionIndex === optIdx;
+                                            return (
                                             <div key={optIdx} className="flex items-center gap-2">
                                                 <input
                                                     type="radio"
                                                     name={`key_${q.id}`}
-                                                    checked={(q.correctOptionIndex ?? 0) === optIdx}
+                                                    checked={isKeyOpt}
                                                     onChange={() => updateQuestion(q.id, { correctOptionIndex: optIdx })}
                                                     className="accent-emerald-600 w-4 h-4 shrink-0"
                                                     title="Tandai sebagai jawaban benar"
@@ -794,7 +826,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                                     className={`flex-1 border rounded-lg px-3 py-1.5 ${
                                                         containsArabicText(opt) ? 'font-serif text-sm leading-loose' : 'text-xs'
                                                     } ${getAutoTextDir(opt) === 'rtl' ? 'text-right' : ''} ${
-                                                        (q.correctOptionIndex ?? 0) === optIdx
+                                                        isKeyOpt
                                                             ? 'border-emerald-400 bg-emerald-50/50 font-semibold'
                                                             : 'border-slate-300'
                                                     }`}
@@ -804,8 +836,8 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                                     disabled={(q.options || []).length <= 2}
                                                     onClick={() => {
                                                         const nextOpts = (q.options || []).filter((_, i) => i !== optIdx);
-                                                        const curKey = q.correctOptionIndex ?? 0;
-                                                        const nextKey = curKey === optIdx ? 0 : curKey > optIdx ? curKey - 1 : curKey;
+                                                        const curKey = hasMcKey ? (q.correctOptionIndex as number) : -1;
+                                                        const nextKey = curKey < 0 ? -1 : curKey === optIdx ? -1 : curKey > optIdx ? curKey - 1 : curKey;
                                                         updateQuestion(q.id, { options: nextOpts, correctOptionIndex: nextKey });
                                                     }}
                                                     className="p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30"
@@ -813,7 +845,8 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                                     <i className="bi bi-x-lg text-xs"></i>
                                                 </button>
                                             </div>
-                                        ))}
+                                            );
+                                        })}
                                         <button
                                             type="button"
                                             onClick={() => updateQuestion(q.id, { options: [...(q.options || []), ''] })}
@@ -822,7 +855,8 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                             <i className="bi bi-plus"></i> Tambah Pilihan
                                         </button>
                                     </div>
-                                )}
+                                    );
+                                })()}
 
                                 {q.type === 'matching' && (
                                     <div className="space-y-2">

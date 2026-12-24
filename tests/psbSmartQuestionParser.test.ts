@@ -130,4 +130,58 @@ d. Medan`;
         expect(parsed[1].type).toBe('essay');
         expect(parsed[1].prompt).toContain('40 - 15 = ___');
     });
+
+    it('detects Arabic multiple-choice questions with Arabic-Indic digits, أ/ب/ج/د options, and topic dividers', () => {
+        const raw = `\u200F١. تنقسم قواعد اللغة العربية إلى نوعين هما:
+أ. البلاغة والعروض
+*ب. قواعد النحو وقواعد الصرف
+ج. الإملاء والخط
+د. النثر والشعر
+
+٢. أي من الكلمات الآتية تُعد من علامات الاسم؟
+أ. اتصاله بتاء الفاعل
+ب. اتصاله بياء المخاطبة
+*ج. قبول التنوين ودخول (ال)
+د. اتصاله بنون التوكيد
+
+٨. في قولنا «لولا الطبيب ما شفي المريض»، الخبر هنا:
+أ. مقدم جوازاً
+*ب. محذوف تقديره (موجود)
+ج. جملة فعلية
+د. شبه جملة
+
+ثانياً: النواسخ (كان وأخواتها، إن وأخواتها)
+
+٩. الفعل الذي يفيد الاستمرار من أخوات كان هو:
+أ. صار
+ب. ليس
+ج. مازال
+د. أمسى
+الإجابة: ج
+
+٥٠. عند الإجابة بالإثبات على السؤال المنفي «ألم تفهم الدرس؟»، نقول:
+*أ. بلى، فهمت الدرس
+ب. نعم، فهمت الدرس
+ج. لا، فهمت الدرس
+د. أجل، لم أفهم الدرس`;
+
+        const parsed = parseSmartQuestionsText(raw);
+        expect(parsed).toHaveLength(5);
+
+        for (const q of parsed) {
+            expect(q.type).toBe('multiple_choice');
+            expect(q.options).toHaveLength(4);
+            expect(q.hasExplicitKey).toBe(true);
+            expect(q.needsReview).toBe(false);
+        }
+
+        expect(parsed[0].correctOptionIndex).toBe(1); // *ب
+        expect(parsed[0].options[1]).toBe('قواعد النحو وقواعد الصرف');
+        expect(parsed[1].correctOptionIndex).toBe(2); // *ج
+        expect(parsed[2].correctOptionIndex).toBe(1); // *ب
+        expect(parsed[2].options[3]).toBe('شبه جملة'); // divider ثانياً must NOT bleed into option د
+        expect(parsed[3].prompt).toBe('الفعل الذي يفيد الاستمرار من أخوات كان هو:');
+        expect(parsed[3].correctOptionIndex).toBe(2); // الإجابة: ج
+        expect(parsed[4].correctOptionIndex).toBe(0); // *أ
+    });
 });

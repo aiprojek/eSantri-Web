@@ -21,12 +21,14 @@ import { logActivity } from '../../services/logService';
 import { DateInput } from '../common/DateInput';
 import { PsbWrittenTestDesigner } from './PsbWrittenTestDesigner';
 import { PsbWrittenTestWaSender } from './PsbWrittenTestWaSender';
+import { PsbWrittenTestSubmissionPrintModal } from './modals/PsbWrittenTestSubmissionPrintModal';
 import {
     containsArabicText,
     createDefaultWrittenTestTemplate,
     deriveWrittenTestSubmissionId,
     getAutoTextDir,
     gradeWrittenTestSubmission,
+    hasValidMultipleChoiceKey,
     isWrittenTestSubmissionRow,
     matchWrittenTestToPendaftar,
     parseWrittenTestAnswers,
@@ -121,6 +123,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
     } | null>(null);
     const [selectedSubIds, setSelectedSubIds] = useState<string[]>([]);
     const [isApplying, setIsApplying] = useState(false);
+    const [printSubs, setPrintSubs] = useState<PsbWrittenTestSubmission[] | null>(null);
 
     const providerMeta = getPsbCloudProviderMeta(config.backendProvider);
     const cloudEndpoint = (config.googleScriptUrl || '').trim();
@@ -681,13 +684,25 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                 <i className="bi bi-whatsapp text-emerald-600"></i> Import WA / .txt
                             </button>
                             {selectedSubIds.length > 0 && (
-                                <button
-                                    type="button"
-                                    onClick={openApplySelected}
-                                    className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5"
-                                >
-                                    <i className="bi bi-check2-all"></i> Terapkan Terpilih ({selectedSubIds.length})
-                                </button>
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const chosen = writtenConfig.submissions.filter((s) => selectedSubIds.includes(s.id));
+                                            if (chosen.length > 0) setPrintSubs(chosen);
+                                        }}
+                                        className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5"
+                                    >
+                                        <i className="bi bi-printer-fill"></i> Cetak Jawaban ({selectedSubIds.length})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={openApplySelected}
+                                        className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5"
+                                    >
+                                        <i className="bi bi-check2-all"></i> Terapkan Terpilih ({selectedSubIds.length})
+                                    </button>
+                                </>
                             )}
                         </div>
 
@@ -929,6 +944,14 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                         </button>
                                                         <button
                                                             type="button"
+                                                            onClick={() => setPrintSubs([sub])}
+                                                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-teal-800 border border-slate-200"
+                                                            title="Cetak lembar jawaban untuk koreksi manual"
+                                                        >
+                                                            <i className="bi bi-printer-fill text-[11px]"></i>
+                                                        </button>
+                                                        <button
+                                                            type="button"
                                                             onClick={() => openApplySingle(sub)}
                                                             className={`px-2 py-1 rounded-lg font-bold text-[11px] border ${
                                                                 sub.appliedToPendaftarAt
@@ -1005,7 +1028,34 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                 </div>
                                                 {q.type === 'multiple_choice' && (() => {
                                                     const chosenLabel = typeof ans === 'string' && ans !== '' && q.options?.[Number(ans)] !== undefined ? q.options[Number(ans)] : '(Kosong)';
-                                                    const keyLabel = q.options?.[q.correctOptionIndex ?? 0] || '-';
+                                                    const hasKey = hasValidMultipleChoiceKey(q);
+                                                    if (!hasKey) {
+                                                        return (
+                                                            <div className="space-y-2">
+                                                                <div>
+                                                                    Jawaban peserta:{' '}
+                                                                    <strong dir="auto" className={containsArabicText(chosenLabel) ? 'font-serif text-[15px]' : ''}>
+                                                                        {chosenLabel}
+                                                                    </strong>
+                                                                </div>
+                                                                <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-semibold">
+                                                                    Tanpa kunci jawaban — silakan beri nilai manual.
+                                                                </div>
+                                                                <label className="flex items-center gap-2 font-bold text-slate-700">
+                                                                    Nilai Soal (0–{q.points}):
+                                                                    <input
+                                                                        type="number"
+                                                                        min={0}
+                                                                        max={q.points}
+                                                                        value={gradingEssayScores[q.id] ?? ''}
+                                                                        onChange={(e) => setGradingEssayScores((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                                                                        className="w-20 border border-amber-400 rounded-lg px-2 py-1 text-center font-bold bg-white"
+                                                                    />
+                                                                </label>
+                                                            </div>
+                                                        );
+                                                    }
+                                                    const keyLabel = q.options?.[q.correctOptionIndex as number] || '-';
                                                     return (
                                                         <div className="space-y-1">
                                                             <div>
@@ -1027,27 +1077,50 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                         </div>
                                                     );
                                                 })()}
-                                                {q.type === 'matching' && (
-                                                    <div className="space-y-1">
-                                                        {(q.matchingPairs || []).map((p) => {
-                                                            const chosen = ans && typeof ans === 'object' ? (ans as Record<string, string>)[p.id] || '' : '';
-                                                            const ok = chosen.trim().toLowerCase() === p.right.trim().toLowerCase();
-                                                            return (
-                                                                <div key={p.id} className="flex flex-wrap items-center gap-2">
-                                                                    <span dir="auto" className={`font-semibold ${containsArabicText(p.left) ? 'font-serif text-[15px]' : ''}`}>{p.left}</span> →
-                                                                    <span className={ok ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
-                                                                        <span dir="auto" className={containsArabicText(chosen) ? 'font-serif text-[15px]' : ''}>{chosen || '(Kosong)'}</span>{' '}
-                                                                        {ok ? '✓' : (
-                                                                            <>
-                                                                                (Kunci: <span dir="auto" className={containsArabicText(p.right) ? 'font-serif text-[15px]' : ''}>{p.right}</span>)
-                                                                            </>
-                                                                        )}
-                                                                    </span>
+                                                {q.type === 'matching' && (() => {
+                                                    const validPairs = (q.matchingPairs || []).filter((p) => p.left.trim() && p.right.trim());
+                                                    if (validPairs.length === 0) {
+                                                        return (
+                                                            <div className="space-y-2">
+                                                                <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-semibold">
+                                                                    Pasangan kunci belum lengkap — silakan beri nilai manual.
                                                                 </div>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                )}
+                                                                <label className="flex items-center gap-2 font-bold text-slate-700">
+                                                                    Nilai Soal (0–{q.points}):
+                                                                    <input
+                                                                        type="number"
+                                                                        min={0}
+                                                                        max={q.points}
+                                                                        value={gradingEssayScores[q.id] ?? ''}
+                                                                        onChange={(e) => setGradingEssayScores((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                                                                        className="w-20 border border-amber-400 rounded-lg px-2 py-1 text-center font-bold bg-white"
+                                                                    />
+                                                                </label>
+                                                            </div>
+                                                        );
+                                                    }
+                                                    return (
+                                                        <div className="space-y-1">
+                                                            {(q.matchingPairs || []).map((p) => {
+                                                                const chosen = ans && typeof ans === 'object' ? (ans as Record<string, string>)[p.id] || '' : '';
+                                                                const ok = chosen.trim().toLowerCase() === p.right.trim().toLowerCase();
+                                                                return (
+                                                                    <div key={p.id} className="flex flex-wrap items-center gap-2">
+                                                                        <span dir="auto" className={`font-semibold ${containsArabicText(p.left) ? 'font-serif text-[15px]' : ''}`}>{p.left}</span> →
+                                                                        <span className={ok ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
+                                                                            <span dir="auto" className={containsArabicText(chosen) ? 'font-serif text-[15px]' : ''}>{chosen || '(Kosong)'}</span>{' '}
+                                                                            {ok ? '✓' : (
+                                                                                <>
+                                                                                    (Kunci: <span dir="auto" className={containsArabicText(p.right) ? 'font-serif text-[15px]' : ''}>{p.right}</span>)
+                                                                                </>
+                                                                            )}
+                                                                        </span>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    );
+                                                })()}
                                                 {q.type === 'essay' && (
                                                     <div className="space-y-2">
                                                         <div
@@ -1111,9 +1184,18 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                     </div>
                                 </div>
                             </div>
-                            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
-                                <button type="button" onClick={() => setGradingSub(null)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700">Batal</button>
-                                <button type="button" onClick={() => void handleSaveGrading()} className="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold">Simpan Koreksi</button>
+                            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setPrintSubs([gradingSub])}
+                                    className="px-3.5 py-2 rounded-xl border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-bold flex items-center gap-1.5"
+                                >
+                                    <i className="bi bi-printer-fill"></i> Cetak Lembar Jawaban
+                                </button>
+                                <div className="flex items-center gap-2">
+                                    <button type="button" onClick={() => setGradingSub(null)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700">Batal</button>
+                                    <button type="button" onClick={() => void handleSaveGrading()} className="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold">Simpan Koreksi</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1276,6 +1358,17 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                         </div>
                     </div>
                 </div>
+            )}
+            {printSubs && printSubs.length > 0 && (
+                <PsbWrittenTestSubmissionPrintModal
+                    isOpen={true}
+                    onClose={() => setPrintSubs(null)}
+                    submissions={printSubs}
+                    templates={writtenConfig.templates}
+                    settings={settings}
+                    currentYear={currentYear}
+                    passingScoreDefault={writtenConfig.passingScoreDefault ?? 70}
+                />
             )}
         </div>
     );

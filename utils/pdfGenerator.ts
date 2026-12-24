@@ -908,7 +908,8 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
             }
 
             /* PSB Offline Written Test Print Sheet */
-            #psb-written-test-print-sheet {
+            #psb-written-test-print-sheet,
+            #psb-written-test-submission-print-sheet {
                 display: block !important;
                 width: 100% !important;
                 max-width: 100% !important;
@@ -918,6 +919,11 @@ export const printToPdfNative = (elementId: string, fileName: string, options?: 
                 border: none !important;
                 background: white !important;
                 overflow: visible !important;
+            }
+            .wt-sub-print-page {
+                page-break-after: always !important;
+                break-after: page !important;
+                border-bottom: none !important;
             }
             .wt-print-question {
                 page-break-inside: avoid !important;

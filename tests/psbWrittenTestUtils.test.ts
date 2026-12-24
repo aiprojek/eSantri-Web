@@ -16,10 +16,13 @@ import {
     getAutoTextDir,
     getSuggestedTypePercentages,
     getWrittenTestOnlineLink,
+    getWrittenTestTemplateKeySummary,
     getWrittenTestWaLogKey,
     getWrittenTestWaMissingWarnings,
     getWrittenTestWaSentLog,
     gradeWrittenTestSubmission,
+    hasValidMultipleChoiceKey,
+    isWrittenTestQuestionAutoGraded,
     isWrittenTestSubmissionRow,
     matchWrittenTestToPendaftar,
     parseWrittenTestAnswers,
@@ -588,5 +591,84 @@ describe('psbWrittenTestUtils', () => {
         expect(getWrittenTestWaSentLog(logs, 1, 'tpl_ma')).toBeUndefined();
         expect(getWrittenTestWaSentLog(logs, 2, 'tpl_ma')?.testId).toBe('tpl_ma');
         expect(getWrittenTestWaSentLog(logs, 2, 'tpl_mts')).toBeUndefined();
+    });
+
+    it('routes unkeyed MC and empty matching questions to manual grading and reports template key summary accurately', () => {
+        const unkeyedMc: PsbWrittenTestTemplate['questions'][number] = {
+            id: 'q_pg_nokey',
+            type: 'multiple_choice',
+            prompt: 'Pertanyaan PG tanpa kunci',
+            points: 50,
+            options: ['A', 'B', 'C'],
+            correctOptionIndex: -1,
+        };
+        const keyedMc: PsbWrittenTestTemplate['questions'][number] = {
+            id: 'q_pg_keyed',
+            type: 'multiple_choice',
+            prompt: 'Pertanyaan PG berkunci',
+            points: 50,
+            options: ['Salah', 'Benar'],
+            correctOptionIndex: 1,
+        };
+        const emptyMatch: PsbWrittenTestTemplate['questions'][number] = {
+            id: 'q_match_nokey',
+            type: 'matching',
+            prompt: 'Menjodohkan belum lengkap',
+            points: 20,
+            matchingPairs: [{ id: 'p1', left: 'Kiri', right: '' }],
+        };
+
+        expect(hasValidMultipleChoiceKey(unkeyedMc)).toBe(false);
+        expect(hasValidMultipleChoiceKey({ ...unkeyedMc, correctOptionIndex: undefined })).toBe(false);
+        expect(hasValidMultipleChoiceKey({ ...unkeyedMc, correctOptionIndex: 9 })).toBe(false);
+        expect(hasValidMultipleChoiceKey(keyedMc)).toBe(true);
+        expect(isWrittenTestQuestionAutoGraded(unkeyedMc)).toBe(false);
+        expect(isWrittenTestQuestionAutoGraded(emptyMatch)).toBe(false);
+        expect(isWrittenTestQuestionAutoGraded(keyedMc)).toBe(true);
+
+        const allManualTpl: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            id: 'tpl_manual',
+            questions: [unkeyedMc, emptyMatch],
+        };
+        const manualSummary = getWrittenTestTemplateKeySummary(allManualTpl);
+        expect(manualSummary.hasAnyAutoKey).toBe(false);
+        expect(manualSummary.hasAnyManual).toBe(true);
+        expect(manualSummary.manualCount).toBe(2);
+
+        const manualPending = gradeWrittenTestSubmission(allManualTpl, { q_pg_nokey: '1' }, {}, 70);
+        expect(manualPending.autoScoreMax).toBe(0);
+        expect(manualPending.essayScoreMax).toBe(70);
+        expect(manualPending.gradingStatus).toBe('menunggu_koreksi');
+        expect(manualPending.passStatus).toBe('belum');
+        expect(manualPending.breakdown[0].isAutoGraded).toBe(false);
+        expect(manualPending.breakdown[0].needsManualScore).toBe(true);
+
+        const manualDone = gradeWrittenTestSubmission(allManualTpl, { q_pg_nokey: '1' }, { q_pg_nokey: 50, q_match_nokey: 20 }, 70);
+        expect(manualDone.finalScore).toBe(100);
+        expect(manualDone.gradingStatus).toBe('selesai');
+        expect(manualDone.passStatus).toBe('lulus');
+
+        const mixedTpl: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            id: 'tpl_mixed',
+            questions: [keyedMc, unkeyedMc],
+        };
+        const mixedSummary = getWrittenTestTemplateKeySummary(mixedTpl);
+        expect(mixedSummary.hasAnyAutoKey).toBe(true);
+        expect(mixedSummary.hasAnyManual).toBe(true);
+        expect(mixedSummary.autoKeyCount).toBe(1);
+        expect(mixedSummary.manualCount).toBe(1);
+
+        const mixedGrade = gradeWrittenTestSubmission(mixedTpl, { q_pg_keyed: '1', q_pg_nokey: '0' }, {}, 70);
+        expect(mixedGrade.autoScoreEarned).toBe(50);
+        expect(mixedGrade.autoScoreMax).toBe(50);
+        expect(mixedGrade.gradingStatus).toBe('menunggu_koreksi');
+
+        // Printable answer_key model must not fabricate a key on unkeyed MC
+        const keyModel = buildWrittenTestPrintableModel(allManualTpl, { mode: 'answer_key', seed: 10 });
+        const printedUnkeyed = keyModel.questions.find((q) => q.id === 'q_pg_nokey')!;
+        expect(printedUnkeyed.correctLetter).toBeUndefined();
+        expect(printedUnkeyed.options?.every((o) => !o.isCorrect)).toBe(true);
     });
 });

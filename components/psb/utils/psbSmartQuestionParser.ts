@@ -53,18 +53,51 @@ Rubrik: Jelaskan pengertian singkat dan manfaat masing-masing lembaga.
 5. مَا أَرْكَانُ الإِيمَانِ؟ (15 poin)
 Jawaban: Iman kepada Allah, malaikat, kitab, rasul, hari akhir, dan qada/qadar.`;
 
-const SECTION_HEADER_REGEX = /^(?:(?:bagian|romawi|soal)\s+)?(?:[IVX]+|[A-E])?\s*[\.\):\-]?\s*(pilihan\s+ganda|pilgan|pg|menjodohkan|pasangkan|matching|isian|uraian|essay|esai)\b.*$/i;
-const QUESTION_START_REGEX = /^(?:(?:no|soal)\.?\s*)?(\d{1,3})\s*[\.\)]\s+(.+)$/i;
-const OPTION_LINE_REGEX = /^(\*|\[\s*[xX✓✔]\s*\]\s*)?\(?([A-Fa-f])\)?[\.\)]\s+(.+)$/;
-const KEY_LINE_REGEX = /^(kunci(?:\s+jawaban)?|jawaban(?:\s+benar)?|jwb|rubrik|pedoman(?:\s+penilaian)?|pembahasan)\s*[:=\-]\s*(.+)$/i;
-const POINTS_REGEX = /(?:\(|\[|\b)(?:bobot\s+|skor\s*:?\s*)?(\d{1,3})\s*(?:poin|pts?|nilai|skor)(?:\)|\]|\b)/i;
+const SECTION_HEADER_REGEX = /^(?:(?:bagian|romawi|soal|القسم|الجزء|المحور)\s+)?(?:[IVX]+|[A-E]|الأول|الاول|الثاني|الثالث|الرابع|الخامس|أولاً|أولا|ثانياً|ثانيا|ثالثاً|ثالثا)?\s*[\.\):\-]?\s*(pilihan\s+ganda|pilgan|pg|menjodohkan|pasangkan|matching|isian|uraian|essay|esai|اختيار\s+من\s+متعدد|الاختيار\s+من\s+متعدد|المزاوجة|مزاوجة|التوصيل|مقالي|الأسئلة\s+المقالية)\b.*$/i;
+const ARABIC_TOPIC_DIVIDER_REGEX = /^(?:(?:أولاً|أولا|ثانياً|ثانيا|ثالثاً|ثالثا|رابعاً|رابعا|خامساً|خامسا|سادساً|سادسا|سابعاً|سابعا|ثامناً|ثامنا|تاسعاً|تاسعا|عاشراً|عاشرا)|(?:القسم|الجزء|المبحث|المحور|الفصل)\s+[^\n:]{1,30})\s*[:\-–]\s*.+$/;
+const QUESTION_START_REGEX = /^(?:(?:no|soal|سؤال|السؤال)\.?\s*)?([0-9\u0660-\u0669\u06F0-\u06F9]{1,3})\s*[\.\)\-–]\s+(.+)$/i;
+const OPTION_LINE_REGEX = /^(\*+|\[\s*[xX✓✔]\s*\]\s*|[✓✔]\s*)?\(?([A-Fa-fأإآابجدهو]ـ?)\)?\s*[\.\)\-–]\s+(.+)$/;
+const KEY_LINE_REGEX = /^(kunci(?:\s+jawaban)?|jawaban(?:\s+benar)?|jwb|rubrik|pedoman(?:\s+penilaian)?|pembahasan|الإجابة(?:\s+الصحيحة)?|الاجابة(?:\s+الصحيحة)?|الجواب(?:\s+الصحيح)?|المفتاح)\s*[:=\-]\s*(.+)$/i;
+const POINTS_REGEX = /(?:\(|\[|\b)(?:bobot\s+|skor\s*:?\s*)?(\d{1,3})\s*(?:poin|pts?|nilai|skor|درجة|درجات|نقطة|نقاط)(?:\)|\]|\b)/i;
 const TRAILING_BRACKET_POINTS_REGEX = /\[\s*(\d{1,3})\s*\]\s*$/;
-const KEY_MARKER_TRAILING_REGEX = /\s*(?:\(\s*(?:benar|kunci|jawaban\s+benar|betul)\s*\)|\[\s*(?:benar|kunci|x|✓|✔)\s*\]|\*+|✓|✔)\s*$/i;
+const KEY_MARKER_TRAILING_REGEX = /\s*(?:\(\s*(?:benar|kunci|jawaban\s+benar|betul|صحيح|الصحيح|إجابة\s+صحيحة)\s*\)|\[\s*(?:benar|kunci|x|✓|✔|صحيح)\s*\]|\*+|✓|✔)\s*$/i;
 const KEY_MARKER_LEADING_REGEX = /^(?:\*+|\[\s*[xX✓✔]\s*\]|[✓✔])\s*/;
 
 const ESSAY_CUE_REGEX = /\b(jelaskan|sebutkan|uraikan|artikan|terjemahkan|tuliskan|berikan\s+contoh|bandingkan|simpulkan|mengapa|bagaimana|apa\s+yang\s+dimaksud|apa\s+arti|apa\s+perbedaan|tentukan\s+makna|makna\s+istilah|istilah\s+berikut|hal\s+berikut|poin\s+berikut|jawablah|ceritakan|analisis|hitunglah)\b|مَا\s+مَعْنَى|اشْرَحْ|اذْكُرْ|تَرْجِمْ/i;
 const PG_CUE_REGEX = /\b(adalah|kecuali|yang\s+benar|yang\s+tepat|yang\s+termasuk|yang\s+bukan|manakah|berikut\s+ini|di\s+bawah\s+ini|berapa|siapakah|dimanakah|kapankah)\b|\.{3,}|_{2,}/i;
 const MATCHING_CUE_REGEX = /\b(jodohkan|pasangkan|cocokkan|hubungkan)\b/i;
+
+const ARABIC_OPTION_MAP: Record<string, string> = {
+    'أ': 'A',
+    'إ': 'A',
+    'آ': 'A',
+    'ا': 'A',
+    'ب': 'B',
+    'ج': 'C',
+    'د': 'D',
+    'ه': 'E',
+    'هـ': 'E',
+    'و': 'F',
+};
+
+function normalizeDigits(str: string): string {
+    return str
+        .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+        .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
+
+function normalizeOptionLabel(rawLabel: string): string {
+    const cleaned = rawLabel.replace(/[\u0640]/g, (ch, _idx, src) => (src.startsWith('ه') ? ch : '')).trim();
+    if (ARABIC_OPTION_MAP[cleaned]) return ARABIC_OPTION_MAP[cleaned];
+    if (cleaned === 'هـ') return 'E';
+    return cleaned.replace(/\u0640/g, '').toUpperCase();
+}
+
+function isArabicTopicDivider(line: string): boolean {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.length > 90) return false;
+    return ARABIC_TOPIC_DIVIDER_REGEX.test(trimmed);
+}
 
 function makeTempId(prefix: string, idx: number): string {
     return `${prefix}_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
@@ -73,7 +106,7 @@ function makeTempId(prefix: string, idx: number): string {
 function normalizeRawText(raw: string): string {
     return String(raw || '')
         .replace(/^\uFEFF/, '')
-        .replace(/[\u200B-\u200D\u2060]/g, '')
+        .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069]/g, '')
         .replace(/\u00A0/g, ' ')
         .replace(/\r\n/g, '\n')
         .replace(/\r/g, '\n')
@@ -83,16 +116,17 @@ function normalizeRawText(raw: string): string {
 
 function detectSectionHint(line: string): PsbWrittenTestQuestionType | null {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.length > 72) return null;
+    if (!trimmed || trimmed.length > 80) return null;
+    const digitNorm = normalizeDigits(trimmed);
     // Do not treat numbered questions with actual prompts as section headers.
-    if (/^\d{1,3}[\.\)]\s+\S+/.test(trimmed) && !/^(pilihan\s+ganda|menjodohkan|isian|uraian|essay|esai)/i.test(trimmed.replace(/^\d{1,3}[\.\)]\s+/, ''))) {
+    if (/^\d{1,3}[\.\)]\s+\S+/.test(digitNorm) && !/^(pilihan\s+ganda|menjodohkan|isian|uraian|essay|esai|اختيار\s+من\s+متعدد|مزاوجة|مقالي)/i.test(digitNorm.replace(/^\d{1,3}[\.\)]\s+/, ''))) {
         return null;
     }
     const match = trimmed.match(SECTION_HEADER_REGEX);
     if (!match) return null;
     const keyword = match[1].toLowerCase();
-    if (keyword.includes('pil') || keyword === 'pg') return 'multiple_choice';
-    if (keyword.includes('jodoh') || keyword.includes('pasang') || keyword.includes('match')) return 'matching';
+    if (keyword.includes('pil') || keyword === 'pg' || keyword.includes('اختيار')) return 'multiple_choice';
+    if (keyword.includes('jodoh') || keyword.includes('pasang') || keyword.includes('match') || keyword.includes('مزاوج') || keyword.includes('توصيل')) return 'matching';
     return 'essay';
 }
 
@@ -100,8 +134,8 @@ function parseMatchingPairLine(line: string): { left: string; right: string; sep
     const trimmed = line.trim();
     if (!trimmed) return null;
 
-    // Strip optional leading bullet or number like "1. " or "- " or "• "
-    const cleaned = trimmed.replace(/^(?:\d{1,2}[\.\)]\s*|[-•·*]\s+)/, '').trim();
+    // Strip optional leading bullet or number like "1. " or "١. " or "- " or "• "
+    const cleaned = trimmed.replace(/^(?:[0-9\u0660-\u0669\u06F0-\u06F9]{1,2}[\.\)]\s*|[-•·*]\s+)/, '').trim();
 
     // Order from most explicit separators to least ambiguous
     const separators: Array<{ regex: RegExp; label: string }> = [
@@ -126,19 +160,24 @@ function parseMatchingPairLine(line: string): { left: string; right: string; sep
 }
 
 function extractPointsFromLine(line: string): { cleaned: string; points: number | null } {
-    const m = line.match(POINTS_REGEX);
+    const digitNorm = normalizeDigits(line);
+    const m = digitNorm.match(POINTS_REGEX);
     if (m) {
         const val = Number(m[1]);
         if (Number.isFinite(val) && val > 0 && val <= 500) {
-            const cleaned = line.replace(m[0], '').replace(/\s{2,}/g, ' ').trim();
+            const idx = m.index ?? -1;
+            const cleaned = idx >= 0
+                ? (line.slice(0, idx) + line.slice(idx + m[0].length)).replace(/\s{2,}/g, ' ').trim()
+                : line.trim();
             return { cleaned, points: val };
         }
     }
-    const m2 = line.match(TRAILING_BRACKET_POINTS_REGEX);
+    const m2 = digitNorm.match(TRAILING_BRACKET_POINTS_REGEX);
     if (m2) {
         const val = Number(m2[1]);
         if (Number.isFinite(val) && val > 0 && val <= 500) {
-            const cleaned = line.replace(m2[0], '').trim();
+            const idx = m2.index ?? -1;
+            const cleaned = idx >= 0 ? line.slice(0, idx).trim() : line.trim();
             return { cleaned, points: val };
         }
     }
@@ -205,6 +244,11 @@ function splitIntoQuestionBlocks(normalized: string): RawBlock[] {
             continue;
         }
 
+        if (isArabicTopicDivider(trimmed)) {
+            flush();
+            continue;
+        }
+
         const isOptionLike = OPTION_LINE_REGEX.test(trimmed);
         const isKeyLike = KEY_LINE_REGEX.test(trimmed);
         const isMatchLike = parseMatchingPairLine(trimmed) !== null;
@@ -260,9 +304,18 @@ export function parseSmartQuestionsText(rawText: string): ParsedSmartQuestion[] 
             if (keyMatch) {
                 const label = keyMatch[1].toLowerCase();
                 const value = keyMatch[2].trim();
-                const isSingleLetterKey = /^[A-Fa-f]\.?$/.test(value);
-                if (isSingleLetterKey && (label.includes('kunci') || label.includes('jawaban') || label === 'jwb')) {
-                    keyLetterFromLine = value.replace(/\./g, '').toUpperCase();
+                const isSingleLetterKey = /^([A-Fa-fأإآابجدهو]ـ?)\.?$/.test(value);
+                if (
+                    isSingleLetterKey &&
+                    (label.includes('kunci') ||
+                        label.includes('jawaban') ||
+                        label === 'jwb' ||
+                        label.includes('إجاب') ||
+                        label.includes('اجاب') ||
+                        label.includes('جواب') ||
+                        label.includes('مفتاح'))
+                ) {
+                    keyLetterFromLine = normalizeOptionLabel(value.replace(/\./g, ''));
                 } else {
                     noteLines.push(value);
                 }
@@ -281,11 +334,11 @@ export function parseSmartQuestionsText(rawText: string): ParsedSmartQuestion[] 
                 continue;
             }
 
-            // 3. Option / Sub-item line (a. / B) / *c. / etc.)
+            // 3. Option / Sub-item line (a. / B) / *c. / أ. / *ب. / etc.)
             const optMatch = trimmed.match(OPTION_LINE_REGEX);
             if (optMatch) {
                 const leadingMarker = Boolean(optMatch[1]);
-                const letter = optMatch[2].toUpperCase();
+                const letter = normalizeOptionLabel(optMatch[2]);
                 const { text, isMarkedCorrect } = cleanOptionText(optMatch[3]);
                 subItems.push({ label: letter, text });
                 optionCorrectFlags.push(leadingMarker || isMarkedCorrect);

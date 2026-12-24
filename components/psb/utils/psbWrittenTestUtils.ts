@@ -159,6 +159,59 @@ export interface WrittenTestGradeResult {
     breakdown: WrittenTestQuestionBreakdown[];
 }
 
+export function hasValidMultipleChoiceKey(
+    q: Pick<PsbWrittenTestQuestion, 'type' | 'correctOptionIndex' | 'options'>
+): boolean {
+    if (q.type !== 'multiple_choice') return false;
+    const idx = q.correctOptionIndex;
+    if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) return false;
+    return !q.options || idx < q.options.length;
+}
+
+export function isWrittenTestQuestionAutoGraded(q: PsbWrittenTestQuestion): boolean {
+    if (q.type === 'multiple_choice') {
+        return hasValidMultipleChoiceKey(q);
+    }
+    if (q.type === 'matching') {
+        return (q.matchingPairs || []).some((pair) => pair.left.trim() && pair.right.trim());
+    }
+    return false;
+}
+
+export function getWrittenTestTemplateKeySummary(template?: PsbWrittenTestTemplate): {
+    totalQuestions: number;
+    autoKeyCount: number;
+    manualCount: number;
+    hasAnyAutoKey: boolean;
+    hasAnyManual: boolean;
+    hasEssayKeyNote: boolean;
+    hasAnyKeyOrNote: boolean;
+} {
+    const questions = template?.questions || [];
+    let autoKeyCount = 0;
+    let manualCount = 0;
+    let hasEssayKeyNote = false;
+    for (const q of questions) {
+        if (isWrittenTestQuestionAutoGraded(q)) {
+            autoKeyCount += 1;
+        } else {
+            manualCount += 1;
+        }
+        if (q.type === 'essay' && Boolean(q.essayKeyNote?.trim())) {
+            hasEssayKeyNote = true;
+        }
+    }
+    return {
+        totalQuestions: questions.length,
+        autoKeyCount,
+        manualCount,
+        hasAnyAutoKey: autoKeyCount > 0,
+        hasAnyManual: manualCount > 0,
+        hasEssayKeyNote,
+        hasAnyKeyOrNote: autoKeyCount > 0 || hasEssayKeyNote,
+    };
+}
+
 export function gradeWrittenTestSubmission(
     template: PsbWrittenTestTemplate | undefined,
     answers: Record<string, string | Record<string, string>>,
@@ -195,54 +248,96 @@ export function gradeWrittenTestSubmission(
         const rawAns = answers[q.id];
 
         if (q.type === 'multiple_choice') {
-            autoScoreMax += pts;
-            const correctIdx = typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : -1;
-            let isCorrect = false;
-            if (typeof rawAns === 'string' && rawAns.trim() !== '' && correctIdx >= 0) {
-                const asNum = Number(rawAns);
-                if (Number.isInteger(asNum) && String(asNum) === rawAns.trim()) {
-                    isCorrect = asNum === correctIdx;
-                } else if (q.options && q.options[correctIdx] !== undefined) {
-                    isCorrect = rawAns.trim().toLowerCase() === q.options[correctIdx].trim().toLowerCase();
+            if (!hasValidMultipleChoiceKey(q)) {
+                // No answer key configured: route to manual grading instead of scoring 0.
+                essayScoreMax += pts;
+                const rawAward = essayScores[q.id];
+                const hasScore = rawAward !== undefined && rawAward !== null && Number.isFinite(Number(rawAward));
+                const earned = hasScore ? Math.max(0, Math.min(pts, Number(rawAward))) : 0;
+                if (!hasScore) {
+                    hasUngradedEssay = true;
                 }
-            }
-            const earned = isCorrect ? pts : 0;
-            autoScoreEarned += earned;
-            breakdown.push({
-                questionId: q.id,
-                type: q.type,
-                earned,
-                max: pts,
-                isAutoGraded: true,
-                isCorrect,
-                needsManualScore: false,
-            });
-        } else if (q.type === 'matching') {
-            autoScoreMax += pts;
-            const pairs = (q.matchingPairs || []).filter((pair) => pair.left.trim() && pair.right.trim());
-            const totalPairs = pairs.length;
-            let matchedCount = 0;
-            if (totalPairs > 0 && rawAns && typeof rawAns === 'object' && !Array.isArray(rawAns)) {
-                for (const pair of pairs) {
-                    const chosen = String((rawAns as Record<string, string>)[pair.id] || '').trim().toLowerCase();
-                    if (chosen && chosen === pair.right.trim().toLowerCase()) {
-                        matchedCount++;
+                essayScoreEarned += earned;
+                breakdown.push({
+                    questionId: q.id,
+                    type: q.type,
+                    earned,
+                    max: pts,
+                    isAutoGraded: false,
+                    needsManualScore: !hasScore,
+                });
+            } else {
+                autoScoreMax += pts;
+                const correctIdx = q.correctOptionIndex as number;
+                let isCorrect = false;
+                if (typeof rawAns === 'string' && rawAns.trim() !== '') {
+                    const asNum = Number(rawAns);
+                    if (Number.isInteger(asNum) && String(asNum) === rawAns.trim()) {
+                        isCorrect = asNum === correctIdx;
+                    } else if (q.options && q.options[correctIdx] !== undefined) {
+                        isCorrect = rawAns.trim().toLowerCase() === q.options[correctIdx].trim().toLowerCase();
                     }
                 }
+                const earned = isCorrect ? pts : 0;
+                autoScoreEarned += earned;
+                breakdown.push({
+                    questionId: q.id,
+                    type: q.type,
+                    earned,
+                    max: pts,
+                    isAutoGraded: true,
+                    isCorrect,
+                    needsManualScore: false,
+                });
             }
-            const earned = totalPairs > 0 ? Math.round((pts * (matchedCount / totalPairs)) * 100) / 100 : 0;
-            autoScoreEarned += earned;
-            breakdown.push({
-                questionId: q.id,
-                type: q.type,
-                earned,
-                max: pts,
-                isAutoGraded: true,
-                isCorrect: totalPairs > 0 && matchedCount === totalPairs,
-                needsManualScore: false,
-                matchedPairsCount: matchedCount,
-                totalPairsCount: totalPairs,
-            });
+        } else if (q.type === 'matching') {
+            const pairs = (q.matchingPairs || []).filter((pair) => pair.left.trim() && pair.right.trim());
+            const totalPairs = pairs.length;
+            if (totalPairs === 0) {
+                // No valid matching key pairs configured: route to manual grading.
+                essayScoreMax += pts;
+                const rawAward = essayScores[q.id];
+                const hasScore = rawAward !== undefined && rawAward !== null && Number.isFinite(Number(rawAward));
+                const earned = hasScore ? Math.max(0, Math.min(pts, Number(rawAward))) : 0;
+                if (!hasScore) {
+                    hasUngradedEssay = true;
+                }
+                essayScoreEarned += earned;
+                breakdown.push({
+                    questionId: q.id,
+                    type: q.type,
+                    earned,
+                    max: pts,
+                    isAutoGraded: false,
+                    needsManualScore: !hasScore,
+                    matchedPairsCount: 0,
+                    totalPairsCount: 0,
+                });
+            } else {
+                autoScoreMax += pts;
+                let matchedCount = 0;
+                if (rawAns && typeof rawAns === 'object' && !Array.isArray(rawAns)) {
+                    for (const pair of pairs) {
+                        const chosen = String((rawAns as Record<string, string>)[pair.id] || '').trim().toLowerCase();
+                        if (chosen && chosen === pair.right.trim().toLowerCase()) {
+                            matchedCount++;
+                        }
+                    }
+                }
+                const earned = Math.round((pts * (matchedCount / totalPairs)) * 100) / 100;
+                autoScoreEarned += earned;
+                breakdown.push({
+                    questionId: q.id,
+                    type: q.type,
+                    earned,
+                    max: pts,
+                    isAutoGraded: true,
+                    isCorrect: matchedCount === totalPairs,
+                    needsManualScore: false,
+                    matchedPairsCount: matchedCount,
+                    totalPairsCount: totalPairs,
+                });
+            }
         } else {
             // essay (manual correction)
             essayScoreMax += pts;
@@ -1319,14 +1414,14 @@ export function buildWrittenTestPrintableModel(
                 originalIndex: optIdx,
             }));
             const arranged = shouldShuffleOptions ? seededShuffle(rawOptions, rng) : rawOptions;
-            const keyIdx = typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : 0;
+            const keyIdx = hasValidMultipleChoiceKey(q) ? (q.correctOptionIndex as number) : -1;
 
             let correctLetter: string | undefined;
             const optionsOut: PrintableMcOption[] = arranged.map((item, arrangedIdx) => {
                 const letter = getChoiceLetter(arrangedIdx);
                 const optHasArabic = containsArabicText(item.text);
                 if (optHasArabic) hasAnyArabic = true;
-                const isKey = item.originalIndex === keyIdx;
+                const isKey = keyIdx >= 0 && item.originalIndex === keyIdx;
                 if (isKey && mode === 'answer_key') {
                     correctLetter = letter;
                 }

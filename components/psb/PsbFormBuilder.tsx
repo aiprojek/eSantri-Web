@@ -12,6 +12,7 @@ import {
     isPhoneFieldKey,
     getPsbAcademicYearOptions,
     formatPsbWaNumber,
+    formatPsbDeadlineLabel,
     escapePsbHtml,
     applyPsbTemplateToConfig,
     syncActivePsbTemplateInConfig,
@@ -60,7 +61,8 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         ...config,
         // Backward compatibility: If undefined, assume all active fields are required (old behavior) or init empty
         requiredStandardFields: config.requiredStandardFields || config.activeFields,
-        registrationDeadline: config.registrationDeadline || ''
+        registrationDeadline: config.registrationDeadline || '',
+        registrationDeadlineTime: config.registrationDeadline ? (config.registrationDeadlineTime || '') : '',
     });
 
     useEffect(() => {
@@ -328,6 +330,9 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             ...localConfig,
             nomorHpAdmin: (localConfig.nomorHpAdmin || '').trim(),
             registrationDeadline: (localConfig.registrationDeadline || '').trim(),
+            registrationDeadlineTime: (localConfig.registrationDeadline || '').trim()
+                ? (localConfig.registrationDeadlineTime || '').trim()
+                : '',
             submissionMethod: normalizeSubmissionMethod(submissionMethod),
             backendProvider,
             googleScriptUrl: googleScriptUrl.trim(),
@@ -364,6 +369,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
         const isNew = !activeTemplateId;
         const cleanDeadline = (localConfig.registrationDeadline || '').trim();
+        const cleanDeadlineTime = cleanDeadline ? (localConfig.registrationDeadlineTime || '').trim() : '';
         const cleanWa = (localConfig.nomorHpAdmin || '').trim();
         const newTemplate: PsbFormTemplate = {
             id: activeTemplateId || 'tpl_' + Date.now(),
@@ -388,6 +394,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 : localConfig.pinnedE2eeFingerprint,
             fieldHints: localConfig.fieldHints ? { ...localConfig.fieldHints } : {},
             registrationDeadline: cleanDeadline,
+            registrationDeadlineTime: cleanDeadlineTime,
             nomorHpAdmin: cleanWa,
         };
 
@@ -403,6 +410,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             ...localConfig,
             nomorHpAdmin: cleanWa,
             registrationDeadline: cleanDeadline,
+            registrationDeadlineTime: cleanDeadlineTime,
             pinnedE2eeFingerprint: e2eePsbActive ? effectivePinnedFingerprint : localConfig.pinnedE2eeFingerprint,
             templates: updatedTemplates,
         };
@@ -464,7 +472,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
     const handleResetSelection = () => {
         setActiveTemplateId(null);
         setTemplateName('');
-        setLocalConfig(prev => ({ ...prev, registrationDeadline: '' }));
+        setLocalConfig(prev => ({ ...prev, registrationDeadline: '', registrationDeadlineTime: '' }));
         showToast('Mode formulir baru. Deadline direset agar tidak terbawa dari formulir sebelumnya.', 'info');
     };
 
@@ -950,6 +958,7 @@ function setWaValidationBanner(msg){
     }
 }
 async function submitForm(){
+    if(typeof window.__psbEnforceDeadline==='function'&&window.__psbEnforceDeadline()) return;
     const form=document.getElementById('psbForm');
     setWaValidationBanner('');
     if(!form.checkValidity()){
@@ -1275,6 +1284,7 @@ async function proceedWaSubmit(){
              submitScript = `<script>
 ${cloudHelperJs}
 async function submitForm(){
+    if(typeof window.__psbEnforceDeadline==='function'&&window.__psbEnforceDeadline()) return;
     const form=document.getElementById('psbForm');
     if(!validatePsbForm(form)) return;
     const errModal=document.getElementById('gsErrorModal');
@@ -1499,6 +1509,7 @@ function openGsHelpWa(){
              submitScript = `<script>
 ${cloudHelperJs}
 function submitForm(){
+    if(typeof window.__psbEnforceDeadline==='function'&&window.__psbEnforceDeadline()) return;
     const form=document.getElementById('psbForm');
     if(!validatePsbForm(form)) return;
     const modal=document.getElementById('hybridModal');
@@ -1520,6 +1531,7 @@ function closeHybridModal(){
     }
 }
 async function proceedHybridSubmit(){
+    if(typeof window.__psbEnforceDeadline==='function'&&window.__psbEnforceDeadline()) return;
     const form=document.getElementById('psbForm');
     const initBox=document.getElementById('hybridInitialContent');
     const progBox=document.getElementById('hybridProgressContent');
@@ -1748,38 +1760,97 @@ function finishHybridSubmit(){
         const deadlineCheckScript = `
         <script>
             (function() {
-                const deadlineStr = ${JSON.stringify(localConfig.registrationDeadline || '')};
-                if (deadlineStr) {
-                    const m = deadlineStr.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
-                    const limit = m
-                        ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999)
-                        : new Date(deadlineStr);
-                    if (!isNaN(limit.getTime())) {
-                        if (!m) limit.setHours(23, 59, 59, 999);
-                        const now = new Date();
-                        
-                        if (now > limit) {
-                            const form = document.getElementById('psbForm');
-                            const btn = document.getElementById('submit-btn');
-                            if(form && btn) {
-                                // Disable inputs
-                                const inputs = form.querySelectorAll('input, select, textarea, button');
-                                inputs.forEach(el => el.disabled = true);
-                                
-                                // Change button
-                                btn.innerHTML = "<i class='bi bi-lock-fill'></i> Pendaftaran Ditutup";
-                                btn.className = "w-full flex justify-center items-center gap-2 bg-gray-400 text-white font-bold py-3 rounded-lg cursor-not-allowed";
-                                btn.onclick = null;
-                                
-                                // Show Banner
-                                const banner = document.createElement('div');
-                                banner.className = 'bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6 rounded shadow-sm break-inside-avoid';
-                                banner.innerHTML = '<div class="flex items-center gap-2"><i class="bi bi-exclamation-circle-fill text-xl"></i><div><p class="font-bold">Mohon Maaf</p><p class="text-sm">Masa pendaftaran telah berakhir pada tanggal ' + limit.toLocaleDateString('id-ID', {day: 'numeric', month: 'long', year: 'numeric'}) + '.</p></div></div>';
-                                
-                                form.insertBefore(banner, form.firstChild);
-                            }
+                const deadlineStr = ${JSON.stringify((localConfig.registrationDeadline || '').trim())};
+                const deadlineTimeStr = ${JSON.stringify((localConfig.registrationDeadline || '').trim() ? (localConfig.registrationDeadlineTime || '').trim() : '')};
+                if (!deadlineStr) return;
+
+                const dm = deadlineStr.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+                const tm = deadlineTimeStr.match(/^([01]?\\d|2[0-3]):([0-5]\\d)$/);
+                const hasExplicitTime = Boolean(tm);
+                const limit = dm
+                    ? (hasExplicitTime
+                        ? new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), Number(tm[1]), Number(tm[2]), 0, 0)
+                        : new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), 23, 59, 59, 999))
+                    : new Date(deadlineStr);
+                if (isNaN(limit.getTime())) return;
+                if (!dm) {
+                    if (hasExplicitTime) limit.setHours(Number(tm[1]), Number(tm[2]), 0, 0);
+                    else limit.setHours(23, 59, 59, 999);
+                }
+
+                const pad2 = function(n) { return String(n).padStart(2, '0'); };
+                const timeLabel = hasExplicitTime ? (pad2(tm[1]) + ':' + tm[2]) : '23:59';
+                const dateLabel = limit.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+                const fullLabel = dateLabel + ' pukul ' + timeLabel;
+                let locked = false;
+                let timerId = null;
+
+                function formatCountdown(ms) {
+                    const sec = Math.max(0, Math.floor(ms / 1000));
+                    const hrs = Math.floor(sec / 3600);
+                    const mins = Math.floor((sec % 3600) / 60);
+                    const secs = sec % 60;
+                    return pad2(hrs) + ':' + pad2(mins) + ':' + pad2(secs);
+                }
+
+                function updateInfoBanner() {
+                    const form = document.getElementById('psbForm');
+                    if (!form || locked) return;
+                    let info = document.getElementById('psb-deadline-info-banner');
+                    if (!info) {
+                        info = document.createElement('div');
+                        info.id = 'psb-deadline-info-banner';
+                        info.className = 'no-print bg-amber-50 border-l-4 border-amber-500 text-amber-900 p-3.5 mb-5 rounded shadow-sm break-inside-avoid text-xs flex flex-wrap items-center justify-between gap-2';
+                        form.insertBefore(info, form.firstChild);
+                    }
+                    const remain = limit.getTime() - Date.now();
+                    const cdHtml = (remain > 0 && remain <= 86400000)
+                        ? '<span class="px-2 py-0.5 rounded bg-amber-200/80 text-amber-950 font-mono font-bold whitespace-nowrap">Sisa ' + formatCountdown(remain) + '</span>'
+                        : '';
+                    info.innerHTML = '<div class="flex items-center gap-2"><i class="bi bi-clock-history text-amber-600 text-base shrink-0"></i><span>Batas akhir pengisian formulir: <strong>' + fullLabel + '</strong> (waktu perangkat).</span></div>' + cdHtml;
+                }
+
+                function enforceDeadline() {
+                    if (Date.now() <= limit.getTime()) return false;
+                    if (locked) return true;
+                    locked = true;
+                    if (timerId) { clearInterval(timerId); timerId = null; }
+
+                    const info = document.getElementById('psb-deadline-info-banner');
+                    if (info && info.parentNode) info.parentNode.removeChild(info);
+
+                    const hybridModal = document.getElementById('hybridModal');
+                    if (hybridModal) {
+                        hybridModal.classList.add('hidden');
+                        hybridModal.classList.remove('flex');
+                    }
+
+                    const form = document.getElementById('psbForm');
+                    const btn = document.getElementById('submit-btn');
+                    if (form && btn) {
+                        const inputs = form.querySelectorAll('input, select, textarea, button');
+                        inputs.forEach(function(el) { el.disabled = true; });
+                        btn.innerHTML = "<i class='bi bi-lock-fill'></i> Pendaftaran Ditutup";
+                        btn.className = "w-full flex justify-center items-center gap-2 bg-gray-400 text-white font-bold py-3 rounded-lg cursor-not-allowed";
+                        btn.onclick = null;
+
+                        if (!document.getElementById('psb-deadline-closed-banner')) {
+                            const banner = document.createElement('div');
+                            banner.id = 'psb-deadline-closed-banner';
+                            banner.className = 'bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6 rounded shadow-sm break-inside-avoid';
+                            banner.innerHTML = '<div class="flex items-center gap-2"><i class="bi bi-exclamation-circle-fill text-xl shrink-0"></i><div><p class="font-bold">Mohon Maaf</p><p class="text-sm">Masa pendaftaran telah berakhir pada tanggal ' + fullLabel + '.</p></div></div>';
+                            form.insertBefore(banner, form.firstChild);
                         }
                     }
+                    return true;
+                }
+
+                window.__psbEnforceDeadline = enforceDeadline;
+                if (!enforceDeadline()) {
+                    updateInfoBanner();
+                    timerId = setInterval(function() {
+                        if (!enforceDeadline()) updateInfoBanner();
+                    }, 1000);
                 }
             })();
             (function() {
@@ -2467,16 +2538,35 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                     </span>
                                 )}
                             </div>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                                 <DateInput
                                     value={localConfig.registrationDeadline || ''}
-                                    onChange={e => setLocalConfig({...localConfig, registrationDeadline: e.target.value})}
-                                    className="flex-1 border border-red-300 rounded p-2 text-sm bg-white"
+                                    onChange={e =>
+                                        setLocalConfig({
+                                            ...localConfig,
+                                            registrationDeadline: e.target.value,
+                                            registrationDeadlineTime: e.target.value ? (localConfig.registrationDeadlineTime || '') : '',
+                                        })
+                                    }
+                                    className="flex-1 min-w-[140px] border border-red-300 rounded p-2 text-sm bg-white"
+                                />
+                                <input
+                                    type="time"
+                                    value={localConfig.registrationDeadline ? (localConfig.registrationDeadlineTime || '') : ''}
+                                    disabled={!localConfig.registrationDeadline}
+                                    onChange={e =>
+                                        setLocalConfig({
+                                            ...localConfig,
+                                            registrationDeadlineTime: e.target.value,
+                                        })
+                                    }
+                                    title="Jam terakhir pengisian (kosong = 23:59)"
+                                    className="w-[106px] border border-red-300 rounded p-2 text-sm bg-white font-mono disabled:bg-red-100/60 disabled:text-red-300 disabled:cursor-not-allowed"
                                 />
                                 {localConfig.registrationDeadline && (
                                     <button
                                         type="button"
-                                        onClick={() => setLocalConfig({ ...localConfig, registrationDeadline: '' })}
+                                        onClick={() => setLocalConfig({ ...localConfig, registrationDeadline: '', registrationDeadlineTime: '' })}
                                         className="px-2 py-2 rounded border border-red-200 bg-white text-red-600 hover:bg-red-100 text-xs font-semibold cursor-pointer"
                                         title="Hapus batas waktu formulir ini"
                                     >
@@ -2485,7 +2575,7 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                 )}
                             </div>
                             <p className="text-[10px] text-red-700 leading-snug">
-                                Terikat khusus pada formulir/template ini (tidak mengubah deadline formulir lain). Kosongkan jika dibuka tanpa batas waktu.
+                                Terikat khusus pada formulir/template ini. Jika jam dikosongkan, otomatis tutup pukul <strong>23:59</strong> (waktu perangkat). Kosongkan tanggal bila dibuka tanpa batas waktu.
                             </p>
                         </div>
 
@@ -3011,7 +3101,7 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                          <span className="flex items-center gap-1.5 shrink-0">
                                              {t.registrationDeadline ? (
                                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 font-medium">
-                                                     s/d {t.registrationDeadline}
+                                                     s/d {formatPsbDeadlineLabel(t.registrationDeadline, t.registrationDeadlineTime)}
                                                  </span>
                                              ) : (
                                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">

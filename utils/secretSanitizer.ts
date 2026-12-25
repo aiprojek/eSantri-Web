@@ -126,6 +126,7 @@ export const sanitizePsbTemplateForPublic = (tpl: PsbFormTemplate): Omit<PsbForm
         infoRekening: tpl.infoRekening,
         pesanSukses: tpl.pesanSukses,
         registrationDeadline: tpl.registrationDeadline,
+        registrationDeadlineTime: tpl.registrationDeadlineTime,
         nomorHpAdmin: tpl.nomorHpAdmin,
     });
 
@@ -167,6 +168,7 @@ export const sanitizePsbConfigForPublicForm = (
         supabaseBucket: psbConfig.supabaseBucket,
         pinnedE2eeFingerprint: psbConfig.pinnedE2eeFingerprint,
         registrationDeadline: psbConfig.registrationDeadline,
+        registrationDeadlineTime: psbConfig.registrationDeadlineTime,
         fieldHints: psbConfig.fieldHints,
         namaAdminPsb: psbConfig.namaAdminPsb,
         jabatanAdminPsb: psbConfig.jabatanAdminPsb,

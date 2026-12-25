@@ -5,7 +5,9 @@ import { initialSettings } from '../data/mock';
 import {
     applyPsbTemplateToConfig,
     escapePsbHtml,
+    formatPsbDeadlineLabel,
     formatPsbWaNumber,
+    parsePsbDeadlineDateTime,
     syncActivePsbTemplateInConfig,
 } from '../components/psb/utils/psbUtils';
 import { CustomFieldEditor } from '../components/psb/common/CustomFieldEditor';
@@ -25,6 +27,7 @@ describe('PSB Form Builder: per-template deadline, admin WA, and choice options'
         customFields: [],
         submissionMethod: 'hybrid',
         registrationDeadline: '2026-06-30',
+        registrationDeadlineTime: '15:30',
         nomorHpAdmin: '081111111111',
         cloudApiKey: 'SECRET_API_KEY',
         cloudAdminKey: 'SECRET_ADMIN_KEY_12345678901234567890123456789012',
@@ -52,11 +55,13 @@ describe('PSB Form Builder: per-template deadline, admin WA, and choice options'
 
         const loadedA = applyPsbTemplateToConfig(baseConfig, templateA);
         expect(loadedA.registrationDeadline).toBe('2026-06-30');
+        expect(loadedA.registrationDeadlineTime).toBe('15:30');
         expect(loadedA.nomorHpAdmin).toBe('081111111111');
 
-        // Switching to template without a deadline MUST clear previous deadline (not inherit '2026-06-30')
+        // Switching to template without a deadline MUST clear previous deadline & time
         const loadedB = applyPsbTemplateToConfig(loadedA, templateBNoDeadline);
         expect(loadedB.registrationDeadline).toBe('');
+        expect(loadedB.registrationDeadlineTime).toBe('');
         // Legacy template with undefined nomorHpAdmin keeps existing nomorHpAdmin safely
         expect(loadedB.nomorHpAdmin).toBe('081111111111');
     });
@@ -65,6 +70,7 @@ describe('PSB Form Builder: per-template deadline, admin WA, and choice options'
         const currentConfig: PsbConfig = {
             ...initialSettings.psbConfig,
             registrationDeadline: '2026-07-15',
+            registrationDeadlineTime: '17:00',
             nomorHpAdmin: '+62 822-3344-5566',
             templates: [templateA, templateBNoDeadline],
         };
@@ -72,17 +78,39 @@ describe('PSB Form Builder: per-template deadline, admin WA, and choice options'
         const synced = syncActivePsbTemplateInConfig(currentConfig, templateBNoDeadline.id);
         expect(synced).toBeDefined();
         expect(synced![0].registrationDeadline).toBe('2026-06-30');
+        expect(synced![0].registrationDeadlineTime).toBe('15:30');
         expect(synced![0].nomorHpAdmin).toBe('081111111111');
         expect(synced![1].registrationDeadline).toBe('2026-07-15');
+        expect(synced![1].registrationDeadlineTime).toBe('17:00');
         expect(synced![1].nomorHpAdmin).toBe('+62 822-3344-5566');
     });
 
     it('sanitizePsbTemplateForPublic preserves registrationDeadline and nomorHpAdmin while stripping private keys', () => {
         const sanitized = sanitizePsbTemplateForPublic(templateA);
         expect(sanitized.registrationDeadline).toBe('2026-06-30');
+        expect(sanitized.registrationDeadlineTime).toBe('15:30');
         expect(sanitized.nomorHpAdmin).toBe('081111111111');
         expect((sanitized as any).cloudApiKey).toBeUndefined();
         expect((sanitized as any).cloudAdminKey).toBeUndefined();
+    });
+
+    it('parsePsbDeadlineDateTime and formatPsbDeadlineLabel handle explicit closing times and end-of-day fallback', () => {
+        const withTime = parsePsbDeadlineDateTime('2026-06-30', '15:30');
+        expect(withTime).not.toBeNull();
+        expect(withTime!.getHours()).toBe(15);
+        expect(withTime!.getMinutes()).toBe(30);
+        expect(withTime!.getSeconds()).toBe(0);
+
+        const dateOnly = parsePsbDeadlineDateTime('2026-06-30', '');
+        expect(dateOnly).not.toBeNull();
+        expect(dateOnly!.getHours()).toBe(23);
+        expect(dateOnly!.getMinutes()).toBe(59);
+        expect(dateOnly!.getSeconds()).toBe(59);
+
+        expect(parsePsbDeadlineDateTime('', '15:30')).toBeNull();
+        expect(formatPsbDeadlineLabel('2026-06-30', '15:30')).toBe('2026-06-30 15:30');
+        expect(formatPsbDeadlineLabel('2026-06-30', '')).toBe('2026-06-30');
+        expect(formatPsbDeadlineLabel('2026-06-30', '9:05')).toBe('2026-06-30 09:05');
     });
 
     it('formatPsbWaNumber normalizes Indonesian phone variants and falls back to pondok phone', () => {

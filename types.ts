@@ -585,6 +585,7 @@ export interface PsbFormTemplate {
     infoRekening?: string;
     pesanSukses?: string;
     registrationDeadline?: string;
+    registrationDeadlineTime?: string; // HH:mm (opsional; kosong = 23:59)
     nomorHpAdmin?: string;
 }
 
@@ -627,6 +628,7 @@ export interface PsbConfig {
     supabaseBucket?: string;
     pinnedE2eeFingerprint?: string;
     registrationDeadline?: string;
+    registrationDeadlineTime?: string; // HH:mm (opsional; kosong = 23:59)
     fieldHints?: Record<string, string>;
     namaAdminPsb?: string;
     jabatanAdminPsb?: string;

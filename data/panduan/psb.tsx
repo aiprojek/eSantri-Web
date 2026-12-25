@@ -112,7 +112,7 @@ export const psbPanduan: PanduanSectionData = {
                                 <li><strong>Multi-Template per Jenjang:</strong> Simpan template terpisah (misal Form MTs, Form MA) lengkap dengan target jenjang dan endpoint cloud-nya masing-masing.</li>
                                 <li><strong>Kelengkapan Data &amp; Wajib Isi:</strong> Centang field standar yang tampil, tandai status <em>Wajib?</em>, dan edit <em>Hint</em> petunjuk pengisian agar format isian wali seragam.</li>
                                 <li><strong>Persyaratan Berkas &amp; Pertanyaan Kustom:</strong> Tambahkan daftar ceklis berkas fisik serta pertanyaan bebas termasuk tipe <strong>Unggah Dokumen</strong> (maks. 5 MB/berkas) dan teks berformat Markdown.</li>
-                                <li><strong>Masa Berlaku Formulir (Deadline) &amp; Tanda Tangan:</strong> Tentukan tanggal tutup otomatis formulir serta isi nama/jabatan Ketua Panitia, Pimpinan, dan Kota untuk dicetak otomatis pada Laporan &amp; SK Kelulusan.</li>
+                                <li><strong>Masa Berlaku Formulir (Deadline &amp; Jam Terakhir) &amp; Tanda Tangan:</strong> Tentukan tanggal &amp; opsional <strong>jam terakhir</strong> penutupan otomatis formulir per template (dengan hitung mundur bila &lt; 24 jam dan penguncian otomatis saat waktu habis), serta isi nama/jabatan Ketua Panitia, Pimpinan, dan Kota untuk Laporan &amp; SK Kelulusan.</li>
                             </ul>
                         </div>
                         <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2">

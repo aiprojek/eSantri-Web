@@ -1433,10 +1433,53 @@ export const escapePsbHtml = (value?: string | null): string => {
 };
 
 /**
+ * Parses a PSB registration deadline date (`YYYY-MM-DD`) and optional closing time (`HH:mm`).
+ * When time is omitted/empty, defaults to end-of-day (`23:59:59.999`) for backward compatibility.
+ * When explicit time is provided, closes exactly at `HH:mm:00.000` local time.
+ */
+export const parsePsbDeadlineDateTime = (dateStr?: string, timeStr?: string): Date | null => {
+    const cleanDate = (dateStr || '').trim();
+    if (!cleanDate) return null;
+    const dm = cleanDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!dm) {
+        const parsed = new Date(cleanDate);
+        if (Number.isNaN(parsed.getTime())) return null;
+        const cleanTime = (timeStr || '').trim();
+        const tm = cleanTime.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+        if (tm) {
+            parsed.setHours(Number(tm[1]), Number(tm[2]), 0, 0);
+        } else {
+            parsed.setHours(23, 59, 59, 999);
+        }
+        return parsed;
+    }
+    const yr = Number(dm[1]);
+    const mo = Number(dm[2]) - 1;
+    const day = Number(dm[3]);
+    const cleanTime = (timeStr || '').trim();
+    const tm = cleanTime.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    if (tm) {
+        const dt = new Date(yr, mo, day, Number(tm[1]), Number(tm[2]), 0, 0);
+        return Number.isNaN(dt.getTime()) ? null : dt;
+    }
+    const dt = new Date(yr, mo, day, 23, 59, 59, 999);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+};
+
+export const formatPsbDeadlineLabel = (dateStr?: string, timeStr?: string): string => {
+    const cleanDate = (dateStr || '').trim();
+    if (!cleanDate) return '';
+    const cleanTime = (timeStr || '').trim();
+    const tm = cleanTime.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    const normTime = tm ? `${String(tm[1]).padStart(2, '0')}:${tm[2]}` : '';
+    return normTime ? `${cleanDate} ${normTime}` : cleanDate;
+};
+
+/**
  * Applies a saved PsbFormTemplate onto the active PsbConfig editor state.
- * Crucially binds `registrationDeadline` strictly per-template (defaults to '' instead of
- * inheriting the previous form's deadline), and preserves template-specific `nomorHpAdmin`
- * when defined while keeping backward compatibility with legacy templates.
+ * Crucially binds `registrationDeadline` and `registrationDeadlineTime` strictly per-template
+ * (defaults to '' instead of inheriting the previous form's deadline), and preserves
+ * template-specific `nomorHpAdmin` when defined while keeping backward compatibility with legacy templates.
  */
 export const applyPsbTemplateToConfig = (
     prev: PsbConfig,
@@ -1455,6 +1498,7 @@ export const applyPsbTemplateToConfig = (
     fieldHints: tpl.fieldHints ? { ...tpl.fieldHints } : prev.fieldHints,
     pinnedE2eeFingerprint: tpl.pinnedE2eeFingerprint || prev.pinnedE2eeFingerprint,
     registrationDeadline: tpl.registrationDeadline ?? '',
+    registrationDeadlineTime: tpl.registrationDeadline ? (tpl.registrationDeadlineTime ?? '') : '',
     nomorHpAdmin: tpl.nomorHpAdmin !== undefined ? tpl.nomorHpAdmin : prev.nomorHpAdmin,
     templates: prev.templates,
 });
@@ -1490,6 +1534,9 @@ export const syncActivePsbTemplateInConfig = (
             pinnedE2eeFingerprint: config.pinnedE2eeFingerprint,
             fieldHints: config.fieldHints ? { ...config.fieldHints } : undefined,
             registrationDeadline: (config.registrationDeadline || '').trim(),
+            registrationDeadlineTime: (config.registrationDeadline || '').trim()
+                ? (config.registrationDeadlineTime || '').trim()
+                : '',
             nomorHpAdmin: (config.nomorHpAdmin || '').trim(),
         };
     });

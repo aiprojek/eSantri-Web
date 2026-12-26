@@ -7,8 +7,10 @@ import {
     buildWrittenTestPrintableModel,
     containsArabicText,
     getAutoTextDir,
+    WrittenTestNumberingMode,
     WrittenTestPrintMode,
 } from '../utils/psbWrittenTestUtils';
+import { FormattedQuestionText } from '../utils/psbQuestionFormat';
 
 interface PsbWrittenTestPrintModalProps {
     isOpen: boolean;
@@ -29,6 +31,7 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
     currentYear,
 }) => {
     const [printMode, setPrintMode] = useState<WrittenTestPrintMode>('participant');
+    const [numberingMode, setNumberingMode] = useState<WrittenTestNumberingMode>('auto');
     const [paperSize, setPaperSize] = useState<'A4' | 'F4'>('A4');
     const [mobileView, setMobileView] = useState<'config' | 'preview'>('preview');
     const [showKop, setShowKop] = useState<boolean>(true);
@@ -58,11 +61,12 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
         () =>
             buildWrittenTestPrintableModel(template, {
                 mode: printMode,
+                numberingMode,
                 seed,
                 shuffleQuestions,
                 shuffleOptions,
             }),
-        [template, printMode, seed, shuffleQuestions, shuffleOptions]
+        [template, printMode, numberingMode, seed, shuffleQuestions, shuffleOptions]
     );
 
     if (!isOpen) return null;
@@ -306,9 +310,27 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                     </div>
 
                     {model.hasAnyArabic && (
-                        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 flex items-start gap-2">
-                            <i className="bi bi-translate text-emerald-700 mt-0.5"></i>
-                            <span>Teks Arab terdeteksi. Arah RTL dan font serif Arab (<em>Amiri</em>) aktif otomatis saat pratinjau &amp; cetak.</span>
+                        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 space-y-2">
+                            <div className="flex items-start gap-2">
+                                <i className="bi bi-translate text-emerald-700 mt-0.5"></i>
+                                <span>
+                                    Teks Arab terdeteksi. Arah RTL dan font serif Arab (<em>Amiri</em>) aktif otomatis saat pratinjau &amp; cetak.
+                                </span>
+                            </div>
+                            <div>
+                                <label className="block text-[10px] font-bold uppercase tracking-wide text-emerald-800 mb-1">
+                                    Penomoran Soal &amp; Pilihan
+                                </label>
+                                <select
+                                    value={numberingMode}
+                                    onChange={(e) => setNumberingMode(e.target.value as WrittenTestNumberingMode)}
+                                    className="w-full border border-emerald-300 rounded-lg px-2 py-1.5 text-[11px] font-semibold bg-white text-slate-800"
+                                >
+                                    <option value="auto">Otomatis (Ikuti Bahasa Soal)</option>
+                                    <option value="arabic">Arab (١، ٢ · أ، ب، ج، د)</option>
+                                    <option value="latin">Latin (1, 2 · A, B, C, D)</option>
+                                </select>
+                            </div>
                         </div>
                     )}
                 </aside>
@@ -437,14 +459,13 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                     </span>
                                 </div>
                                 {instructionsText ? (
-                                    <p
+                                    <FormattedQuestionText
+                                        text={instructionsText}
                                         dir={instructionsDir}
-                                        className={`leading-relaxed whitespace-pre-line ${
+                                        className={`leading-relaxed ${
                                             instructionsHasArabic ? `${ARABIC_PRINT_CLASS} text-[13px]` : ''
                                         } ${instructionsDir === 'rtl' ? 'text-right' : ''}`}
-                                    >
-                                        {instructionsText}
-                                    </p>
+                                    />
                                 ) : (
                                     <p className="leading-relaxed">
                                         Berdoalah sebelum mengerjakan. Jawablah seluruh pertanyaan dengan jelas dan jujur.
@@ -459,15 +480,17 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                 <div className="font-bold uppercase text-[10px] mb-1.5 tracking-wide">
                                     Ringkasan Kunci Pilihan Ganda ({model.packetCode})
                                 </div>
-                                <div className="flex flex-wrap gap-2">
+                                <div dir={model.useArabicNumbers ? 'rtl' : 'ltr'} className="flex flex-wrap gap-2">
                                     {model.questions
                                         .filter((q) => q.type === 'multiple_choice')
                                         .map((q) => (
                                             <span
                                                 key={q.id}
-                                                className="inline-flex items-center gap-1 border border-black px-2 py-0.5 font-mono text-[10.5px]"
+                                                className={`inline-flex items-center gap-1 border border-black px-2 py-0.5 text-[10.5px] ${
+                                                    model.useArabicNumbers || q.useArabicOptions ? ARABIC_PRINT_CLASS : 'font-mono'
+                                                }`}
                                             >
-                                                <strong>{q.number}.</strong> {q.correctLetter || '-'}
+                                                <strong>{q.numberLabel}.</strong> {q.correctDisplayLetter || '-'}
                                             </span>
                                         ))}
                                 </div>
@@ -481,22 +504,32 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                     key={q.id}
                                     className="wt-print-question border-b border-dashed border-black/35 pb-3.5 last:border-b-0"
                                 >
-                                    <div className="flex items-start gap-2 mb-1.5">
-                                        <span className="font-bold text-[12px] min-w-[20px] shrink-0 pt-0.5">
-                                            {q.number}.
+                                    <div
+                                        dir={q.promptDir === 'rtl' || q.useArabicOptions ? 'rtl' : 'ltr'}
+                                        className="flex items-start gap-2 mb-1.5"
+                                    >
+                                        <span
+                                            className={`font-bold min-w-[22px] shrink-0 ${
+                                                model.useArabicNumbers ? `${ARABIC_PRINT_CLASS} text-[15px] leading-relaxed text-right` : 'text-[12px] pt-0.5'
+                                            }`}
+                                        >
+                                            {q.numberLabel}.
                                         </span>
                                         <div className="flex-1 min-w-0">
                                             <div className="flex items-start justify-between gap-2">
                                                 <div
                                                     dir={q.promptDir}
-                                                    className={`flex-1 whitespace-pre-line font-semibold leading-relaxed ${
+                                                    className={`flex-1 font-semibold leading-relaxed ${
                                                         q.promptHasArabic ? `${ARABIC_PRINT_CLASS} text-[15px]` : 'text-[12px]'
-                                                    } ${q.promptDir === 'rtl' ? 'text-right' : ''}`}
+                                                    } ${q.promptDir === 'rtl' ? 'text-right' : 'text-left'}`}
                                                 >
-                                                    {q.prompt || '(Pertanyaan belum diisi)'}
+                                                    {q.prompt ? <FormattedQuestionText text={q.prompt} dir={q.promptDir} /> : '(Pertanyaan belum diisi)'}
                                                 </div>
                                                 {showPoints && (
-                                                    <span className="text-[10px] font-semibold border border-black/50 px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
+                                                    <span
+                                                        dir="ltr"
+                                                        className="text-[10px] font-semibold border border-black/50 px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap"
+                                                    >
                                                         {q.points} poin
                                                     </span>
                                                 )}
@@ -504,29 +537,42 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
 
                                             {/* Multiple Choice */}
                                             {q.type === 'multiple_choice' && q.options && (
-                                                <div className="mt-2 space-y-1.5 pl-0.5">
+                                                <div
+                                                    dir={q.useArabicOptions ? 'rtl' : 'ltr'}
+                                                    className={`mt-2 space-y-1.5 ${q.useArabicOptions ? 'pr-0.5' : 'pl-0.5'}`}
+                                                >
                                                     {q.options.map((opt) => {
                                                         const markedCorrect = isAnswerKey && opt.isCorrect;
                                                         return (
                                                             <div
                                                                 key={opt.letter}
+                                                                dir={q.useArabicOptions ? 'rtl' : 'ltr'}
                                                                 className={`flex items-start gap-2 px-1.5 py-0.5 rounded-sm ${
                                                                     markedCorrect ? 'border border-black font-bold bg-slate-100' : ''
                                                                 }`}
                                                             >
-                                                                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full border border-black text-[10px] font-bold shrink-0 mt-0.5">
-                                                                    {opt.letter}
+                                                                <span
+                                                                    className={`inline-flex items-center justify-center rounded-full border border-black font-bold shrink-0 ${
+                                                                        q.useArabicOptions
+                                                                            ? `${ARABIC_PRINT_CLASS} w-6 h-6 text-[13px] leading-none mt-1`
+                                                                            : 'w-5 h-5 text-[10px] mt-0.5'
+                                                                    }`}
+                                                                >
+                                                                    {opt.displayLetter}
                                                                 </span>
                                                                 <span
                                                                     dir={opt.dir}
                                                                     className={`flex-1 leading-relaxed ${
                                                                         opt.hasArabic ? `${ARABIC_PRINT_CLASS} text-[14px]` : 'text-[11.5px]'
-                                                                    } ${opt.dir === 'rtl' ? 'text-right' : ''}`}
+                                                                    } ${opt.dir === 'rtl' ? 'text-right' : 'text-left'}`}
                                                                 >
-                                                                    {opt.text || '-'}
+                                                                    {opt.text ? <FormattedQuestionText text={opt.text} inline dir={opt.dir} /> : '-'}
                                                                 </span>
                                                                 {markedCorrect && (
-                                                                    <span className="text-[9.5px] font-black uppercase tracking-wide shrink-0 pt-0.5">
+                                                                    <span
+                                                                        dir="ltr"
+                                                                        className="text-[9.5px] font-black uppercase tracking-wide shrink-0 pt-0.5"
+                                                                    >
                                                                         ✓ BENAR
                                                                     </span>
                                                                 )}
@@ -538,20 +584,27 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
 
                                             {/* Matching */}
                                             {q.type === 'matching' && q.matchingLeft && q.matchingRight && (
-                                                <div className="mt-2">
+                                                <div dir="ltr" className="mt-2">
                                                     {!isAnswerKey && (
                                                         <div className="text-[10px] italic mb-1">
                                                             Tuliskan huruf pasangan yang sesuai dari kolom kanan ke dalam kotak [ &nbsp; ].
                                                         </div>
                                                     )}
-                                                    <table className="w-full border-collapse border border-black text-[11px]">
+                                                    <table
+                                                        dir={q.useArabicOptions ? 'rtl' : 'ltr'}
+                                                        className="w-full border-collapse border border-black text-[11px]"
+                                                    >
                                                         <thead>
                                                             <tr>
-                                                                <th className="border border-black px-2 py-1 text-left w-[43%]">Pernyataan (Kiri)</th>
+                                                                <th className={`border border-black px-2 py-1 w-[43%] ${q.useArabicOptions ? 'text-right' : 'text-left'}`}>
+                                                                    {q.useArabicOptions ? 'العبارة' : 'Pernyataan (Kiri)'}
+                                                                </th>
                                                                 <th className="border border-black px-1 py-1 text-center w-[12%]">
                                                                     {isAnswerKey ? 'Kunci' : 'Jawab'}
                                                                 </th>
-                                                                <th className="border border-black px-2 py-1 text-left w-[45%]">Pilihan Pasangan (Kanan)</th>
+                                                                <th className={`border border-black px-2 py-1 w-[45%] ${q.useArabicOptions ? 'text-right' : 'text-left'}`}>
+                                                                    {q.useArabicOptions ? 'الاختيارات' : 'Pilihan Pasangan (Kanan)'}
+                                                                </th>
                                                             </tr>
                                                         </thead>
                                                         <tbody>
@@ -564,15 +617,17 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                                                     <tr key={rowIdx}>
                                                                         <td className="border border-black px-2 py-1.5 align-top">
                                                                             {left ? (
-                                                                                <div className="flex items-start gap-1.5">
-                                                                                    <span className="font-bold shrink-0">{left.index}.</span>
+                                                                                <div dir={q.useArabicOptions ? 'rtl' : 'ltr'} className="flex items-start gap-1.5">
+                                                                                    <span className={`font-bold shrink-0 ${q.useArabicOptions ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : ''}`}>
+                                                                                        {left.indexLabel}.
+                                                                                    </span>
                                                                                     <span
                                                                                         dir={left.dir}
                                                                                         className={`flex-1 ${
                                                                                             left.hasArabic ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : ''
-                                                                                        } ${left.dir === 'rtl' ? 'text-right' : ''}`}
+                                                                                        } ${left.dir === 'rtl' ? 'text-right' : 'text-left'}`}
                                                                                     >
-                                                                                        {left.text || '-'}
+                                                                                        {left.text ? <FormattedQuestionText text={left.text} inline dir={left.dir} /> : '-'}
                                                                                     </span>
                                                                                 </div>
                                                                             ) : null}
@@ -580,8 +635,12 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                                                         <td className="border border-black px-1 py-1.5 text-center align-middle font-bold">
                                                                             {left ? (
                                                                                 isAnswerKey ? (
-                                                                                    <span className="inline-block border border-black px-2 py-0.5 text-[11px]">
-                                                                                        {left.correctLetter || '-'}
+                                                                                    <span
+                                                                                        className={`inline-block border border-black px-2 py-0.5 ${
+                                                                                            q.useArabicOptions ? `${ARABIC_PRINT_CLASS} text-[13px]` : 'text-[11px]'
+                                                                                        }`}
+                                                                                    >
+                                                                                        {left.correctDisplayLetter || '-'}
                                                                                     </span>
                                                                                 ) : (
                                                                                     <span className="inline-block w-7 h-6 border border-black align-middle"></span>
@@ -590,15 +649,17 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                                                         </td>
                                                                         <td className="border border-black px-2 py-1.5 align-top">
                                                                             {right ? (
-                                                                                <div className="flex items-start gap-1.5">
-                                                                                    <span className="font-bold shrink-0">{right.letter}.</span>
+                                                                                <div dir={q.useArabicOptions ? 'rtl' : 'ltr'} className="flex items-start gap-1.5">
+                                                                                    <span className={`font-bold shrink-0 ${q.useArabicOptions ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : ''}`}>
+                                                                                        {right.displayLetter}.
+                                                                                    </span>
                                                                                     <span
                                                                                         dir={right.dir}
                                                                                         className={`flex-1 ${
                                                                                             right.hasArabic ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : ''
-                                                                                        } ${right.dir === 'rtl' ? 'text-right' : ''}`}
+                                                                                        } ${right.dir === 'rtl' ? 'text-right' : 'text-left'}`}
                                                                                     >
-                                                                                        {right.text || '-'}
+                                                                                        {right.text ? <FormattedQuestionText text={right.text} inline dir={right.dir} /> : '-'}
                                                                                     </span>
                                                                                 </div>
                                                                             ) : null}
@@ -621,11 +682,15 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                                             </div>
                                                             <div
                                                                 dir={getAutoTextDir(q.essayKeyNote || '')}
-                                                                className={`whitespace-pre-line leading-relaxed ${
+                                                                className={`leading-relaxed ${
                                                                     containsArabicText(q.essayKeyNote) ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : ''
                                                                 } ${getAutoTextDir(q.essayKeyNote || '') === 'rtl' ? 'text-right' : ''}`}
                                                             >
-                                                                {q.essayKeyNote?.trim() || '(Belum ada catatan rubrik koreksi untuk soal ini)'}
+                                                                {q.essayKeyNote?.trim() ? (
+                                                                    <FormattedQuestionText text={q.essayKeyNote} dir={getAutoTextDir(q.essayKeyNote)} />
+                                                                ) : (
+                                                                    '(Belum ada catatan rubrik koreksi untuk soal ini)'
+                                                                )}
                                                             </div>
                                                         </div>
                                                     ) : (

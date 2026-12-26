@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PsbWrittenTestQuestion, PsbWrittenTestQuestionType } from '../../../types';
-import { containsArabicText, getAutoTextDir, getChoiceLetter } from '../utils/psbWrittenTestUtils';
+import { containsArabicText, formatChoiceLetter, getAutoTextDir } from '../utils/psbWrittenTestUtils';
 import {
     convertSmartQuestionType,
     ParsedSmartQuestion,
@@ -353,13 +353,17 @@ export const PsbSmartInputModal: React.FC<PsbSmartInputModalProps> = ({
                                             {item.prompt || '(Kosong)'}
                                         </div>
 
-                                        {item.type === 'multiple_choice' && (
-                                            <div className="space-y-1 pl-1">
+                                        {item.type === 'multiple_choice' && (() => {
+                                            const isRtlPrompt = getAutoTextDir(item.prompt) === 'rtl';
+                                            return (
+                                            <div dir={isRtlPrompt ? 'rtl' : 'ltr'} className={`space-y-1 ${isRtlPrompt ? 'pr-1' : 'pl-1'}`}>
                                                 {item.options.map((opt, oIdx) => {
                                                     const isKey = oIdx === item.correctOptionIndex;
+                                                    const optDir = getAutoTextDir(opt);
                                                     return (
                                                         <label
                                                             key={oIdx}
+                                                            dir={isRtlPrompt ? 'rtl' : 'ltr'}
                                                             className={`flex items-start gap-2 px-2 py-1 rounded-lg border cursor-pointer ${
                                                                 isKey
                                                                     ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold'
@@ -371,14 +375,16 @@ export const PsbSmartInputModal: React.FC<PsbSmartInputModalProps> = ({
                                                                 name={`smart_key_${item.tempId}`}
                                                                 checked={isKey}
                                                                 onChange={() => handleMcKeyChange(item.tempId, oIdx)}
-                                                                className="mt-0.5 accent-emerald-600"
+                                                                className="mt-1 accent-emerald-600 shrink-0"
                                                             />
-                                                            <span className="font-bold shrink-0">{getChoiceLetter(oIdx)}.</span>
+                                                            <span className={`font-bold shrink-0 ${isRtlPrompt ? 'font-serif text-sm' : ''}`}>
+                                                                {formatChoiceLetter(oIdx, isRtlPrompt)}.
+                                                            </span>
                                                             <span
-                                                                dir={getAutoTextDir(opt)}
+                                                                dir={optDir}
                                                                 className={`flex-1 ${
                                                                     containsArabicText(opt) ? 'font-serif text-sm leading-loose' : ''
-                                                                } ${getAutoTextDir(opt) === 'rtl' ? 'text-right' : ''}`}
+                                                                } ${optDir === 'rtl' ? 'text-right' : ''}`}
                                                             >
                                                                 {opt || '-'}
                                                             </span>
@@ -386,7 +392,8 @@ export const PsbSmartInputModal: React.FC<PsbSmartInputModalProps> = ({
                                                     );
                                                 })}
                                             </div>
-                                        )}
+                                            );
+                                        })()}
 
                                         {item.type === 'matching' && (
                                             <div className="space-y-1">

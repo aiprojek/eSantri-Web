@@ -14,6 +14,7 @@ import { getStandaloneDocumentStylesSync } from '../../../utils/standaloneStyles
 import { buildPsbStandaloneCloudHelperJs } from '../../../services/psbCloudService';
 import { cleanPhoneNumber, escapePsbHtml, formatPsbWaNumber, getPsbRegistrationNumber } from './psbUtils';
 import { appendPsbWaFooter, formatIndonesianDateSafe, stripPsbWaFooter } from './psbExamCardUtils';
+import { formatWrittenTestTextToSafeHtml } from './psbQuestionFormat';
 
 export const PSB_WRITTEN_TEST_RECORD_TYPE = 'written_test';
 export const PSB_WRITTEN_TEST_SHEET_NAME = 'Hasil Tes PSB';
@@ -469,7 +470,7 @@ export function buildWrittenTestStandaloneHtml(options: {
     const adminPhone = formatPsbWaNumber(config.nomorHpAdmin || settings.telepon || '');
     const safePonpesName = escapePsbHtml(settings.namaPonpes || 'Pondok Pesantren');
     const safeTestName = escapePsbHtml(template.name || 'Tes Tulis Seleksi Masuk');
-    const safeInstructions = escapePsbHtml(template.instructions || '');
+    const safeInstructions = formatWrittenTestTextToSafeHtml(template.instructions || '');
     const targetJenjang = settings.jenjang.find((j) => j.id === template.targetJenjangId);
     const jenjangName = targetJenjang ? targetJenjang.nama : 'Semua Jenjang';
     const tahunAjaran = template.tahunAjaranAktif || config.tahunAjaranAktif || '';
@@ -632,6 +633,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['"Plus Jakarta Sans"
 ${standaloneStyles}
 .wt-ar { font-family: 'Amiri', 'Traditional Arabic', serif; font-size: 1.15em; line-height: 2; }
 .wt-rtl { direction: rtl; text-align: right; }
+.wt-fmt-code { padding: 0.08em 0.35em; border-radius: 0.25rem; border: 1px solid rgba(128,128,128,0.35); background: rgba(128,128,128,0.12); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+.wt-fmt-quote { margin: 0.35rem 0; padding: 0.25rem 0.65rem; border-left: 3px solid currentColor; background: rgba(128,128,128,0.08); font-style: italic; opacity: 0.92; }
+.wt-fmt-quote[dir="rtl"] { border-left: 0; border-right: 3px solid currentColor; text-align: right; }
+.wt-fmt-ul { margin: 0.25rem 0; padding-left: 1.25rem; list-style-type: disc; }
+.wt-fmt-ol { margin: 0.25rem 0; padding-left: 1.25rem; list-style-type: decimal; }
+.wt-fmt-ul[dir="rtl"], .wt-fmt-ol[dir="rtl"] { padding-left: 0; padding-right: 1.25rem; text-align: right; }
+.wt-fmt-ul li, .wt-fmt-ol li { margin: 0.1rem 0; }
 </style>
 </head>
 <body class="${bodyClass}">
@@ -653,7 +661,7 @@ ${standaloneStyles}
   </div>
 
   <div class="p-5 sm:p-8 space-y-6">
-    ${safeInstructions ? `<div class="p-3.5 rounded-xl text-xs sm:text-sm leading-relaxed ${badgeClass}"><i class="bi bi-info-circle-fill mr-1.5"></i>${safeInstructions}</div>` : ''}
+    ${safeInstructions ? `<div class="p-3.5 rounded-xl text-xs sm:text-sm leading-relaxed flex items-start gap-2 ${badgeClass}"><i class="bi bi-info-circle-fill mt-0.5 shrink-0"></i><div class="flex-1 min-w-0">${safeInstructions}</div></div>` : ''}
     ${onlineRules.length > 0 ? `<div id="wtOnlineRulesBox" class="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs leading-relaxed space-y-1.5"><div class="font-bold flex items-center gap-1.5 text-amber-900"><i class="bi bi-shield-exclamation"></i> Tata Tertib Ujian Online</div><ul class="list-disc pl-5 space-y-1">${onlineRules.map((r) => `<li>${r}</li>`).join('')}</ul></div>` : ''}
 
     <div id="wtPendingBanner" style="display:none;" class="p-3.5 rounded-xl border border-blue-300 bg-blue-50 text-blue-950 text-xs flex flex-wrap items-center justify-between gap-2">
@@ -805,6 +813,80 @@ function arabicTextClasses(s) {
     const rtl = getTextDir(s) === 'rtl';
     return (ar ? ' wt-ar' : '') + (rtl ? ' wt-rtl' : '');
 }
+function formatWtRichText(raw, isInline) {
+    const normalized = String(raw || '').replace(/\\0/g, '').replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n');
+    if (!normalized) return '';
+    function fmtInline(seg) {
+        const tokens = [];
+        let out = escHtml(seg).replace(/\`([^\`\\n]+)\`/g, function(_m, code) {
+            const idx = tokens.length;
+            tokens.push('<code class="wt-fmt-code">' + code + '</code>');
+            return '\\uE000' + idx + '\\uE001';
+        });
+        out = out
+            .replace(/&lt;u&gt;([\\s\\S]+?)&lt;\\/u&gt;/gi, '<u>$1</u>')
+            .replace(/\\*\\*([^\\n]+?)\\*\\*/g, '<strong>$1</strong>')
+            .replace(/~~([^\\n]+?)~~/g, '<s>$1</s>')
+            .replace(/(^|[^*\\w])\\*([^*\\n]+?)\\*(?!\\*)/g, '$1<em>$2</em>');
+        return out.replace(/\\uE000(\\d+)\\uE001/g, function(_m, i) { return tokens[Number(i)] || ''; });
+    }
+    if (isInline) {
+        return fmtInline(normalized).replace(/\\n/g, '<br>');
+    }
+    const lines = normalized.split('\\n');
+    const blocks = [];
+    let i = 0;
+    while (i < lines.length) {
+        const trimmed = lines[i].trim();
+        if (!trimmed) { i++; continue; }
+        if (/^>\\s?/.test(trimmed)) {
+            const ql = [];
+            let qraw = '';
+            while (i < lines.length && /^>\\s?/.test(lines[i].trim())) {
+                const c = lines[i].trim().replace(/^>\\s?/, '');
+                qraw += ' ' + c;
+                ql.push(fmtInline(c));
+                i++;
+            }
+            const qDir = getTextDir(qraw) === 'rtl' ? ' dir="rtl"' : '';
+            blocks.push('<blockquote class="wt-fmt-quote"' + qDir + '>' + ql.join('<br>') + '</blockquote>');
+            continue;
+        }
+        if (/^[-*•]\\s+/.test(trimmed)) {
+            const items = [];
+            let iraw = '';
+            while (i < lines.length && /^[-*•]\\s+/.test(lines[i].trim())) {
+                const c = lines[i].trim().replace(/^[-*•]\\s+/, '');
+                iraw += ' ' + c;
+                items.push('<li>' + fmtInline(c) + '</li>');
+                i++;
+            }
+            const lDir = getTextDir(iraw) === 'rtl' ? ' dir="rtl"' : '';
+            blocks.push('<ul class="wt-fmt-ul"' + lDir + '>' + items.join('') + '</ul>');
+            continue;
+        }
+        if (/^\\d+\\.\\s+/.test(trimmed)) {
+            const items = [];
+            let iraw = '';
+            while (i < lines.length && /^\\d+\\.\\s+/.test(lines[i].trim())) {
+                const c = lines[i].trim().replace(/^\\d+\\.\\s+/, '');
+                iraw += ' ' + c;
+                items.push('<li>' + fmtInline(c) + '</li>');
+                i++;
+            }
+            const lDir = getTextDir(iraw) === 'rtl' ? ' dir="rtl"' : '';
+            blocks.push('<ol class="wt-fmt-ol"' + lDir + '>' + items.join('') + '</ol>');
+            continue;
+        }
+        const pl = [];
+        while (i < lines.length && lines[i].trim() !== '' && !/^>\\s?/.test(lines[i].trim()) && !/^[-*•]\\s+/.test(lines[i].trim()) && !/^\\d+\\.\\s+/.test(lines[i].trim())) {
+            pl.push(fmtInline(lines[i]));
+            i++;
+        }
+        blocks.push(pl.join('<br>'));
+    }
+    return blocks.join('<br>');
+}
 function maskDmy(val) {
     const d = String(val || '').replace(/\\D/g,'').slice(0,8);
     if (d.length <= 2) return d;
@@ -836,7 +918,7 @@ if (qContainer) {
                 const oRtl = getTextDir(o.label) === 'rtl';
                 return '<label dir="' + (oRtl ? 'rtl' : 'ltr') + '" class="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200/80 cursor-pointer hover:bg-slate-50/80' + (oRtl ? ' text-right' : '') + '">' +
                     '<input type="radio" name="ans_' + escHtml(q.id) + '" value="' + escHtml(o.idx) + '" class="mt-1 accent-blue-600 shrink-0" />' +
-                    '<span class="text-sm leading-snug' + arabicTextClasses(o.label) + '" dir="auto">' + escHtml(o.label) + '</span>' +
+                    '<span class="text-sm leading-snug' + arabicTextClasses(o.label) + '" dir="auto">' + formatWtRichText(o.label, true) + '</span>' +
                 '</label>';
             }).join('') + '</div>';
         } else if (q.type === 'matching') {
@@ -846,7 +928,7 @@ if (qContainer) {
             body = '<div class="space-y-2.5">' + lefts.map(function(li) {
                 const liRtl = getTextDir(li.left) === 'rtl';
                 return '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center p-2.5 rounded-lg border border-slate-200/80">' +
-                    '<div dir="' + (liRtl ? 'rtl' : 'auto') + '" class="text-sm font-semibold' + arabicTextClasses(li.left) + '">' + escHtml(li.left) + '</div>' +
+                    '<div dir="' + (liRtl ? 'rtl' : 'auto') + '" class="text-sm font-semibold' + arabicTextClasses(li.left) + '">' + formatWtRichText(li.left, true) + '</div>' +
                     '<select dir="' + (anyRightAr ? 'auto' : 'ltr') + '" name="match_' + escHtml(q.id) + '__' + escHtml(li.pairId) + '" class="${inputClass}' + (anyRightAr ? ' wt-ar' : '') + '">' +
                         '<option value="">-- Pilih Pasangan --</option>' +
                         rights.map(function(r) { return '<option value="' + escHtml(r) + '" class="' + (hasArabic(r) ? 'wt-ar' : '') + '">' + escHtml(r) + '</option>'; }).join('') +
@@ -864,7 +946,7 @@ if (qContainer) {
                 '<span class="text-xs font-bold px-2 py-0.5 rounded-full ${badgeClass}">Soal ' + (idx + 1) + ' • ' + typeLabel + '</span>' +
                 '<span class="text-xs font-semibold opacity-75">' + (Number(q.points) || 0) + ' poin</span>' +
             '</div>' +
-            '<div dir="' + (pRtl ? 'rtl' : 'auto') + '" class="text-sm sm:text-base font-semibold leading-relaxed whitespace-pre-wrap' + arabicTextClasses(q.prompt) + '">' + escHtml(q.prompt) + '</div>' +
+            '<div dir="' + (pRtl ? 'rtl' : 'auto') + '" class="text-sm sm:text-base font-semibold leading-relaxed' + arabicTextClasses(q.prompt) + '">' + formatWtRichText(q.prompt, false) + '</div>' +
             body +
         '</div>';
     }).join('');
@@ -1283,9 +1365,11 @@ async function submitWrittenTest(reason, prebuiltPayload) {
 }
 
 export type WrittenTestPrintMode = 'participant' | 'answer_key';
+export type WrittenTestNumberingMode = 'auto' | 'arabic' | 'latin';
 
 export interface PrintableMcOption {
     letter: string;
+    displayLetter: string;
     text: string;
     dir: 'rtl' | 'ltr';
     hasArabic: boolean;
@@ -1294,15 +1378,18 @@ export interface PrintableMcOption {
 
 export interface PrintableMatchingLeftItem {
     index: number;
+    indexLabel: string;
     id: string;
     text: string;
     dir: 'rtl' | 'ltr';
     hasArabic: boolean;
     correctLetter?: string;
+    correctDisplayLetter?: string;
 }
 
 export interface PrintableMatchingRightChoice {
     letter: string;
+    displayLetter: string;
     text: string;
     dir: 'rtl' | 'ltr';
     hasArabic: boolean;
@@ -1310,14 +1397,17 @@ export interface PrintableMatchingRightChoice {
 
 export interface PrintableWrittenTestQuestion {
     number: number;
+    numberLabel: string;
     id: string;
     type: PsbWrittenTestQuestion['type'];
     prompt: string;
     points: number;
     promptDir: 'rtl' | 'ltr';
     promptHasArabic: boolean;
+    useArabicOptions: boolean;
     options?: PrintableMcOption[];
     correctLetter?: string;
+    correctDisplayLetter?: string;
     matchingLeft?: PrintableMatchingLeftItem[];
     matchingRight?: PrintableMatchingRightChoice[];
     essayKeyNote?: string;
@@ -1325,6 +1415,8 @@ export interface PrintableWrittenTestQuestion {
 
 export interface WrittenTestPrintableModel {
     mode: WrittenTestPrintMode;
+    numberingMode: WrittenTestNumberingMode;
+    useArabicNumbers: boolean;
     seed: number;
     packetCode: string;
     totalPoints: number;
@@ -1336,6 +1428,7 @@ export interface WrittenTestPrintableModel {
 
 export interface BuildPrintableModelOptions {
     mode?: WrittenTestPrintMode;
+    numberingMode?: WrittenTestNumberingMode;
     seed?: number;
     shuffleQuestions?: boolean;
     shuffleOptions?: boolean;
@@ -1360,9 +1453,40 @@ function seededShuffle<T>(items: T[], rng: () => number): T[] {
     return arr;
 }
 
+const ARABIC_INDIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+const ARABIC_CHOICE_LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و', 'ز', 'ح', 'ط', 'ي'];
+
+export function toArabicIndicNumber(value: number | string): string {
+    return String(value).replace(/\d/g, (d) => ARABIC_INDIC_DIGITS[Number(d)]);
+}
+
+export function getArabicChoiceLetter(index: number): string {
+    if (index >= 0 && index < ARABIC_CHOICE_LETTERS.length) return ARABIC_CHOICE_LETTERS[index];
+    return toArabicIndicNumber(index + 1);
+}
+
 export function getChoiceLetter(index: number): string {
     if (index < 26) return String.fromCharCode(65 + index);
     return String.fromCharCode(65 + Math.floor(index / 26) - 1) + String.fromCharCode(65 + (index % 26));
+}
+
+export function formatQuestionNumber(num: number, useArabic: boolean): string {
+    return useArabic ? toArabicIndicNumber(num) : String(num);
+}
+
+export function formatChoiceLetter(index: number, useArabic: boolean): string {
+    return useArabic ? getArabicChoiceLetter(index) : getChoiceLetter(index);
+}
+
+export function shouldUseArabicNumberingForQuestions(
+    questions: Array<Pick<PsbWrittenTestQuestion, 'prompt'>>,
+    mode: WrittenTestNumberingMode = 'auto'
+): boolean {
+    if (mode === 'arabic') return true;
+    if (mode === 'latin') return false;
+    if (questions.length === 0) return false;
+    const rtlCount = questions.filter((q) => getAutoTextDir(q.prompt) === 'rtl').length;
+    return rtlCount >= Math.ceil(questions.length * 0.6);
 }
 
 export function formatWrittenTestPacketCode(seed: number): string {
@@ -1375,6 +1499,8 @@ export function buildWrittenTestPrintableModel(
     options: BuildPrintableModelOptions = {}
 ): WrittenTestPrintableModel {
     const mode: WrittenTestPrintMode = options.mode === 'answer_key' ? 'answer_key' : 'participant';
+    const numberingMode: WrittenTestNumberingMode =
+        options.numberingMode === 'arabic' || options.numberingMode === 'latin' ? options.numberingMode : 'auto';
     const seed = Number.isFinite(options.seed) ? Math.floor(Math.abs(options.seed as number)) || 1001 : 1001;
     const shouldShuffleQuestions = Boolean(options.shuffleQuestions);
     const shouldShuffleOptions = Boolean(options.shuffleOptions);
@@ -1382,6 +1508,7 @@ export function buildWrittenTestPrintableModel(
 
     const sourceQuestions = template.questions || [];
     const orderedQuestions = shouldShuffleQuestions ? seededShuffle(sourceQuestions, rng) : [...sourceQuestions];
+    const useArabicNumbers = shouldUseArabicNumberingForQuestions(orderedQuestions, numberingMode);
 
     let totalPoints = 0;
     let autoCount = 0;
@@ -1397,15 +1524,20 @@ export function buildWrittenTestPrintableModel(
         const promptText = String(q.prompt || '');
         const promptHasArabic = containsArabicText(promptText);
         if (promptHasArabic) hasAnyArabic = true;
+        const promptDir = getAutoTextDir(promptText);
+        const useArabicOptions =
+            numberingMode === 'arabic' ? true : numberingMode === 'latin' ? false : promptDir === 'rtl';
 
         const base: PrintableWrittenTestQuestion = {
             number: idx + 1,
+            numberLabel: formatQuestionNumber(idx + 1, useArabicNumbers),
             id: q.id,
             type: q.type,
             prompt: promptText,
             points: pts,
-            promptDir: getAutoTextDir(promptText),
+            promptDir,
             promptHasArabic,
+            useArabicOptions,
         };
 
         if (q.type === 'multiple_choice') {
@@ -1417,16 +1549,20 @@ export function buildWrittenTestPrintableModel(
             const keyIdx = hasValidMultipleChoiceKey(q) ? (q.correctOptionIndex as number) : -1;
 
             let correctLetter: string | undefined;
+            let correctDisplayLetter: string | undefined;
             const optionsOut: PrintableMcOption[] = arranged.map((item, arrangedIdx) => {
                 const letter = getChoiceLetter(arrangedIdx);
+                const displayLetter = formatChoiceLetter(arrangedIdx, useArabicOptions);
                 const optHasArabic = containsArabicText(item.text);
                 if (optHasArabic) hasAnyArabic = true;
                 const isKey = keyIdx >= 0 && item.originalIndex === keyIdx;
                 if (isKey && mode === 'answer_key') {
                     correctLetter = letter;
+                    correctDisplayLetter = displayLetter;
                 }
                 const entry: PrintableMcOption = {
                     letter,
+                    displayLetter,
                     text: item.text,
                     dir: getAutoTextDir(item.text),
                     hasArabic: optHasArabic,
@@ -1440,6 +1576,7 @@ export function buildWrittenTestPrintableModel(
             base.options = optionsOut;
             if (mode === 'answer_key' && correctLetter) {
                 base.correctLetter = correctLetter;
+                base.correctDisplayLetter = correctDisplayLetter;
             }
             return base;
         }
@@ -1462,13 +1599,17 @@ export function buildWrittenTestPrintableModel(
             }
 
             const letterByPairId = new Map<string, string>();
+            const displayLetterByPairId = new Map<string, string>();
             const matchingRight: PrintableMatchingRightChoice[] = shuffledRights.map((item, rIdx) => {
                 const letter = getChoiceLetter(rIdx);
+                const displayLetter = formatChoiceLetter(rIdx, useArabicOptions);
                 letterByPairId.set(item.pairId, letter);
+                displayLetterByPairId.set(item.pairId, displayLetter);
                 const rightHasArabic = containsArabicText(item.text);
                 if (rightHasArabic) hasAnyArabic = true;
                 return {
                     letter,
+                    displayLetter,
                     text: item.text,
                     dir: getAutoTextDir(item.text),
                     hasArabic: rightHasArabic,
@@ -1481,6 +1622,7 @@ export function buildWrittenTestPrintableModel(
                 if (leftHasArabic) hasAnyArabic = true;
                 const entry: PrintableMatchingLeftItem = {
                     index: lIdx + 1,
+                    indexLabel: formatQuestionNumber(lIdx + 1, useArabicOptions),
                     id: p.id,
                     text: leftText,
                     dir: getAutoTextDir(leftText),
@@ -1488,6 +1630,7 @@ export function buildWrittenTestPrintableModel(
                 };
                 if (mode === 'answer_key') {
                     entry.correctLetter = letterByPairId.get(p.id) || '';
+                    entry.correctDisplayLetter = displayLetterByPairId.get(p.id) || '';
                 }
                 return entry;
             });
@@ -1507,6 +1650,8 @@ export function buildWrittenTestPrintableModel(
 
     return {
         mode,
+        numberingMode,
+        useArabicNumbers,
         seed,
         packetCode: formatWrittenTestPacketCode(seed),
         totalPoints,

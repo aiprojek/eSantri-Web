@@ -23,6 +23,7 @@ import {
 import { PsbWrittenTestPrintModal } from './modals/PsbWrittenTestPrintModal';
 import { PsbWrittenTestPointsModal } from './modals/PsbWrittenTestPointsModal';
 import { PsbSmartInputModal } from './modals/PsbSmartInputModal';
+import { QuestionTextEditor } from './common/QuestionTextEditor';
 
 const DESIGN_STYLES: { id: PsbDesignStyle; label: string; swatch: string; desc: string }[] = [
     { id: 'classic', label: 'Classic', swatch: 'bg-[#1B4D3E] border-[#D4AF37]', desc: 'Klasik islami hijau-emas' },
@@ -447,15 +448,14 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                         </div>
                     </div>
 
-                    <div>
-                        <label className="block text-xs font-bold text-slate-600 mb-1">Petunjuk Pengerjaan</label>
-                        <textarea
-                            rows={3}
-                            value={activeTemplate.instructions || ''}
-                            onChange={(e) => updateActive({ instructions: e.target.value })}
-                            className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
-                        />
-                    </div>
+                    <QuestionTextEditor
+                        label="Petunjuk Pengerjaan"
+                        labelClassName="text-xs font-bold text-slate-600"
+                        rows={3}
+                        value={activeTemplate.instructions || ''}
+                        onChange={(next) => updateActive({ instructions: next })}
+                        placeholder="Tuliskan petunjuk pengerjaan untuk peserta..."
+                    />
 
                     {/* Optional Timer & Shuffle */}
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
@@ -755,19 +755,14 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                     </div>
                                 </div>
 
-                                <div>
-                                    <label className="block text-[11px] font-bold text-slate-500 mb-1">Pertanyaan (otomatis RTL bila berisi huruf Arab)</label>
-                                    <textarea
-                                        rows={2}
-                                        dir="auto"
-                                        value={q.prompt}
-                                        onChange={(e) => updateQuestion(q.id, { prompt: e.target.value })}
-                                        placeholder="Tulis pertanyaan di sini..."
-                                        className={`w-full border border-slate-300 rounded-xl px-3 py-2 text-sm ${
-                                            containsArabicText(q.prompt) ? 'font-serif text-base leading-loose' : ''
-                                        } ${getAutoTextDir(q.prompt) === 'rtl' ? 'text-right' : ''}`}
-                                    />
-                                </div>
+                                <QuestionTextEditor
+                                    label="Pertanyaan (otomatis RTL bila berisi huruf Arab)"
+                                    rows={2}
+                                    value={q.prompt}
+                                    onChange={(next) => updateQuestion(q.id, { prompt: next })}
+                                    placeholder="Tulis pertanyaan di sini..."
+                                    showHint
+                                />
 
                                 {q.type === 'multiple_choice' && (() => {
                                     const hasMcKey = hasValidMultipleChoiceKey(q);
@@ -775,7 +770,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                     <div className="space-y-2">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="text-[11px] font-bold text-slate-500">
-                                                Pilihan Jawaban (pilih tombol bulat untuk Kunci Benar):
+                                                Pilihan Jawaban (pilih tombol bulat untuk Kunci Benar · dukung <code>**tebal**</code>, <code>*miring*</code>, <code>&lt;u&gt;garis&lt;/u&gt;</code>):
                                             </div>
                                             <button
                                                 type="button"
@@ -922,21 +917,14 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                 )}
 
                                 {q.type === 'essay' && (
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-amber-700 mb-1">
-                                            Panduan / Kunci Koreksi Isian (Khusus Admin)
-                                        </label>
-                                        <textarea
-                                            rows={2}
-                                            dir="auto"
-                                            value={q.essayKeyNote || ''}
-                                            onChange={(e) => updateQuestion(q.id, { essayKeyNote: e.target.value })}
-                                            placeholder="Catatan jawaban ideal atau pedoman penilaian untuk memudahkan koreksi manual..."
-                                            className={`w-full border border-amber-300 bg-amber-50/40 rounded-xl px-3 py-2 ${
-                                                containsArabicText(q.essayKeyNote) ? 'font-serif text-sm leading-loose' : 'text-xs'
-                                            } ${getAutoTextDir(q.essayKeyNote) === 'rtl' ? 'text-right' : ''}`}
-                                        />
-                                    </div>
+                                    <QuestionTextEditor
+                                        label="Panduan / Kunci Koreksi Isian (Khusus Admin)"
+                                        rows={2}
+                                        variant="amber"
+                                        value={q.essayKeyNote || ''}
+                                        onChange={(next) => updateQuestion(q.id, { essayKeyNote: next })}
+                                        placeholder="Catatan jawaban ideal atau pedoman penilaian untuk memudahkan koreksi manual..."
+                                    />
                                 )}
                             </div>
                         ))

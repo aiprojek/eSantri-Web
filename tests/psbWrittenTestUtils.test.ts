@@ -12,9 +12,13 @@ import {
     containsArabicText,
     deriveWrittenTestSubmissionId,
     distributeWrittenTestPoints,
+    formatChoiceLetter,
     formatIsoDateToDmy,
+    formatQuestionNumber,
+    getArabicChoiceLetter,
     getAutoTextDir,
     getSuggestedTypePercentages,
+    toArabicIndicNumber,
     getWrittenTestOnlineLink,
     getWrittenTestTemplateKeySummary,
     getWrittenTestWaLogKey,
@@ -670,5 +674,82 @@ describe('psbWrittenTestUtils', () => {
         const printedUnkeyed = keyModel.questions.find((q) => q.id === 'q_pg_nokey')!;
         expect(printedUnkeyed.correctLetter).toBeUndefined();
         expect(printedUnkeyed.options?.every((o) => !o.isCorrect)).toBe(true);
+    });
+
+    it('renders Arabic-Indic question numbers and Arabic option letters on Arabic tests while preserving canonical Latin keys', () => {
+        expect(toArabicIndicNumber(1)).toBe('١');
+        expect(toArabicIndicNumber(12)).toBe('١٢');
+        expect(toArabicIndicNumber(305)).toBe('٣٠٥');
+        expect(getArabicChoiceLetter(0)).toBe('أ');
+        expect(getArabicChoiceLetter(1)).toBe('ب');
+        expect(getArabicChoiceLetter(2)).toBe('ج');
+        expect(getArabicChoiceLetter(3)).toBe('د');
+        expect(formatQuestionNumber(5, true)).toBe('٥');
+        expect(formatQuestionNumber(5, false)).toBe('5');
+        expect(formatChoiceLetter(1, true)).toBe('ب');
+        expect(formatChoiceLetter(1, false)).toBe('B');
+
+        const arabicTpl: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            id: 'tpl_arabic',
+            name: 'Tes Bahasa Arab', // Indonesian title must not prevent Arabic auto-numbering
+            questions: [
+                {
+                    id: 'q_ar1',
+                    type: 'multiple_choice',
+                    prompt: 'تنقسم قواعد اللغة العربية إلى نوعين هما:',
+                    points: 50,
+                    options: ['البلاغة والعروض', 'قواعد النحو وقواعد الصرف', 'الإملاء والخط', 'النثر والشعر'],
+                    correctOptionIndex: 1,
+                },
+                {
+                    id: 'q_ar2',
+                    type: 'matching',
+                    prompt: 'صل بين العمودين:',
+                    points: 50,
+                    matchingPairs: [
+                        { id: 'p1', left: 'كتاب', right: 'كتب' },
+                        { id: 'p2', left: 'قلم', right: 'أقلام' },
+                    ],
+                },
+            ],
+        };
+
+        // Auto mode detects RTL Arabic questions
+        const arKey = buildWrittenTestPrintableModel(arabicTpl, { mode: 'answer_key', seed: 777 });
+        expect(arKey.useArabicNumbers).toBe(true);
+        expect(arKey.questions[0].numberLabel).toBe('١');
+        expect(arKey.questions[0].useArabicOptions).toBe(true);
+        expect(arKey.questions[0].options?.map((o) => o.displayLetter)).toEqual(['أ', 'ب', 'ج', 'د']);
+        expect(arKey.questions[0].correctDisplayLetter).toBeDefined();
+        // Canonical Latin letter remains intact
+        expect(arKey.questions[0].options?.map((o) => o.letter)).toEqual(['A', 'B', 'C', 'D']);
+        const keyMatch = arKey.questions[1];
+        expect(keyMatch.matchingLeft?.map((l) => l.indexLabel)).toEqual(['١', '٢']);
+        expect(keyMatch.matchingRight?.map((r) => r.displayLetter)).toEqual(['أ', 'ب']);
+
+        // Explicit Latin override
+        const latinOverride = buildWrittenTestPrintableModel(arabicTpl, { mode: 'answer_key', numberingMode: 'latin', seed: 777 });
+        expect(latinOverride.useArabicNumbers).toBe(false);
+        expect(latinOverride.questions[0].numberLabel).toBe('1');
+        expect(latinOverride.questions[0].options?.map((o) => o.displayLetter)).toEqual(['A', 'B', 'C', 'D']);
+
+        // Mixed test: uniform Latin question numbers, Arabic option letters only on RTL question
+        const mixedTpl: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            id: 'tpl_mixed_lang',
+            questions: [
+                sampleTemplate.questions[0], // Indonesian MC
+                sampleTemplate.questions[2], // Indonesian Essay
+                arabicTpl.questions[0],      // Arabic MC
+            ],
+        };
+        const mixedModel = buildWrittenTestPrintableModel(mixedTpl, { mode: 'participant', seed: 123 });
+        expect(mixedModel.useArabicNumbers).toBe(false);
+        expect(mixedModel.questions[0].useArabicOptions).toBe(false);
+        expect(mixedModel.questions[0].options?.map((o) => o.displayLetter)).toEqual(['A', 'B', 'C', 'D']);
+        expect(mixedModel.questions[2].numberLabel).toBe('3');
+        expect(mixedModel.questions[2].useArabicOptions).toBe(true);
+        expect(mixedModel.questions[2].options?.map((o) => o.displayLetter)).toEqual(['أ', 'ب', 'ج', 'د']);
     });
 });

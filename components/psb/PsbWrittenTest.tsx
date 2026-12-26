@@ -34,6 +34,7 @@ import {
     parseWrittenTestAnswers,
     parseWrittenTestWaBackup,
 } from './utils/psbWrittenTestUtils';
+import { FormattedQuestionText } from './utils/psbQuestionFormat';
 
 interface PsbWrittenTestProps {
     pendaftarList: Pendaftar[];
@@ -1015,12 +1016,11 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div className="min-w-0 flex-1">
                                                         <span className="font-bold text-slate-800">Soal {idx + 1}:</span>{' '}
-                                                        <span
+                                                        <FormattedQuestionText
+                                                            text={q.prompt}
                                                             dir={getAutoTextDir(q.prompt)}
-                                                            className={`font-bold text-slate-800 whitespace-pre-line ${containsArabicText(q.prompt) ? 'font-serif text-[15px] leading-loose' : ''} ${getAutoTextDir(q.prompt) === 'rtl' ? 'block text-right mt-1' : ''}`}
-                                                        >
-                                                            {q.prompt}
-                                                        </span>
+                                                            className={`font-bold text-slate-800 ${containsArabicText(q.prompt) ? 'font-serif text-[15px] leading-loose' : ''} ${getAutoTextDir(q.prompt) === 'rtl' ? 'block text-right mt-1' : ''}`}
+                                                        />
                                                     </div>
                                                     <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-bold shrink-0">
                                                         {bd ? `${bd.earned}/${bd.max}` : `${q.points} poin`}
@@ -1035,7 +1035,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                                 <div>
                                                                     Jawaban peserta:{' '}
                                                                     <strong dir="auto" className={containsArabicText(chosenLabel) ? 'font-serif text-[15px]' : ''}>
-                                                                        {chosenLabel}
+                                                                        <FormattedQuestionText text={chosenLabel} inline dir={getAutoTextDir(chosenLabel)} />
                                                                     </strong>
                                                                 </div>
                                                                 <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-semibold">
@@ -1061,7 +1061,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                             <div>
                                                                 Jawaban peserta:{' '}
                                                                 <strong dir="auto" className={containsArabicText(chosenLabel) ? 'font-serif text-[15px]' : ''}>
-                                                                    {chosenLabel}
+                                                                    <FormattedQuestionText text={chosenLabel} inline dir={getAutoTextDir(chosenLabel)} />
                                                                 </strong>
                                                             </div>
                                                             <div className={bd?.isCorrect ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
@@ -1069,7 +1069,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                                     <>
                                                                         ✗ Salah — Kunci:{' '}
                                                                         <span dir="auto" className={containsArabicText(keyLabel) ? 'font-serif text-[15px]' : ''}>
-                                                                            {keyLabel}
+                                                                            <FormattedQuestionText text={keyLabel} inline dir={getAutoTextDir(keyLabel)} />
                                                                         </span>
                                                                     </>
                                                                 )}
@@ -1106,12 +1106,16 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                                 const ok = chosen.trim().toLowerCase() === p.right.trim().toLowerCase();
                                                                 return (
                                                                     <div key={p.id} className="flex flex-wrap items-center gap-2">
-                                                                        <span dir="auto" className={`font-semibold ${containsArabicText(p.left) ? 'font-serif text-[15px]' : ''}`}>{p.left}</span> →
+                                                                        <span dir="auto" className={`font-semibold ${containsArabicText(p.left) ? 'font-serif text-[15px]' : ''}`}>
+                                                                            <FormattedQuestionText text={p.left} inline dir={getAutoTextDir(p.left)} />
+                                                                        </span> →
                                                                         <span className={ok ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
-                                                                            <span dir="auto" className={containsArabicText(chosen) ? 'font-serif text-[15px]' : ''}>{chosen || '(Kosong)'}</span>{' '}
+                                                                            <span dir="auto" className={containsArabicText(chosen) ? 'font-serif text-[15px]' : ''}>
+                                                                                {chosen ? <FormattedQuestionText text={chosen} inline dir={getAutoTextDir(chosen)} /> : '(Kosong)'}
+                                                                            </span>{' '}
                                                                             {ok ? '✓' : (
                                                                                 <>
-                                                                                    (Kunci: <span dir="auto" className={containsArabicText(p.right) ? 'font-serif text-[15px]' : ''}>{p.right}</span>)
+                                                                                    (Kunci: <span dir="auto" className={containsArabicText(p.right) ? 'font-serif text-[15px]' : ''}><FormattedQuestionText text={p.right} inline dir={getAutoTextDir(p.right)} /></span>)
                                                                                 </>
                                                                             )}
                                                                         </span>
@@ -1134,11 +1138,12 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                         {q.essayKeyNote && (
                                                             <div
                                                                 dir={getAutoTextDir(q.essayKeyNote)}
-                                                                className={`text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 whitespace-pre-line ${
+                                                                className={`text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 ${
                                                                     containsArabicText(q.essayKeyNote) ? 'font-serif text-sm leading-loose' : ''
                                                                 } ${getAutoTextDir(q.essayKeyNote) === 'rtl' ? 'text-right' : ''}`}
                                                             >
-                                                                <strong dir="ltr" className="font-sans text-[11px]">Rubrik / Kunci:</strong> {q.essayKeyNote}
+                                                                <strong dir="ltr" className="font-sans text-[11px]">Rubrik / Kunci:</strong>{' '}
+                                                                <FormattedQuestionText text={q.essayKeyNote} dir={getAutoTextDir(q.essayKeyNote)} />
                                                             </div>
                                                         )}
                                                         <label className="flex items-center gap-2 font-bold text-slate-700">

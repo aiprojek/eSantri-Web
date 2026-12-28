@@ -42,7 +42,13 @@ const areNamesCompatible = (a?: string | null, b?: string | null): boolean => {
     return false;
 };
 
-export type DuplicateMatchReason = 'santriId' | 'nama_dob' | 'status_nama' | 'nik' | 'nisn';
+export type DuplicateMatchReason = 'santriId' | 'nama_dob' | 'status_nama' | 'nik' | 'nisn' | 'cross_jenjang';
+
+export interface PsbDuplicateCheckOptions {
+    ignoreIdentifierConflict?: boolean;
+    targetJenjangId?: number;
+    targetTahunAjaran?: string;
+}
 
 export interface PsbDuplicateCheckResult {
     kind: 'none' | 'exact_duplicate' | 'identifier_conflict';
@@ -50,30 +56,85 @@ export interface PsbDuplicateCheckResult {
     reason?: DuplicateMatchReason;
 }
 
+const normalizeAcademicYearToken = (raw?: string | null): string =>
+    String(raw || '')
+        .replace(/\s*M$/i, '')
+        .replace(/[\u2013\u2014\\-]/g, '/')
+        .replace(/\s+/g, '')
+        .trim();
+
+const isCrossJenjangMatch = (
+    santri: Santri,
+    pendaftar: Pendaftar,
+    options?: PsbDuplicateCheckOptions
+): boolean => {
+    const targetJenjangId = Number(options?.targetJenjangId || pendaftar.jenjangId || 0);
+    const existingJenjangId = Number(santri.jenjangId || 0);
+    if (targetJenjangId > 0 && existingJenjangId > 0 && targetJenjangId !== existingJenjangId) {
+        return true;
+    }
+    return false;
+};
+
 export const checkPendaftarAgainstSantriPool = (
     pendaftar: Pendaftar,
     santriPool: Santri[],
-    options?: { ignoreIdentifierConflict?: boolean }
+    options?: PsbDuplicateCheckOptions
 ): PsbDuplicateCheckResult => {
     const cleanNama = normalizeText(pendaftar.namaLengkap);
     const cleanDob = String(pendaftar.tanggalLahir || '').trim().slice(0, 10);
     const cleanNik = isSignificantIdentifier(pendaftar.nik, 8) ? normalizeIdToken(pendaftar.nik) : '';
     const cleanNisn = isSignificantIdentifier(pendaftar.nisn, 6) ? normalizeIdToken(pendaftar.nisn) : '';
+    const targetTa = normalizeAcademicYearToken(options?.targetTahunAjaran || pendaftar.tahunAjaran);
 
-    let conflictCandidate: { santri: Santri; reason: 'nik' | 'nisn' | 'status_nama' } | null = null;
+    let conflictCandidate: { santri: Santri; reason: 'nik' | 'nisn' | 'status_nama' | 'cross_jenjang' } | null = null;
+
+    const recordStrongMatch = (
+        santri: Santri,
+        baseReason: 'santriId' | 'nama_dob' | 'nik' | 'nisn'
+    ): PsbDuplicateCheckResult | null => {
+        const crossJenjang = isCrossJenjangMatch(santri, pendaftar, options);
+        const existingTa = normalizeAcademicYearToken(santri.tahunAjaranMasuk);
+        const differentTaSameJenjang =
+            Boolean(targetTa && existingTa && targetTa !== existingTa);
+
+        if (crossJenjang) {
+            if (!options?.ignoreIdentifierConflict && !conflictCandidate) {
+                conflictCandidate = { santri, reason: 'cross_jenjang' };
+            } else if (!options?.ignoreIdentifierConflict && conflictCandidate?.reason === 'status_nama') {
+                conflictCandidate = { santri, reason: 'cross_jenjang' };
+            }
+            return null;
+        }
+
+        // If the same student already has a record in the SAME jenjang for a DIFFERENT academic year
+        // (e.g. re-enrolling/repeating), ask confirmation rather than silently blocking.
+        if (differentTaSameJenjang && baseReason !== 'santriId') {
+            if (!options?.ignoreIdentifierConflict && !conflictCandidate) {
+                conflictCandidate = { santri, reason: 'cross_jenjang' };
+            }
+            return null;
+        }
+
+        return { kind: 'exact_duplicate', matchedSantri: santri, reason: baseReason };
+    };
 
     for (const s of santriPool) {
         if (!s || s.deleted) continue;
 
         if (pendaftar.santriId && s.id === pendaftar.santriId) {
-            return { kind: 'exact_duplicate', matchedSantri: s, reason: 'santriId' };
+            const matched = recordStrongMatch(s, 'santriId');
+            if (matched) return matched;
+            continue;
         }
 
         const sNama = normalizeText(s.namaLengkap);
         const sDob = String(s.tanggalLahir || '').trim().slice(0, 10);
 
         if (cleanNama && cleanDob && sNama === cleanNama && sDob === cleanDob) {
-            return { kind: 'exact_duplicate', matchedSantri: s, reason: 'nama_dob' };
+            const matched = recordStrongMatch(s, 'nama_dob');
+            if (matched) return matched;
+            continue;
         }
 
         if (pendaftar.status === 'Diterima' && cleanNama && sNama === cleanNama) {
@@ -81,14 +142,19 @@ export const checkPendaftarAgainstSantriPool = (
             // If either DOB is empty, NEVER auto-link silently (risk of mis-linking common names like "Muhammad Rizki");
             // raise a confirmation conflict unless the admin explicitly overrides.
             if ((!cleanDob || !sDob) && !conflictCandidate) {
-                conflictCandidate = { santri: s, reason: 'status_nama' };
+                conflictCandidate = {
+                    santri: s,
+                    reason: isCrossJenjangMatch(s, pendaftar, options) ? 'cross_jenjang' : 'status_nama',
+                };
             }
         }
 
         const sNik = isSignificantIdentifier(s.nik, 8) ? normalizeIdToken(s.nik) : '';
         if (cleanNik && sNik && sNik === cleanNik) {
             if (areNamesCompatible(pendaftar.namaLengkap, s.namaLengkap)) {
-                return { kind: 'exact_duplicate', matchedSantri: s, reason: 'nik' };
+                const matched = recordStrongMatch(s, 'nik');
+                if (matched) return matched;
+                continue;
             }
             if (!conflictCandidate || conflictCandidate.reason === 'status_nama') {
                 conflictCandidate = { santri: s, reason: 'nik' };
@@ -98,7 +164,9 @@ export const checkPendaftarAgainstSantriPool = (
         const sNisn = isSignificantIdentifier(s.nisn, 6) ? normalizeIdToken(s.nisn) : '';
         if (cleanNisn && sNisn && sNisn === cleanNisn) {
             if (areNamesCompatible(pendaftar.namaLengkap, s.namaLengkap)) {
-                return { kind: 'exact_duplicate', matchedSantri: s, reason: 'nisn' };
+                const matched = recordStrongMatch(s, 'nisn');
+                if (matched) return matched;
+                continue;
             }
             if (!conflictCandidate || conflictCandidate.reason === 'status_nama') {
                 conflictCandidate = { santri: s, reason: 'nisn' };
@@ -127,21 +195,29 @@ export interface PartitionedAcceptanceBatch {
     identifierConflicts: Array<{
         pendaftar: Pendaftar;
         matchedSantri: Santri;
-        reason: 'nik' | 'nisn' | 'status_nama';
+        reason: 'nik' | 'nisn' | 'status_nama' | 'cross_jenjang';
     }>;
 }
 
 export const partitionPendaftarForAcceptance = (
     rawList: Pendaftar[],
     santriPool: Santri[],
-    options?: { ignoreIdentifierConflict?: boolean }
+    options?: PsbDuplicateCheckOptions & {
+        resolveTargetJenjangId?: (pendaftar: Pendaftar) => number;
+    }
 ): PartitionedAcceptanceBatch => {
     const toMigrate: Pendaftar[] = [];
     const exactDuplicates: PartitionedAcceptanceBatch['exactDuplicates'] = [];
     const identifierConflicts: PartitionedAcceptanceBatch['identifierConflicts'] = [];
 
     for (const p of rawList) {
-        const res = checkPendaftarAgainstSantriPool(p, santriPool, options);
+        const res = checkPendaftarAgainstSantriPool(p, santriPool, {
+            ignoreIdentifierConflict: options?.ignoreIdentifierConflict,
+            targetJenjangId: options?.resolveTargetJenjangId
+                ? options.resolveTargetJenjangId(p)
+                : options?.targetJenjangId,
+            targetTahunAjaran: options?.targetTahunAjaran,
+        });
         if (res.kind === 'exact_duplicate' && res.matchedSantri && res.reason) {
             exactDuplicates.push({
                 pendaftar: p,
@@ -151,7 +227,10 @@ export const partitionPendaftarForAcceptance = (
         } else if (
             res.kind === 'identifier_conflict' &&
             res.matchedSantri &&
-            (res.reason === 'nik' || res.reason === 'nisn' || res.reason === 'status_nama')
+            (res.reason === 'nik' ||
+                res.reason === 'nisn' ||
+                res.reason === 'status_nama' ||
+                res.reason === 'cross_jenjang')
         ) {
             identifierConflicts.push({
                 pendaftar: p,

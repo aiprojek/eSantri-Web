@@ -141,4 +141,53 @@ describe('psbAcceptanceGuard', () => {
         expect(overridden.toMigrate).toHaveLength(1);
         expect(overridden.exactDuplicates).toHaveLength(0);
     });
+
+    it('allows continuing students from another jenjang (e.g. Ibtidaiyah to Tsanawi) via cross_jenjang confirmation even if stale santriId was linked', () => {
+        const ibtidaiyahStudent = makeSantri({
+            id: 77,
+            nis: '4221 02 0179',
+            namaLengkap: 'Hasan Shuhaib Abdulloh',
+            tanggalLahir: '2014-02-10',
+            nik: '3201011002140001',
+            jenjangId: 1, // Ibtidaiyah
+            tahunAjaranMasuk: '2021/2022',
+            status: 'Aktif',
+        });
+
+        const tsanawiApplicant = makePendaftar({
+            id: 205,
+            namaLengkap: 'Hasan Shuhaib Abdulloh',
+            tanggalLahir: '2014-02-10',
+            nik: '3201011002140001',
+            jenjangId: 2, // Tsanawi
+            tahunAjaran: '2027/2028',
+            santriId: 77, // Stale link from previous hard-duplicate rejection
+        });
+
+        // Without override: flagged as cross_jenjang confirmation, NOT hard exact_duplicate
+        const checked = checkPendaftarAgainstSantriPool(tsanawiApplicant, [ibtidaiyahStudent], {
+            targetJenjangId: 2,
+            targetTahunAjaran: '2027/2028',
+        });
+        expect(checked.kind).toBe('identifier_conflict');
+        expect(checked.reason).toBe('cross_jenjang');
+        expect(checked.matchedSantri?.id).toBe(77);
+
+        // After admin confirms: migrates cleanly into Tsanawi
+        const migrated = partitionPendaftarForAcceptance([tsanawiApplicant], [ibtidaiyahStudent], {
+            ignoreIdentifierConflict: true,
+            resolveTargetJenjangId: () => 2,
+            targetTahunAjaran: '2027/2028',
+        });
+        expect(migrated.toMigrate.map((p) => p.id)).toEqual([205]);
+        expect(migrated.exactDuplicates).toHaveLength(0);
+
+        // Re-submitting into the SAME jenjang remains blocked as exact_duplicate
+        const sameJenjangDup = checkPendaftarAgainstSantriPool(
+            { ...tsanawiApplicant, jenjangId: 1 },
+            [ibtidaiyahStudent],
+            { targetJenjangId: 1, targetTahunAjaran: '2021/2022' }
+        );
+        expect(sameJenjangDup.kind).toBe('exact_duplicate');
+    });
 });

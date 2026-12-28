@@ -1361,10 +1361,20 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             const freshSantriPool = await db.santri.filter((s) => !s.deleted).toArray();
             const basePool = freshSantriPool.length > 0 || santriList.length === 0 ? freshSantriPool : [...santriList];
 
+            const requestedTaForGuard = normalizeAcademicYearLabel(
+                placementOption?.tahunAjaranMasuk || rawList[0]?.tahunAjaran || activePsbTa
+            );
+            const resolveTargetJenjangId = (p: Pendaftar) =>
+                placementOption?.perPendaftar?.[p.id]?.jenjangId ?? placementOption?.jenjangId ?? p.jenjangId ?? 0;
+
             const { toMigrate, exactDuplicates, identifierConflicts } = partitionPendaftarForAcceptance(
                 rawList,
                 basePool,
-                { ignoreIdentifierConflict: behaviorOption?.ignoreIdentifierConflict }
+                {
+                    ignoreIdentifierConflict: behaviorOption?.ignoreIdentifierConflict,
+                    resolveTargetJenjangId,
+                    targetTahunAjaran: requestedTaForGuard,
+                }
             );
 
             // Pastikan pendaftar yang memang sudah ada di Data Santri tertaut santriId & status='Diterima'
@@ -1409,14 +1419,22 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     const firstConflict = identifierConflicts[0];
                     const matchedDesc = describeExistingSantriLocation(firstConflict.matchedSantri, settings);
                     const conflictNames = identifierConflicts.map((c) => c.pendaftar.namaLengkap).join(', ');
+                    const isCrossJenjang = firstConflict.reason === 'cross_jenjang';
                     const isNameConflict = firstConflict.reason === 'status_nama';
+                    const targetJenjangNama =
+                        settings.jenjang.find((j) => j.id === resolveTargetJenjangId(firstConflict.pendaftar))?.nama ||
+                        'marhalah tujuan';
                     const idLabel = firstConflict.reason === 'nik' ? 'NIK' : 'NISN';
-                    const title = isNameConflict
-                        ? 'Konfirmasi Nama Santri yang Sama'
-                        : `Konfirmasi Kemiripan ${idLabel}`;
-                    const message = isNameConflict
-                        ? `Pendaftar "${conflictNames}" berstatus Diterima memiliki nama yang sama dengan santri yang sudah ada (${matchedDesc}), namun tanggal lahir belum lengkap untuk memastikan orang yang sama. Jika ini memang calon santri baru yang berbeda, klik "Tetap Terima Sebagai Santri Baru".`
-                        : `${idLabel} milik ${conflictNames} cocok dengan santri yang sudah ada di Data Santri: ${matchedDesc}. Jika ini memang calon santri baru yang berbeda, klik "Tetap Terima" untuk memasukkannya ke Data Santri.`;
+                    const title = isCrossJenjang
+                        ? 'Konfirmasi Santri Lanjutan / Naik Marhalah'
+                        : isNameConflict
+                          ? 'Konfirmasi Nama Santri yang Sama'
+                          : `Konfirmasi Kemiripan ${idLabel}`;
+                    const message = isCrossJenjang
+                        ? `${conflictNames} sudah tercatat di Data Santri sebagai:\n${matchedDesc}\n\nTetap terima sebagai calon santri baru di ${targetJenjangNama} (TA ${requestedTaForGuard}) tanpa mengubah data lamanya?`
+                        : isNameConflict
+                          ? `Pendaftar "${conflictNames}" berstatus Diterima memiliki nama yang sama dengan santri yang sudah ada (${matchedDesc}), namun tanggal lahir belum lengkap untuk memastikan orang yang sama. Jika ini memang calon santri baru yang berbeda, klik "Tetap Terima Sebagai Santri Baru".`
+                          : `${idLabel} milik ${conflictNames} cocok dengan santri yang sudah ada di Data Santri: ${matchedDesc}. Jika ini memang calon santri baru yang berbeda, klik "Tetap Terima" untuk memasukkannya ke Data Santri.`;
                     showConfirmation(
                         title,
                         message,
@@ -1430,7 +1448,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                 { ignoreIdentifierConflict: true }
                             );
                         },
-                        { confirmText: 'Tetap Terima Sebagai Santri Baru', confirmColor: 'blue' }
+                        {
+                            confirmText: isCrossJenjang
+                                ? `Tetap Terima ke ${targetJenjangNama}`
+                                : 'Tetap Terima Sebagai Santri Baru',
+                            confirmColor: 'blue',
+                        }
                     );
                     return 'needs_confirmation';
                 }
@@ -1524,6 +1547,8 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             toMigrate.forEach((pendaftar) => {
                 const inBatchCheck = checkPendaftarAgainstSantriPool(pendaftar, workingSantriPool, {
                     ignoreIdentifierConflict: true,
+                    targetJenjangId: resolveTargetJenjangId(pendaftar),
+                    targetTahunAjaran: requestedTaForGuard,
                 });
                 if (inBatchCheck.kind === 'exact_duplicate') {
                     batchDuplicateNames.push(pendaftar.namaLengkap);
@@ -1570,10 +1595,18 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     });
                 }
 
+                const prevLinkedSantri = pendaftar.santriId
+                    ? basePool.find((s) => s.id === pendaftar.santriId)
+                    : undefined;
+                const replacedCrossJenjangLink = Boolean(
+                    prevLinkedSantri &&
+                        Number(prevLinkedSantri.jenjangId || 0) !== Number(resolveTargetJenjangId(pendaftar) || 0)
+                );
+
                 updatedPendaftarList.push(sanitizePendaftar({
                     ...pendaftar,
                     status: 'Diterima',
-                    nis: newSantri.nis || pendaftar.nis,
+                    nis: newSantri.nis || (replacedCrossJenjangLink ? '' : pendaftar.nis),
                     santriId,
                     jenjangId: placementOption?.perPendaftar?.[pendaftar.id]?.jenjangId ?? placementOption?.jenjangId ?? pendaftar.jenjangId,
                     deleted: false,
@@ -1683,17 +1716,25 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
             if (identifierConflicts.length > 0) {
                 const firstConflict = identifierConflicts[0];
+                const isCrossJenjang = firstConflict.reason === 'cross_jenjang';
                 const isNameConflict = firstConflict.reason === 'status_nama';
+                const targetJenjangNama =
+                    settings.jenjang.find((j) => j.id === resolveTargetJenjangId(firstConflict.pendaftar))?.nama ||
+                    'marhalah tujuan';
                 const idLabel = firstConflict.reason === 'nik' ? 'NIK' : 'NISN';
                 const matchedDesc = describeExistingSantriLocation(firstConflict.matchedSantri, settings);
                 const conflictNames = identifierConflicts.map(c => c.pendaftar.namaLengkap).join(', ');
                 showConfirmation(
-                    isNameConflict
-                        ? 'Konfirmasi Nama Santri yang Sama (Sebagian Data)'
-                        : `Konfirmasi Kemiripan ${idLabel} (Sebagian Data)`,
-                    isNameConflict
-                        ? `${identifierConflicts.length} calon santri (${conflictNames}) berstatus Diterima memiliki nama yang sama dengan santri yang sudah ada (${matchedDesc}), namun tanggal lahir belum lengkap. Tetap masukkan sebagai santri baru?`
-                        : `${identifierConflicts.length} calon santri (${conflictNames}) memiliki ${idLabel} yang sama dengan santri lain (${matchedDesc}). Tetap masukkan sebagai santri baru?`,
+                    isCrossJenjang
+                        ? 'Konfirmasi Santri Lanjutan / Naik Marhalah (Sebagian Data)'
+                        : isNameConflict
+                          ? 'Konfirmasi Nama Santri yang Sama (Sebagian Data)'
+                          : `Konfirmasi Kemiripan ${idLabel} (Sebagian Data)`,
+                    isCrossJenjang
+                        ? `${identifierConflicts.length} calon santri (${conflictNames}) sudah tercatat di marhalah/jenjang lain (${matchedDesc}). Tetap terima sebagai calon santri baru di ${targetJenjangNama} (TA ${requestedTaForGuard}) tanpa mengubah data lamanya?`
+                        : isNameConflict
+                          ? `${identifierConflicts.length} calon santri (${conflictNames}) berstatus Diterima memiliki nama yang sama dengan santri yang sudah ada (${matchedDesc}), namun tanggal lahir belum lengkap. Tetap masukkan sebagai santri baru?`
+                          : `${identifierConflicts.length} calon santri (${conflictNames}) memiliki ${idLabel} yang sama dengan santri lain (${matchedDesc}). Tetap masukkan sebagai santri baru?`,
                     () => {
                         void handleAcceptConfirmed(
                             identifierConflicts.map((c) => c.pendaftar),
@@ -1704,7 +1745,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                             { ignoreIdentifierConflict: true }
                         );
                     },
-                    { confirmText: 'Tetap Terima Sebagai Santri Baru', confirmColor: 'blue' }
+                    {
+                        confirmText: isCrossJenjang
+                            ? `Tetap Terima ke ${targetJenjangNama}`
+                            : 'Tetap Terima Sebagai Santri Baru',
+                        confirmColor: 'blue',
+                    }
                 );
             }
 

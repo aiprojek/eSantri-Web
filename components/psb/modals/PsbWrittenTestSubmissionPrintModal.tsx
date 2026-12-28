@@ -6,20 +6,28 @@ import {
     PsbWrittenTestTemplate,
 } from '../../../types';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
-import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
+import { PrintHeader } from '../../common/PrintHeader';
 import {
     containsArabicText,
     formatChoiceLetter,
     formatIsoDateToDmy,
     formatQuestionNumber,
     getAutoTextDir,
+    getNormalizedMultipleSelectKeys,
     getWrittenTestTemplateKeySummary,
     gradeWrittenTestSubmission,
     hasValidMultipleChoiceKey,
+    hasValidMultipleSelectKey,
+    hasValidTrueFalseKey,
+    parseMultipleSelectAnswerIndices,
     shouldUseArabicNumberingForQuestions,
     WrittenTestNumberingMode,
 } from '../utils/psbWrittenTestUtils';
-import { FormattedQuestionText } from '../utils/psbQuestionFormat';
+import {
+    FormattedQuestionText,
+    getFirstLineDir,
+    sanitizeQuestionImageUrl,
+} from '../utils/psbQuestionFormat';
 
 interface PsbWrittenTestSubmissionPrintModalProps {
     isOpen: boolean;
@@ -125,8 +133,6 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
 
     if (!isOpen || submissions.length === 0) return null;
 
-    const kopIdentityItems = getKopIdentityLines(settings);
-    const kopContactItems = getKopContactItems(settings);
     const paperMaxWidthClass = paperSize === 'F4' ? 'max-w-[21.5cm]' : 'max-w-[21cm]';
     const isBatch = submissions.length > 1;
 
@@ -362,37 +368,8 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                                     key={sub.id}
                                     className={`p-6 sm:p-8 space-y-4 ${!isLast ? 'wt-sub-print-page border-b-2 border-dashed border-slate-300' : ''}`}
                                 >
-                                    {/* Kop Resmi */}
-                                    {showKop && (
-                                        <div className="border-b-[3px] border-double border-slate-900 pb-2.5 flex items-center gap-3">
-                                            {settings.logoPonpesUrl && (
-                                                <img
-                                                    src={settings.logoPonpesUrl}
-                                                    alt="Logo"
-                                                    className="w-14 h-14 object-contain shrink-0"
-                                                />
-                                            )}
-                                            <div className="flex-1 text-center leading-tight">
-                                                {kopIdentityItems.map((line, i) => (
-                                                    <div
-                                                        key={i}
-                                                        className={
-                                                            i === 0
-                                                                ? 'text-base font-extrabold uppercase tracking-wide text-slate-900'
-                                                                : 'text-[10.5px] font-medium text-slate-700'
-                                                        }
-                                                    >
-                                                        {line}
-                                                    </div>
-                                                ))}
-                                                {kopContactItems.length > 0 && (
-                                                    <div className="text-[9.5px] text-slate-600 mt-0.5">
-                                                        {kopContactItems.join(' • ')}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    )}
+                                    {/* Kop Resmi Lengkap */}
+                                    {showKop && <PrintHeader settings={settings} compact />}
 
                                     {/* Document Title */}
                                     <div className="text-center border-b border-slate-400 pb-2">
@@ -440,11 +417,18 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                                                 Template soal tidak ditemukan untuk hasil tes ini (kemungkinan input manual atau template telah dihapus).
                                             </div>
                                         ) : (
-                                            questions.map((q, qIdx) => {
+                                            (() => {
+                                                let lastSection = '';
+                                                return questions.map((q, qIdx) => {
+                                                const sectionLabel = q.section?.trim() || '';
+                                                const showSectionBanner = Boolean(sectionLabel && sectionLabel !== lastSection);
+                                                if (sectionLabel) lastSection = sectionLabel;
+
                                                 const ans = sub.answers?.[q.id];
                                                 const bd = graded.breakdown.find((b) => b.questionId === q.id);
                                                 const promptHasAr = containsArabicText(q.prompt);
                                                 const promptDir = getAutoTextDir(q.prompt);
+                                                const headerDir = numberingMode === 'arabic' ? 'rtl' : numberingMode === 'latin' ? 'ltr' : getFirstLineDir(q.prompt);
                                                 const useArabicOptions =
                                                     numberingMode === 'arabic'
                                                         ? true
@@ -452,38 +436,76 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                                                         ? false
                                                         : promptDir === 'rtl';
                                                 const qNumLabel = formatQuestionNumber(qIdx + 1, useArabicNumbers);
+                                                const safeImg = sanitizeQuestionImageUrl(q.imageDataUrl);
                                                 const typeLabel =
                                                     q.type === 'multiple_choice'
                                                         ? 'PG'
+                                                        : q.type === 'multiple_select'
+                                                        ? 'PG Kompleks'
+                                                        : q.type === 'true_false'
+                                                        ? 'Benar/Salah'
                                                         : q.type === 'matching'
                                                         ? 'Menjodohkan'
                                                         : 'Isian';
 
                                                 return (
+                                                    <React.Fragment key={q.id}>
+                                                    {showSectionBanner && (
+                                                        <div
+                                                            dir={getAutoTextDir(sectionLabel)}
+                                                            className={`pt-2 pb-1 border-b-2 border-slate-800 text-xs font-extrabold uppercase tracking-wide text-slate-900 ${
+                                                                containsArabicText(sectionLabel) ? `${ARABIC_PRINT_CLASS} text-[14px]` : ''
+                                                            } ${getAutoTextDir(sectionLabel) === 'rtl' ? 'text-right' : 'text-left'}`}
+                                                        >
+                                                            <FormattedQuestionText text={sectionLabel} inline dir={getAutoTextDir(sectionLabel)} />
+                                                        </div>
+                                                    )}
                                                     <div
-                                                        key={q.id}
                                                         className="wt-print-question border border-slate-300 rounded-md p-3 space-y-2 text-[11px]"
                                                     >
                                                         {/* Question Header */}
                                                         <div
-                                                            dir={promptDir === 'rtl' || useArabicOptions ? 'rtl' : 'ltr'}
+                                                            dir={headerDir}
                                                             className="flex items-start justify-between gap-2 border-b border-slate-200 pb-1.5"
                                                         >
                                                             <div className="flex items-start gap-1.5 flex-1 min-w-0">
                                                                 <span
+                                                                    dir={useArabicNumbers ? 'rtl' : 'ltr'}
+                                                                    style={{ unicodeBidi: 'isolate' }}
                                                                     className={`font-extrabold text-slate-900 shrink-0 ${
-                                                                        useArabicNumbers ? `${ARABIC_PRINT_CLASS} text-[14px]` : ''
+                                                                        useArabicNumbers ? `${ARABIC_PRINT_CLASS} text-[14px] leading-snug` : ''
                                                                     }`}
                                                                 >
-                                                                    {qNumLabel}.
+                                                                    <span dir="ltr">{qNumLabel}</span>.
                                                                 </span>
-                                                                <div
-                                                                    dir={promptDir}
-                                                                    className={`flex-1 font-semibold text-slate-900 ${
-                                                                        promptHasAr ? `${ARABIC_PRINT_CLASS} text-[14px]` : ''
-                                                                    } ${promptDir === 'rtl' ? 'text-right' : 'text-left'}`}
-                                                                >
-                                                                    <FormattedQuestionText text={q.prompt} dir={promptDir} />
+                                                                <div className="flex-1 min-w-0 space-y-1.5">
+                                                                    {q.stimulus?.trim() && (
+                                                                        <div className="p-2 rounded border border-slate-300 bg-slate-50/70 text-[10.5px] leading-relaxed">
+                                                                            <FormattedQuestionText text={q.stimulus} />
+                                                                        </div>
+                                                                    )}
+                                                                    {safeImg && (
+                                                                        <figure className="my-1 text-center">
+                                                                            <img
+                                                                                src={safeImg}
+                                                                                alt={`Gambar soal ${qIdx + 1}`}
+                                                                                className="max-h-56 mx-auto rounded border border-slate-300 object-contain"
+                                                                                referrerPolicy="no-referrer"
+                                                                            />
+                                                                            {q.imageCaption?.trim() && (
+                                                                                <figcaption className="text-[9.5px] text-slate-600 italic mt-0.5">
+                                                                                    {q.imageCaption.trim()}
+                                                                                </figcaption>
+                                                                            )}
+                                                                        </figure>
+                                                                    )}
+                                                                    <div
+                                                                        className={`font-semibold text-slate-900 ${
+                                                                            promptHasAr ? 'text-[13px] leading-relaxed' : ''
+                                                                        }`}
+                                                                    >
+                                                                        <FormattedQuestionText text={q.prompt} />
+                                                                    </div>
                                                                 </div>
                                                             </div>
                                                             <span
@@ -495,13 +517,21 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                                                         </div>
 
                                                         {/* Body by Question Type */}
-                                                        {q.type === 'multiple_choice' && (() => {
+                                                        {(q.type === 'multiple_choice' || q.type === 'multiple_select') && (() => {
                                                             const opts = q.options || [];
-                                                            const pickedRaw = typeof ans === 'string' ? ans.trim() : '';
-                                                            const pickedIdx = /^\d+$/.test(pickedRaw)
-                                                                ? Number(pickedRaw)
-                                                                : opts.findIndex((o) => o.trim().toLowerCase() === pickedRaw.toLowerCase());
-                                                            const hasKey = hasValidMultipleChoiceKey(q);
+                                                            const isMulti = q.type === 'multiple_select';
+                                                            const pickedSet = isMulti
+                                                                ? new Set(parseMultipleSelectAnswerIndices(ans))
+                                                                : (() => {
+                                                                      const pickedRaw = typeof ans === 'string' ? ans.trim() : '';
+                                                                      const idx = /^\d+$/.test(pickedRaw)
+                                                                          ? Number(pickedRaw)
+                                                                          : opts.findIndex((o) => o.trim().toLowerCase() === pickedRaw.toLowerCase());
+                                                                      return new Set(idx >= 0 ? [idx] : []);
+                                                                  })();
+                                                            const keySet = isMulti
+                                                                ? new Set(hasValidMultipleSelectKey(q) ? getNormalizedMultipleSelectKeys(q) : [])
+                                                                : new Set(hasValidMultipleChoiceKey(q) ? [q.correctOptionIndex as number] : []);
 
                                                             return (
                                                                 <div
@@ -511,8 +541,8 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                                                                     <div className="space-y-1">
                                                                         {opts.map((opt, optIdx) => {
                                                                             const displayLetter = formatChoiceLetter(optIdx, useArabicOptions);
-                                                                            const isPicked = optIdx === pickedIdx;
-                                                                            const isKey = showKeys && hasKey && optIdx === q.correctOptionIndex;
+                                                                            const isPicked = pickedSet.has(optIdx);
+                                                                            const isKey = showKeys && keySet.has(optIdx);
                                                                             const optAr = containsArabicText(opt);
                                                                             const optDir = getAutoTextDir(opt);
                                                                             return (
@@ -528,6 +558,14 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                                                                                     }`}
                                                                                 >
                                                                                     <span
+                                                                                        className={`inline-flex items-center justify-center border border-slate-800 shrink-0 text-[9px] font-bold ${
+                                                                                            isMulti ? 'w-3.5 h-3.5 rounded-sm mt-0.5' : 'w-3.5 h-3.5 rounded-full mt-0.5'
+                                                                                        }`}
+                                                                                    >
+                                                                                        {isPicked ? '✓' : ''}
+                                                                                    </span>
+                                                                                    <span
+                                                                                        style={{ unicodeBidi: 'isolate' }}
                                                                                         className={`font-bold shrink-0 ${
                                                                                             useArabicOptions ? `${ARABIC_PRINT_CLASS} text-[13.5px]` : 'font-mono'
                                                                                         }`}
@@ -558,10 +596,60 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                                                                             );
                                                                         })}
                                                                     </div>
-                                                                    {pickedIdx < 0 && (
+                                                                    {pickedSet.size === 0 && (
                                                                         <div dir="ltr" className="text-[10.5px] italic text-slate-500">
                                                                             — Peserta tidak menjawab —
                                                                         </div>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })()}
+
+                                                        {q.type === 'true_false' && (() => {
+                                                            const norm = typeof ans === 'string' ? ans.trim().toLowerCase() : '';
+                                                            const pickedBool =
+                                                                norm === 'true' || norm === 'benar' || norm === '1' || norm === 'صحيح'
+                                                                    ? true
+                                                                    : norm === 'false' || norm === 'salah' || norm === '0' || norm === 'خطأ'
+                                                                    ? false
+                                                                    : undefined;
+                                                            const hasKey = hasValidTrueFalseKey(q);
+                                                            const pairs = [
+                                                                { val: true, label: useArabicOptions ? 'صحيح (Benar)' : 'Benar' },
+                                                                { val: false, label: useArabicOptions ? 'خطأ (Salah)' : 'Salah' },
+                                                            ];
+                                                            return (
+                                                                <div className="flex flex-wrap gap-2 pl-4">
+                                                                    {pairs.map((p) => {
+                                                                        const isPicked = pickedBool === p.val;
+                                                                        const isKey = showKeys && hasKey && q.trueFalseAnswer === p.val;
+                                                                        return (
+                                                                            <span
+                                                                                key={String(p.val)}
+                                                                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border text-[11px] ${
+                                                                                    isPicked
+                                                                                        ? 'border-slate-900 bg-slate-100 font-bold'
+                                                                                        : isKey
+                                                                                        ? 'border-emerald-600 bg-emerald-50'
+                                                                                        : 'border-slate-300 text-slate-500'
+                                                                                }`}
+                                                                            >
+                                                                                <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border border-slate-800 text-[9px]">
+                                                                                    {isPicked ? '✓' : ''}
+                                                                                </span>
+                                                                                <span>{p.label}</span>
+                                                                                {isKey && (
+                                                                                    <span className="text-[9px] font-bold px-1 rounded border border-emerald-700 text-emerald-800 bg-emerald-50">
+                                                                                        Kunci
+                                                                                    </span>
+                                                                                )}
+                                                                            </span>
+                                                                        );
+                                                                    })}
+                                                                    {pickedBool === undefined && (
+                                                                        <span className="text-[10.5px] italic text-slate-500 self-center">
+                                                                            — Peserta tidak menjawab —
+                                                                        </span>
                                                                     )}
                                                                 </div>
                                                             );
@@ -697,8 +785,10 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                                                             </div>
                                                         )}
                                                     </div>
+                                                    </React.Fragment>
                                                 );
-                                            })
+                                                });
+                                            })()
                                         )}
                                     </div>
 

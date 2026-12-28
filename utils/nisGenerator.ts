@@ -1,4 +1,50 @@
 import { Santri, PondokSettings } from '../types';
+import { normalizeAcademicYearLabel } from './academicYear';
+
+const getStartYearFromAcademicYear = (raw?: string): number | null => {
+    if (!raw) return null;
+    const norm = normalizeAcademicYearLabel(raw);
+    const match = norm.match(/^(\d{4})/);
+    if (!match) return null;
+    const parsed = Number(match[1]);
+    return Number.isFinite(parsed) && parsed > 1900 ? parsed : null;
+};
+
+const resolveNisEntryMasehiYear = (santri: Pick<Santri, 'tahunAjaranMasuk' | 'tanggalMasuk'>): number => {
+    const fromTa = getStartYearFromAcademicYear(santri.tahunAjaranMasuk);
+    if (fromTa) return fromTa;
+    if (santri.tanggalMasuk) {
+        const d = new Date(santri.tanggalMasuk);
+        if (!isNaN(d.getTime())) return d.getFullYear();
+    }
+    return new Date().getFullYear();
+};
+
+const resolveNisYears = (settings: PondokSettings, currentSantri: Santri): { masehiYear: number; hijriYear: number } => {
+    const { nisSettings } = settings;
+    const masehiYear = nisSettings.masehiYearSource === 'manual'
+        ? nisSettings.manualMasehiYear
+        : resolveNisEntryMasehiYear(currentSantri);
+
+    let hijriYear: number;
+    if (nisSettings.hijriahYearSource === 'manual') {
+        hijriYear = nisSettings.manualHijriahYear;
+    } else {
+        const normTa = currentSantri.tahunAjaranMasuk
+            ? normalizeAcademicYearLabel(currentSantri.tahunAjaranMasuk)
+            : '';
+        const matchedAy = normTa
+            ? (settings.academicYears || []).find(
+                  (ay) => normalizeAcademicYearLabel(ay.labelMasehi) === normTa
+              )
+            : undefined;
+        hijriYear = matchedAy?.hijriStartYear && matchedAy.hijriStartYear > 1300
+            ? matchedAy.hijriStartYear
+            : Math.round((masehiYear - 622) * 1.0307);
+    }
+
+    return { masehiYear, hijriYear };
+};
 
 export const generateNis = (
     settings: PondokSettings,
@@ -35,8 +81,8 @@ const generateNisCustom = (
     currentSantri: Santri,
     config: any
 ): string => {
-    if (!currentSantri.jenjangId || !currentSantri.tanggalMasuk) {
-        throw new Error('Harap lengkapi Jenjang dan Tanggal Masuk untuk membuat NIS.');
+    if (!currentSantri.jenjangId || (!currentSantri.tanggalMasuk && !currentSantri.tahunAjaranMasuk)) {
+        throw new Error('Harap lengkapi Jenjang dan Tanggal/Tahun Ajaran Masuk untuk membuat NIS.');
     }
     const { nisSettings } = settings;
     const jenjang = settings.jenjang.find(j => j.id === currentSantri.jenjangId);
@@ -48,12 +94,7 @@ const generateNisCustom = (
     const startNumber = config.startNumber !== undefined ? config.startNumber : 1;
     const padding = config.padding !== undefined ? config.padding : 3;
 
-    const masehiYear = nisSettings.masehiYearSource === 'manual'
-        ? nisSettings.manualMasehiYear
-        : new Date(currentSantri.tanggalMasuk).getFullYear();
-    const hijriYear = nisSettings.hijriahYearSource === 'manual'
-        ? nisSettings.manualHijriahYear
-        : Math.round((masehiYear - 622) * 1.0307);
+    const { masehiYear, hijriYear } = resolveNisYears(settings, currentSantri);
     const tm = masehiYear.toString().slice(-2);
     const th = hijriYear.toString().slice(-2);
     
@@ -118,8 +159,8 @@ const generateNisGlobal = (
     currentSantri: Santri,
     config: any
 ): string => {
-    if (!currentSantri.tanggalMasuk || !currentSantri.jenjangId) {
-        throw new Error('Tanggal masuk dan data pendidikan (Jenjang) harus diisi untuk membuat NIS.');
+    if ((!currentSantri.tanggalMasuk && !currentSantri.tahunAjaranMasuk) || !currentSantri.jenjangId) {
+        throw new Error('Tanggal/Tahun Ajaran masuk dan data pendidikan (Jenjang) harus diisi untuk membuat NIS.');
     }
     const { nisSettings } = settings;
     
@@ -135,7 +176,7 @@ const generateNisGlobal = (
         throw new Error('Kode jenjang tidak ditemukan untuk santri ini. Harap periksa Pengaturan.');
     }
 
-    const entryYear = new Date(currentSantri.tanggalMasuk).getFullYear();
+    const entryYear = resolveNisEntryMasehiYear(currentSantri);
     const yearPart = useYearPrefix ? entryYear.toString() : '';
     const jenjangCodePart = (useJenjangCode && jenjang) ? jenjang.kode : '';
     const prefix = yearPart + prefixStr + jenjangCodePart;
@@ -146,7 +187,7 @@ const generateNisGlobal = (
 
         const sJenjangId = s.jenjangId;
         const isSameJenjang = useJenjangCode ? sJenjangId === jenjang?.id : true;
-        const sEntryYear = s.tanggalMasuk ? new Date(s.tanggalMasuk).getFullYear() : 0;
+        const sEntryYear = (s.tahunAjaranMasuk || s.tanggalMasuk) ? resolveNisEntryMasehiYear(s) : 0;
         const isSameYear = useYearPrefix ? sEntryYear === entryYear : true;
         
         return isSameJenjang && isSameYear;

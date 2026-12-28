@@ -3,8 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
     FormattedQuestionText,
+    detectLineDir,
     formatWrittenTestTextToSafeHtml,
+    getFirstLineDir,
+    hasMathFormula,
     hasQuestionFormattingSyntax,
+    sanitizeQuestionImageUrl,
 } from '../components/psb/utils/psbQuestionFormat';
 import {
     buildWrittenTestStandaloneHtml,
@@ -55,9 +59,9 @@ describe('psbQuestionFormat', () => {
         ].join('\n');
 
         const html = formatWrittenTestTextToSafeHtml(input);
-        expect(html).toContain('<blockquote class="wt-fmt-quote">Kutipan <strong>penting</strong></blockquote>');
-        expect(html).toContain('<ul class="wt-fmt-ul"><li>Poin pertama</li><li>Poin kedua</li></ul>');
-        expect(html).toContain('<ol class="wt-fmt-ol"><li>Langkah satu</li><li>Langkah dua</li></ol>');
+        expect(html).toContain('<blockquote class="wt-fmt-quote" dir="ltr">Kutipan <strong>penting</strong></blockquote>');
+        expect(html).toContain('<ul class="wt-fmt-ul" dir="ltr"><li>Poin pertama</li><li>Poin kedua</li></ul>');
+        expect(html).toContain('<ol class="wt-fmt-ol" dir="ltr"><li>Langkah satu</li><li>Langkah dua</li></ol>');
 
         const reactHtml = renderToStaticMarkup(<FormattedQuestionText text={input} />);
         expect(reactHtml).toContain('<blockquote');
@@ -135,5 +139,82 @@ describe('psbQuestionFormat', () => {
             .filter((body) => body.includes('WT_QUESTIONS'));
         expect(inlineScripts.length).toBe(1);
         expect(() => new Function(inlineScripts[0])).not.toThrow();
+        // No math formula in this template -> should not load KaTeX CDN
+        expect(html).not.toContain('cdn.jsdelivr.net/npm/katex');
+    });
+
+    it('keeps Indonesian instruction lines LTR while rendering Arabic passage lines RTL', () => {
+        const mixed = 'Berilah harokat pada teks berikut ini !\nعيد الفطر\nيوم العيد يوم سعيد';
+        expect(detectLineDir('Berilah harokat pada teks berikut ini !')).toBe('ltr');
+        expect(detectLineDir('عيد الفطر')).toBe('rtl');
+        expect(getFirstLineDir(mixed)).toBe('ltr');
+
+        const reactHtml = renderToStaticMarkup(<FormattedQuestionText text={mixed} />);
+        expect(reactHtml).toContain('dir="ltr"');
+        expect(reactHtml).toContain('dir="rtl"');
+        expect(reactHtml).toContain('Berilah harokat pada teks berikut ini !');
+        expect(reactHtml).toContain('عيد الفطر');
+
+        const safeHtml = formatWrittenTestTextToSafeHtml(mixed);
+        expect(safeHtml).toContain('dir="ltr"');
+        expect(safeHtml).toContain('dir="rtl"');
+
+        // Inline Arabic inside an LTR sentence should be isolated
+        const inlineMixed = 'Tuliskan harokat untuk kata كتابٌ berikut!';
+        const inlineReact = renderToStaticMarkup(<FormattedQuestionText text={inlineMixed} inline />);
+        expect(inlineReact).toContain('unicode-bidi:isolate');
+        expect(inlineReact).toContain('كتابٌ');
+    });
+
+    it('renders highlight, superscript, subscript, and KaTeX math safely', () => {
+        const input = 'Hasil ==penting==: H~2~O dan $x^2 + 1$ serta:\n$$\\frac{a}{b}$$';
+        expect(hasMathFormula(input)).toBe(true);
+        expect(hasMathFormula('Harga Rp 5.000 dan $10')).toBe(false);
+
+        const safeHtml = formatWrittenTestTextToSafeHtml(input);
+        expect(safeHtml).toContain('<mark class="wt-fmt-mark">penting</mark>');
+        expect(safeHtml).toContain('<sub>2</sub>');
+        expect(safeHtml).toContain('katex');
+
+        const reactHtml = renderToStaticMarkup(<FormattedQuestionText text={input} />);
+        expect(reactHtml).toContain('<mark');
+        expect(reactHtml).toContain('>2</sub>');
+        expect(reactHtml).toContain('katex');
+
+        // Standalone HTML loads KaTeX CDN only when math syntax is present
+        const mathTpl = createDefaultWrittenTestTemplate('j1', 1);
+        mathTpl.tahunAjaranAktif = '2026/2027';
+        mathTpl.questions = [
+            {
+                id: 'q_math',
+                type: 'multiple_choice',
+                points: 10,
+                prompt: 'Nilai dari $\\frac{1}{2} + \\frac{1}{2}$ adalah...',
+                options: ['$1$', '$2$'],
+                correctOptionIndex: 0,
+            },
+        ];
+        const mathHtml = buildWrittenTestStandaloneHtml({
+            template: mathTpl,
+            config: mockConfig,
+            settings: mockSettings,
+        });
+        expect(mathHtml).toContain('cdn.jsdelivr.net/npm/katex');
+        expect(mathHtml).toContain('hydrateDeferredMath');
+        const mathScript = [...mathHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
+            .map((m) => m[1])
+            .find((body) => body.includes('WT_QUESTIONS'));
+        expect(mathScript).toBeDefined();
+        expect(() => new Function(mathScript!)).not.toThrow();
+    });
+
+    it('sanitizes question image URLs strictly', () => {
+        expect(sanitizeQuestionImageUrl('https://example.com/gambar.png')).toBe('https://example.com/gambar.png');
+        expect(sanitizeQuestionImageUrl('http://example.com/a.jpg')).toBe('http://example.com/a.jpg');
+        expect(sanitizeQuestionImageUrl('data:image/png;base64,iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+        expect(sanitizeQuestionImageUrl('javascript:alert(1)')).toBe('');
+        expect(sanitizeQuestionImageUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBe('');
+        expect(sanitizeQuestionImageUrl('data:text/html;base64,PHNjcmlwdD4=')).toBe('');
+        expect(sanitizeQuestionImageUrl('')).toBe('');
     });
 });

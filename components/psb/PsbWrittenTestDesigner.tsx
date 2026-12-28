@@ -18,12 +18,16 @@ import {
     containsArabicText,
     createDefaultWrittenTestTemplate,
     getAutoTextDir,
+    getNormalizedMultipleSelectKeys,
     hasValidMultipleChoiceKey,
+    hasValidMultipleSelectKey,
+    hasValidTrueFalseKey,
 } from './utils/psbWrittenTestUtils';
 import { PsbWrittenTestPrintModal } from './modals/PsbWrittenTestPrintModal';
 import { PsbWrittenTestPointsModal } from './modals/PsbWrittenTestPointsModal';
 import { PsbSmartInputModal } from './modals/PsbSmartInputModal';
 import { QuestionTextEditor } from './common/QuestionTextEditor';
+import { FormattedQuestionText, getFirstLineDir, sanitizeQuestionImageUrl } from './utils/psbQuestionFormat';
 
 const DESIGN_STYLES: { id: PsbDesignStyle; label: string; swatch: string; desc: string }[] = [
     { id: 'classic', label: 'Classic', swatch: 'bg-[#1B4D3E] border-[#D4AF37]', desc: 'Klasik islami hijau-emas' },
@@ -99,6 +103,8 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
     const [isPrintOpen, setIsPrintOpen] = useState(false);
     const [isPointsModalOpen, setIsPointsModalOpen] = useState(false);
     const [isSmartInputOpen, setIsSmartInputOpen] = useState(false);
+    const [showLivePreview, setShowLivePreview] = useState(false);
+    const [expandedMetaIds, setExpandedMetaIds] = useState<Record<string, boolean>>({});
     const [isSaving, setIsSaving] = useState(false);
 
     const providerMeta = getPsbCloudProviderMeta(config.backendProvider);
@@ -203,6 +209,23 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                 options: ['', '', '', ''],
                 correctOptionIndex: 0,
             };
+        } else if (type === 'multiple_select') {
+            q = {
+                id: baseId,
+                type: 'multiple_select',
+                prompt: '',
+                points: 15,
+                options: ['', '', '', ''],
+                correctOptionIndices: [0, 1],
+            };
+        } else if (type === 'true_false') {
+            q = {
+                id: baseId,
+                type: 'true_false',
+                prompt: '',
+                points: 5,
+                trueFalseAnswer: true,
+            };
         } else if (type === 'matching') {
             q = {
                 id: baseId,
@@ -221,9 +244,57 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                 prompt: '',
                 points: 20,
                 essayKeyNote: '',
+                essayLines: 4,
             };
         }
         updateActive({ questions: [...activeTemplate.questions, q] });
+    };
+
+    const duplicateQuestion = (index: number) => {
+        if (!activeTemplate) return;
+        const src = activeTemplate.questions[index];
+        if (!src) return;
+        const copy: PsbWrittenTestQuestion = {
+            ...src,
+            id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            options: src.options ? [...src.options] : undefined,
+            correctOptionIndices: src.correctOptionIndices ? [...src.correctOptionIndices] : undefined,
+            matchingPairs: src.matchingPairs
+                ? src.matchingPairs.map((p) => ({ ...p, id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}` }))
+                : undefined,
+        };
+        const arr = [...activeTemplate.questions];
+        arr.splice(index + 1, 0, copy);
+        updateActive({ questions: arr });
+        showToast('Soal diduplikasi.', 'success');
+    };
+
+    const handleUploadQuestionImage = (qid: string, file?: File | null) => {
+        if (!file) return;
+        if (!file.type.startsWith('image/')) {
+            showToast('Pilih file gambar (PNG, JPG, atau WebP).', 'error');
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+                const maxW = 960;
+                const scale = img.width > maxW ? maxW / img.width : 1;
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                updateQuestion(qid, { imageDataUrl: dataUrl });
+                showToast('Gambar soal berhasil ditambahkan & dikompres otomatis.', 'success');
+            };
+            img.onerror = () => showToast('Gagal membaca file gambar.', 'error');
+            img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
     };
 
     const updateQuestion = (qid: string, patch: Partial<PsbWrittenTestQuestion>) => {
@@ -493,6 +564,23 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                             />
                             Acak urutan pilihan ganda / pasangan kiri
                         </label>
+                        <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Tata Letak Kolom Pilihan Ganda
+                            </label>
+                            <select
+                                value={String(activeTemplate.optionsColumns || 'auto')}
+                                onChange={(e) => {
+                                    const v = e.target.value;
+                                    updateActive({ optionsColumns: v === '1' ? 1 : v === '2' ? 2 : 'auto' });
+                                }}
+                                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold"
+                            >
+                                <option value="auto">Otomatis (2 kolom bila jawaban singkat)</option>
+                                <option value="1">1 Kolom (Ke bawah)</option>
+                                <option value="2">2 Kolom (Hemat kertas)</option>
+                            </select>
+                        </div>
                     </div>
 
                     {/* Optional Online Schedule Window & Anti-Leave */}
@@ -675,11 +763,24 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                 </button>
                             )}
                         </div>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setShowLivePreview((p) => !p)}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border transition ${
+                                    showLivePreview
+                                        ? 'bg-teal-700 border-teal-700 text-white shadow-2xs'
+                                        : 'bg-teal-50 border-teal-200 text-teal-800 hover:bg-teal-100'
+                                }`}
+                                title="Tampilkan pratinjau langsung seluruh soal (seperti hasil cetak & rumus)"
+                            >
+                                <i className={`bi ${showLivePreview ? 'bi-layout-split' : 'bi-eye-fill'}`}></i>
+                                {showLivePreview ? 'Mode Edit' : 'Live Preview'}
+                            </button>
                             <button
                                 type="button"
                                 onClick={() => setIsSmartInputOpen(true)}
-                                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 shadow-2xs"
+                                className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 shadow-2xs"
                                 title="Tempel soal dari Word atau teks biasa dan deteksi jenis soal otomatis"
                             >
                                 <i className="bi bi-magic"></i> Smart Input
@@ -687,35 +788,166 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                             <button
                                 type="button"
                                 onClick={() => addQuestion('multiple_choice')}
-                                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1"
+                                className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1"
                             >
-                                <i className="bi bi-plus-circle"></i> Pilihan Ganda
+                                <i className="bi bi-plus-circle"></i> PG
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => addQuestion('multiple_select')}
+                                className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1"
+                                title="Pilihan Ganda Kompleks (lebih dari satu jawaban benar)"
+                            >
+                                <i className="bi bi-ui-checks"></i> PG Kompleks
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => addQuestion('true_false')}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1"
+                            >
+                                <i className="bi bi-toggle-on"></i> B / S
                             </button>
                             <button
                                 type="button"
                                 onClick={() => addQuestion('matching')}
-                                className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1"
+                                className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1"
                             >
-                                <i className="bi bi-plus-circle"></i> Menjodohkan
+                                <i className="bi bi-plus-circle"></i> Jodoh
                             </button>
                             <button
                                 type="button"
                                 onClick={() => addQuestion('essay')}
-                                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1"
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1"
                             >
                                 <i className="bi bi-plus-circle"></i> Isian
                             </button>
                         </div>
                     </div>
 
+                    {showLivePreview && activeTemplate.questions.length > 0 && (
+                        <div className="bg-white rounded-2xl border-2 border-teal-200 p-5 shadow-sm space-y-4">
+                            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                                <div className="text-xs font-extrabold uppercase tracking-wide text-teal-800 flex items-center gap-1.5">
+                                    <i className="bi bi-file-earmark-richtext"></i>
+                                    Pratinjau Langsung Soal ({activeTemplate.questions.length} Soal · {totalPoints} Poin)
+                                </div>
+                                <span className="text-[10.5px] text-slate-500">Arab RTL · Rumus KaTeX · Stimulus · Gambar</span>
+                            </div>
+                            {(() => {
+                                let lastSec = '';
+                                return activeTemplate.questions.map((q, i) => {
+                                    const sec = q.section?.trim() || '';
+                                    const showSec = Boolean(sec && sec !== lastSec);
+                                    if (sec) lastSec = sec;
+                                    const safeImg = sanitizeQuestionImageUrl(q.imageDataUrl);
+                                    const opts = q.options || [];
+                                    const twoCol =
+                                        activeTemplate.optionsColumns === 2 ||
+                                        ((activeTemplate.optionsColumns || 'auto') === 'auto' &&
+                                            opts.length >= 4 &&
+                                            opts.every((o) => o.length <= 36 && !o.includes('\n')));
+                                    return (
+                                        <React.Fragment key={`pv_${q.id}`}>
+                                            {showSec && (
+                                                <div
+                                                    dir={getAutoTextDir(sec)}
+                                                    className={`pt-2 pb-1 border-b-2 border-slate-800 text-xs font-black uppercase text-slate-900 ${
+                                                        containsArabicText(sec) ? 'font-serif text-sm' : ''
+                                                    } ${getAutoTextDir(sec) === 'rtl' ? 'text-right' : 'text-left'}`}
+                                                >
+                                                    <FormattedQuestionText text={sec} inline dir={getAutoTextDir(sec)} />
+                                                </div>
+                                            )}
+                                            <div className="border-b border-dashed border-slate-200 pb-3 last:border-b-0 space-y-2 text-xs text-slate-900">
+                                                <div dir={getFirstLineDir(q.prompt)} className="flex items-start gap-2">
+                                                    <span className="font-extrabold shrink-0">{i + 1}.</span>
+                                                    <div className="flex-1 min-w-0 space-y-1.5">
+                                                        {q.stimulus?.trim() && (
+                                                            <div className="p-2 rounded-lg border border-slate-300 bg-slate-50 text-[11px]">
+                                                                <FormattedQuestionText text={q.stimulus} />
+                                                            </div>
+                                                        )}
+                                                        {safeImg && (
+                                                            <figure className="text-center">
+                                                                <img src={safeImg} alt={`Gambar ${i + 1}`} className="max-h-48 mx-auto rounded border border-slate-200 object-contain" referrerPolicy="no-referrer" />
+                                                                {q.imageCaption?.trim() && <figcaption className="text-[10px] text-slate-500 italic">{q.imageCaption.trim()}</figcaption>}
+                                                            </figure>
+                                                        )}
+                                                        <FormattedQuestionText text={q.prompt || '(Pertanyaan belum diisi)'} className="font-semibold text-[13px]" />
+                                                    </div>
+                                                    <span dir="ltr" className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 shrink-0">
+                                                        {q.points} poin
+                                                    </span>
+                                                </div>
+                                                {(q.type === 'multiple_choice' || q.type === 'multiple_select') && (
+                                                    <div className={`pl-5 ${twoCol ? 'grid grid-cols-1 sm:grid-cols-2 gap-1.5' : 'space-y-1'}`}>
+                                                        {opts.map((opt, oi) => {
+                                                            const isKey =
+                                                                q.type === 'multiple_choice'
+                                                                    ? hasValidMultipleChoiceKey(q) && q.correctOptionIndex === oi
+                                                                    : getNormalizedMultipleSelectKeys(q).includes(oi);
+                                                            return (
+                                                                <div key={oi} className={`flex items-start gap-1.5 px-2 py-0.5 rounded ${isKey ? 'bg-emerald-50 border border-emerald-300 font-semibold' : ''}`}>
+                                                                    <span className={`font-bold shrink-0 ${q.type === 'multiple_select' ? 'text-[10px] border border-slate-600 px-1 rounded-sm' : ''}`}>
+                                                                        {String.fromCharCode(65 + oi)}.
+                                                                    </span>
+                                                                    <FormattedQuestionText text={opt || '-'} inline dir={getAutoTextDir(opt)} />
+                                                                    {isKey && <i className="bi bi-check-lg text-emerald-700 ml-auto shrink-0"></i>}
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                                {q.type === 'true_false' && (
+                                                    <div className="pl-5 flex gap-2">
+                                                        {[true, false].map((v) => {
+                                                            const isKey = hasValidTrueFalseKey(q) && q.trueFalseAnswer === v;
+                                                            return (
+                                                                <span key={String(v)} className={`px-3 py-0.5 rounded-full border text-[11px] font-bold ${isKey ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'border-slate-300 text-slate-500'}`}>
+                                                                    {v ? 'Benar' : 'Salah'} {isKey && '✓'}
+                                                                </span>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                                {q.type === 'matching' && (
+                                                    <div className="pl-5 space-y-1">
+                                                        {(q.matchingPairs || []).map((p) => (
+                                                            <div key={p.id} className="flex items-center gap-2 text-[11px]">
+                                                                <FormattedQuestionText text={p.left || '-'} inline />
+                                                                <i className="bi bi-arrow-left-right text-purple-500"></i>
+                                                                <FormattedQuestionText text={p.right || '-'} inline className="font-semibold text-emerald-800" />
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                                {q.type === 'essay' && (
+                                                    <div className="pl-5 space-y-1.5">
+                                                        {Array.from({ length: Math.min(4, Math.max(2, q.essayLines || 3)) }).map((_, li) => (
+                                                            <div key={li} className="border-b border-dotted border-slate-300 h-3"></div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </React.Fragment>
+                                    );
+                                });
+                            })()}
+                        </div>
+                    )}
+
                     {activeTemplate.questions.length === 0 ? (
                         <div className="bg-white rounded-2xl border-2 border-dashed border-slate-200 p-10 text-center space-y-2">
                             <i className="bi bi-journal-plus text-4xl text-slate-300"></i>
                             <div className="font-bold text-slate-700 text-sm">Belum Ada Soal</div>
-                            <p className="text-xs text-slate-500">Klik tombol <strong>Pilihan Ganda</strong>, <strong>Menjodohkan</strong>, atau <strong>Isian</strong> di atas untuk mulai menyusun soal.</p>
+                            <p className="text-xs text-slate-500">Klik tombol <strong>PG</strong>, <strong>PG Kompleks</strong>, <strong>B / S</strong>, <strong>Jodoh</strong>, atau <strong>Isian</strong> di atas untuk mulai menyusun soal.</p>
                         </div>
-                    ) : (
-                        activeTemplate.questions.map((q, idx) => (
+                    ) : !showLivePreview ? (
+                        activeTemplate.questions.map((q, idx) => {
+                            const hasExtraData = Boolean(q.section?.trim() || q.stimulus?.trim() || q.imageDataUrl);
+                            const isMetaOpen = Boolean(expandedMetaIds[q.id] ?? hasExtraData);
+                            const safeImg = sanitizeQuestionImageUrl(q.imageDataUrl);
+                            return (
                             <div key={q.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
                                     <div className="flex items-center gap-2">
@@ -725,14 +957,44 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                         <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
                                             q.type === 'multiple_choice'
                                                 ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                                : q.type === 'multiple_select'
+                                                ? 'bg-sky-50 text-sky-700 border border-sky-200'
+                                                : q.type === 'true_false'
+                                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                                 : q.type === 'matching'
                                                 ? 'bg-purple-50 text-purple-700 border border-purple-200'
                                                 : 'bg-amber-50 text-amber-700 border border-amber-200'
                                         }`}>
-                                            {q.type === 'multiple_choice' ? 'Pilihan Ganda (Auto)' : q.type === 'matching' ? 'Menjodohkan (Auto)' : 'Isian (Manual)'}
+                                            {q.type === 'multiple_choice'
+                                                ? 'Pilihan Ganda (Auto)'
+                                                : q.type === 'multiple_select'
+                                                ? 'PG Kompleks (Auto)'
+                                                : q.type === 'true_false'
+                                                ? 'Benar / Salah (Auto)'
+                                                : q.type === 'matching'
+                                                ? 'Menjodohkan (Auto)'
+                                                : 'Isian (Manual)'}
                                         </span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setExpandedMetaIds((prev) => ({
+                                                    ...prev,
+                                                    [q.id]: !isMetaOpen,
+                                                }))
+                                            }
+                                            className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition ${
+                                                isMetaOpen || hasExtraData
+                                                    ? 'bg-teal-50 border-teal-300 text-teal-800'
+                                                    : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
+                                            }`}
+                                            title="Tambah Bagian, Teks Bacaan (Stimulus), atau Gambar Soal"
+                                        >
+                                            <i className="bi bi-card-image"></i>
+                                            Bagian / Bacaan / Gambar
+                                        </button>
                                     </div>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex items-center gap-1.5">
                                         <label className="flex items-center gap-1 text-xs font-semibold text-slate-600">
                                             Poin:
                                             <input
@@ -743,6 +1005,9 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                                 className="w-16 border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-center"
                                             />
                                         </label>
+                                        <button type="button" onClick={() => duplicateQuestion(idx)} className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50" title="Duplikat soal">
+                                            <i className="bi bi-copy text-xs"></i>
+                                        </button>
                                         <button type="button" onClick={() => moveQuestion(idx, -1)} disabled={idx === 0} className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30" title="Naik">
                                             <i className="bi bi-arrow-up text-xs"></i>
                                         </button>
@@ -755,14 +1020,219 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                     </div>
                                 </div>
 
+                                {isMetaOpen && (
+                                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                                        <div>
+                                            <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                                                Bagian / Judul Kelompok Soal (Opsional)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                dir="auto"
+                                                value={q.section || ''}
+                                                onChange={(e) => updateQuestion(q.id, { section: e.target.value })}
+                                                placeholder="Contoh: Bagian A: Pilihan Ganda atau ثانياً: النواسخ"
+                                                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                                            />
+                                        </div>
+                                        <QuestionTextEditor
+                                            label="Teks Bacaan / Stimulus / Ayat Pengantar (Opsional)"
+                                            rows={2}
+                                            variant="teal"
+                                            value={q.stimulus || ''}
+                                            onChange={(next) => updateQuestion(q.id, { stimulus: next })}
+                                            placeholder="Tempel teks bacaan, kutipan kitab, ayat, atau pengantar soal..."
+                                        />
+                                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr] gap-2">
+                                            <div>
+                                                <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                                                    Gambar Soal (Upload Otomatis Kompres / URL HTTPS)
+                                                </label>
+                                                <div className="flex items-center gap-1.5">
+                                                    <label className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer shrink-0 flex items-center gap-1">
+                                                        <i className="bi bi-upload"></i> Pilih File
+                                                        <input
+                                                            type="file"
+                                                            accept="image/*"
+                                                            className="hidden"
+                                                            onChange={(e) => {
+                                                                handleUploadQuestionImage(q.id, e.target.files?.[0]);
+                                                                e.target.value = '';
+                                                            }}
+                                                        />
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={q.imageDataUrl?.startsWith('data:') ? '' : q.imageDataUrl || ''}
+                                                        onChange={(e) => updateQuestion(q.id, { imageDataUrl: e.target.value })}
+                                                        placeholder="atau tempel https://..."
+                                                        className="flex-1 min-w-0 border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] bg-white"
+                                                    />
+                                                    {q.imageDataUrl && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => updateQuestion(q.id, { imageDataUrl: '', imageCaption: '' })}
+                                                            className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                                                            title="Hapus gambar"
+                                                        >
+                                                            <i className="bi bi-x-lg text-[10px]"></i>
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                                                    Keterangan Gambar (Opsional)
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={q.imageCaption || ''}
+                                                    onChange={(e) => updateQuestion(q.id, { imageCaption: e.target.value })}
+                                                    placeholder="Contoh: Gambar 1. Diagram segitiga"
+                                                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] bg-white"
+                                                />
+                                            </div>
+                                        </div>
+                                        {safeImg && (
+                                            <div className="pt-1">
+                                                <img src={safeImg} alt="Pratinjau gambar soal" className="max-h-32 rounded-lg border border-slate-200 object-contain bg-white" referrerPolicy="no-referrer" />
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
                                 <QuestionTextEditor
-                                    label="Pertanyaan (otomatis RTL bila berisi huruf Arab)"
+                                    label="Pertanyaan (otomatis RTL per baris & dukung rumus LaTeX $...$)"
                                     rows={2}
                                     value={q.prompt}
                                     onChange={(next) => updateQuestion(q.id, { prompt: next })}
                                     placeholder="Tulis pertanyaan di sini..."
                                     showHint
                                 />
+
+                                {q.type === 'multiple_select' && (() => {
+                                    const keys = getNormalizedMultipleSelectKeys(q);
+                                    const hasKey = hasValidMultipleSelectKey(q);
+                                    return (
+                                        <div className="space-y-2">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="text-[11px] font-bold text-slate-500">
+                                                    Pilihan PG Kompleks (centang semua jawaban benar · dukung <code>**tebal**</code>, <code>$rumus$</code>):
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => updateQuestion(q.id, { correctOptionIndices: hasKey ? [] : [0] })}
+                                                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 ${
+                                                        !hasKey
+                                                            ? 'bg-amber-100 border-amber-400 text-amber-900'
+                                                            : 'bg-white border-slate-300 text-slate-600 hover:border-amber-400 hover:text-amber-800'
+                                                    }`}
+                                                >
+                                                    <i className={`bi ${!hasKey ? 'bi-check-square-fill' : 'bi-square'}`}></i>
+                                                    Tanpa Kunci (Manual)
+                                                </button>
+                                            </div>
+                                            {(q.options || []).map((opt, optIdx) => {
+                                                const isKeyOpt = keys.includes(optIdx);
+                                                return (
+                                                    <div key={optIdx} className="flex items-center gap-2">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isKeyOpt}
+                                                            onChange={(e) => {
+                                                                const nextSet = new Set(keys);
+                                                                if (e.target.checked) nextSet.add(optIdx);
+                                                                else nextSet.delete(optIdx);
+                                                                updateQuestion(q.id, { correctOptionIndices: Array.from(nextSet).sort((a, b) => a - b) });
+                                                            }}
+                                                            className="accent-emerald-600 w-4 h-4 shrink-0"
+                                                            title="Tandai sebagai salah satu jawaban benar"
+                                                        />
+                                                        <input
+                                                            type="text"
+                                                            dir="auto"
+                                                            value={opt}
+                                                            onChange={(e) => {
+                                                                const nextOpts = [...(q.options || [])];
+                                                                nextOpts[optIdx] = e.target.value;
+                                                                updateQuestion(q.id, { options: nextOpts });
+                                                            }}
+                                                            placeholder={`Pilihan ${String.fromCharCode(65 + optIdx)}`}
+                                                            className={`flex-1 border rounded-lg px-3 py-1.5 ${
+                                                                containsArabicText(opt) ? 'font-serif text-sm leading-loose' : 'text-xs'
+                                                            } ${getAutoTextDir(opt) === 'rtl' ? 'text-right' : ''} ${
+                                                                isKeyOpt ? 'border-emerald-400 bg-emerald-50/50 font-semibold' : 'border-slate-300'
+                                                            }`}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            disabled={(q.options || []).length <= 2}
+                                                            onClick={() => {
+                                                                const nextOpts = (q.options || []).filter((_, i) => i !== optIdx);
+                                                                const nextKeys = keys
+                                                                    .filter((k) => k !== optIdx)
+                                                                    .map((k) => (k > optIdx ? k - 1 : k));
+                                                                updateQuestion(q.id, { options: nextOpts, correctOptionIndices: nextKeys });
+                                                            }}
+                                                            className="p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30"
+                                                        >
+                                                            <i className="bi bi-x-lg text-xs"></i>
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                            <button
+                                                type="button"
+                                                onClick={() => updateQuestion(q.id, { options: [...(q.options || []), ''] })}
+                                                className="text-xs font-bold text-sky-600 hover:underline flex items-center gap-1"
+                                            >
+                                                <i className="bi bi-plus"></i> Tambah Pilihan
+                                            </button>
+                                        </div>
+                                    );
+                                })()}
+
+                                {q.type === 'true_false' && (() => {
+                                    const hasKey = hasValidTrueFalseKey(q);
+                                    return (
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-[11px] font-bold text-slate-500 mr-1">Kunci Jawaban:</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => updateQuestion(q.id, { trueFalseAnswer: true })}
+                                                className={`px-3 py-1.5 rounded-lg border text-xs font-bold ${
+                                                    hasKey && q.trueFalseAnswer === true
+                                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                                        : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                                                }`}
+                                            >
+                                                ✓ Benar (صحيح)
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => updateQuestion(q.id, { trueFalseAnswer: false })}
+                                                className={`px-3 py-1.5 rounded-lg border text-xs font-bold ${
+                                                    hasKey && q.trueFalseAnswer === false
+                                                        ? 'bg-rose-600 text-white border-rose-600'
+                                                        : 'bg-white text-slate-700 border-slate-300 hover:bg-rose-50'
+                                                }`}
+                                            >
+                                                ✗ Salah (خطأ)
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => updateQuestion(q.id, { trueFalseAnswer: undefined })}
+                                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold ${
+                                                    !hasKey
+                                                        ? 'bg-amber-100 border-amber-400 text-amber-900'
+                                                        : 'bg-white border-slate-300 text-slate-600 hover:bg-amber-50'
+                                                }`}
+                                            >
+                                                Tanpa Kunci (Manual)
+                                            </button>
+                                        </div>
+                                    );
+                                })()}
 
                                 {q.type === 'multiple_choice' && (() => {
                                     const hasMcKey = hasValidMultipleChoiceKey(q);
@@ -917,18 +1387,38 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                 )}
 
                                 {q.type === 'essay' && (
-                                    <QuestionTextEditor
-                                        label="Panduan / Kunci Koreksi Isian (Khusus Admin)"
-                                        rows={2}
-                                        variant="amber"
-                                        value={q.essayKeyNote || ''}
-                                        onChange={(next) => updateQuestion(q.id, { essayKeyNote: next })}
-                                        placeholder="Catatan jawaban ideal atau pedoman penilaian untuk memudahkan koreksi manual..."
-                                    />
+                                    <div className="space-y-2">
+                                        <QuestionTextEditor
+                                            label="Panduan / Kunci Koreksi Isian (Khusus Admin)"
+                                            rows={2}
+                                            variant="amber"
+                                            value={q.essayKeyNote || ''}
+                                            onChange={(next) => updateQuestion(q.id, { essayKeyNote: next })}
+                                            placeholder="Catatan jawaban ideal atau pedoman penilaian untuk memudahkan koreksi manual..."
+                                        />
+                                        <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600">
+                                            Baris jawab cetak khusus soal ini:
+                                            <input
+                                                type="number"
+                                                min={2}
+                                                max={15}
+                                                value={q.essayLines ?? ''}
+                                                placeholder="Default"
+                                                onChange={(e) => {
+                                                    const raw = e.target.value.trim();
+                                                    updateQuestion(q.id, {
+                                                        essayLines: raw ? Math.min(15, Math.max(2, Number(raw) || 4)) : undefined,
+                                                    });
+                                                }}
+                                                className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-[11px]"
+                                            />
+                                        </label>
+                                    </div>
                                 )}
                             </div>
-                        ))
-                    )}
+                            );
+                        })
+                    ) : null}
                 </div>
             </div>
 

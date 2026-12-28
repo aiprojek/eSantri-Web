@@ -43,6 +43,7 @@ interface SantriFilterBarProps<TFilters extends SantriFilterState> {
 const DEFAULT_STATUS_OPTIONS: SantriFilterOption[] = [
     { value: '', label: 'Semua Status' },
     { value: 'Aktif', label: 'Aktif' },
+    { value: 'Diterima', label: 'Diterima (Daftar Tunggu)' },
     { value: 'Hiatus', label: 'Hiatus' },
     { value: 'Lulus', label: 'Lulus' },
     { value: 'Keluar/Pindah', label: 'Keluar/Pindah' },

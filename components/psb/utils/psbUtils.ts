@@ -1159,6 +1159,54 @@ _Panitia Penerimaan Santri Baru (PSB)_
 di kirim dari eSantri Web by AI Projek | aiprojek01.my.id`;
 };
 
+export const ACCEPTANCE_WA_PLACEHOLDERS = [
+    '{namaPonpes}',
+    '{namaPonpesUpper}',
+    '{tahunAjaran}',
+    '{noReg}',
+    '{namaLengkap}',
+    '{jenjang}',
+    '{jalur}',
+    '{namaWali}',
+    '{statusPenempatan}',
+    '{nominalDaftarUlang}',
+    '{batasWaktu}',
+    '{rekeningPembayaran}',
+    '{catatan}',
+    '{catatanBlock}',
+    '{kontakPonpes}',
+] as const;
+
+export const DEFAULT_PSB_ACCEPTANCE_WA_TEMPLATE = `*PENGUMUMAN HASIL SELEKSI PENERIMAAN SANTRI BARU*
+*{namaPonpesUpper}*
+Tahun Ajaran {tahunAjaran}
+
+Assalamu'alaikum Warahmatullahi Wabarakatuh,
+Yth. Bapak/Ibu Wali dari:
+*{namaLengkap}*
+
+Alhamdulillah, bersyukur kepada Allah SWT, kami menginformasikan bahwa ananda dinyatakan:
+
+🎉 *LULUS SELEKSI / DITERIMA* 🎉
+Sebagai Santri Baru di *{namaPonpes}*
+• No. Registrasi: *{noReg}*
+• Jenjang: *{jenjang}*
+• Jalur: *{jalur}*
+• Tahun Ajaran Masuk: *{tahunAjaran}*
+• Status Penempatan: *{statusPenempatan}*
+
+📝 *Informasi Daftar Ulang & Administrasi:*
+• Biaya Daftar Ulang / Pangkal: *{nominalDaftarUlang}*
+• Batas Waktu Daftar Ulang: *{batasWaktu}*
+• Rekening / Pembayaran: *{rekeningPembayaran}*
+
+{catatanBlock}Silakan mengonfirmasi pembayaran dan berkas administrasi daftar ulang ke panitia PSB. Kami menyambut kehadiran ananda dengan hangat di keluarga besar pesantren.
+
+Wassalamu'alaikum Warahmatullahi Wabarakatuh.
+_Panitia Penerimaan Santri Baru (PSB)_
+*{namaPonpes}*
+{kontakPonpes}`;
+
 export const generatePsbAcceptanceMessage = (
     pendaftar: Pendaftar,
     settings: PondokSettings,
@@ -1167,43 +1215,82 @@ export const generatePsbAcceptanceMessage = (
         batasWaktu?: string;
         rekeningPembayaran?: string;
         catatan?: string;
+        tahunAjaran?: string;
+        statusPenempatan?: string;
+        customTemplate?: string;
     }
 ): string => {
     const jenjang = settings.jenjang.find(j => j.id === pendaftar.jenjangId)?.nama || '-';
     const noReg = getPsbRegistrationNumber(pendaftar, jenjang);
-    const nominalStr = options?.nominalDaftarUlang 
+    const namaPonpes = settings.namaPonpes || 'Pondok Pesantren';
+    const tahunAjaran = String(
+        options?.tahunAjaran ||
+            pendaftar.tahunAjaran ||
+            settings.psbConfig?.tahunAjaranAktif ||
+            new Date().getFullYear()
+    );
+    const jalur = pendaftar.jalurPendaftaran || 'Reguler';
+    const namaWali = pendaftar.namaWali || pendaftar.namaAyah || pendaftar.namaIbu || '-';
+    const nominalStr = options?.nominalDaftarUlang
         ? `Rp ${options.nominalDaftarUlang.toLocaleString('id-ID')}`
         : '-';
     const batasStr = options?.batasWaktu
-        ? new Date(options.batasWaktu).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+        ? (() => {
+              const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(options.batasWaktu));
+              const parsed = isoMatch
+                  ? new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]))
+                  : new Date(options.batasWaktu);
+              if (Number.isNaN(parsed.getTime())) return options.batasWaktu;
+              return parsed.toLocaleDateString('id-ID', {
+                  weekday: 'long',
+                  day: 'numeric',
+                  month: 'long',
+                  year: 'numeric',
+              });
+          })()
         : '14 Hari Kerja setelah pengumuman';
+    const rekeningStr = (options?.rekeningPembayaran || '').trim() || 'Hubungi Bendahara / Posko PSB';
+    const statusPenempatan =
+        (options?.statusPenempatan || '').trim() || `Daftar Tunggu Santri Baru TA ${tahunAjaran}`;
+    const catatanClean = (options?.catatan || '').trim();
+    const catatanBlock = catatanClean ? `_Catatan Khusus:_ ${catatanClean}\n\n` : '';
+    const kontakPonpes = settings.telepon ? `📞 Kontak: ${settings.telepon}` : '';
 
-    return `*PENGUMUMAN HASIL SELEKSI PENERIMAAN SANTRI BARU*
-*${settings.namaPonpes?.toUpperCase()}*
-Tahun Ajaran ${settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()}
+    const rawTemplate =
+        typeof options?.customTemplate === 'string' && options.customTemplate.trim().length > 0
+            ? options.customTemplate
+            : typeof settings.psbConfig?.acceptanceWaTemplateDefault === 'string' &&
+                settings.psbConfig.acceptanceWaTemplateDefault.trim().length > 0
+              ? settings.psbConfig.acceptanceWaTemplateDefault
+              : DEFAULT_PSB_ACCEPTANCE_WA_TEMPLATE;
 
-Assalamu'alaikum Warahmatullahi Wabarakatuh,
-Yth. Bapak/Ibu Wali dari:
-*${pendaftar.namaLengkap}*
+    const cleanBody = stripPsbWaFooter(rawTemplate);
+    const vars: Record<string, string> = {
+        namaPonpes,
+        namaPonpesUpper: namaPonpes.toUpperCase(),
+        tahunAjaran,
+        noReg,
+        namaLengkap: pendaftar.namaLengkap || '-',
+        jenjang,
+        jalur,
+        namaWali,
+        statusPenempatan,
+        nominalDaftarUlang: nominalStr,
+        batasWaktu: batasStr,
+        rekeningPembayaran: rekeningStr,
+        catatan: catatanClean,
+        catatanBlock,
+        kontakPonpes,
+    };
 
-Alhamdulillah, bersyukur kepada Allah SWT, kami menginformasikan bahwa ananda dinyatakan:
+    const rendered = cleanBody
+        .replace(/\{(\w+)\}/g, (match, key) =>
+            Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
+        )
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
 
-🎉 *LULUS SELEKSI / DITERIMA* 🎉
-Sebagai Santri Baru di *${settings.namaPonpes}*
-• No. Registrasi: *${noReg}*
-• Jenjang: *${jenjang}*
-• Jalur: *${pendaftar.jalurPendaftaran || 'Reguler'}*
-
-📝 *Informasi Daftar Ulang & Administrasi:*
-• Biaya Daftar Ulang / Pangkal: *${nominalStr}*
-• Batas Waktu Daftar Ulang: *${batasStr}*
-${options?.rekeningPembayaran ? `• Rekening Tujuan: *${options.rekeningPembayaran}*\n` : ''}
-${options?.catatan ? `_Catatan Khusus:_ ${options.catatan}\n\n` : ''}Silakan mengonfirmasi pembayaran dan berkas administrasi daftar ulang ke panitia PSB. Kami menyambut kehadiran ananda dengan hangat di keluarga besar pesantren.
-
-Wassalamu'alaikum Warahmatullahi Wabarakatuh.
-_Panitia Penerimaan Santri Baru (PSB)_
-*${settings.namaPonpes}*
-${settings.telepon ? `📞 Kontak: ${settings.telepon}` : ''}`;
+    return appendPsbWaFooter(rendered);
 };
 
 export interface PsbFieldGroupDef {

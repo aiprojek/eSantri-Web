@@ -230,6 +230,7 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
                   onChange: e => { if (e.target.value === 'Aktif') setValue('tanggalStatus', undefined) }
               })} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5">
                   <option value="Aktif">Aktif</option>
+                  <option value="Diterima">Diterima (Daftar Tunggu)</option>
                   <option value="Hiatus">Hiatus</option>
                   <option value="Lulus">Lulus</option>
                   <option value="Keluar/Pindah">Keluar/Pindah</option>

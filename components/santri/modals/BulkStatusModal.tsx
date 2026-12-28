@@ -29,6 +29,7 @@ export const BulkStatusModal: React.FC<BulkStatusModalProps> = ({ isOpen, onClos
               <label className="block mb-1 text-sm font-medium text-gray-700">Status Baru</label>
               <select value={newStatus} onChange={e => setNewStatus(e.target.value as Santri['status'])} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5">
                 <option value="Aktif">Aktif</option>
+                <option value="Diterima">Diterima (Daftar Tunggu)</option>
                 <option value="Hiatus">Hiatus</option>
                 <option value="Lulus">Lulus</option>
                 <option value="Keluar/Pindah">Keluar/Pindah</option>

@@ -99,6 +99,129 @@ export const getDefaultAcademicYear = (
     return active?.labelMasehi?.trim() || years[0]?.labelMasehi?.trim() || deriveAcademicYearLabel();
 };
 
+export const normalizeAcademicYearLabel = (raw?: string | null): string => {
+    const cleaned = String(raw || '')
+        .replace(/\s*M$/i, '')
+        .replace(/[\u2013\u2014\\-]/g, '/')
+        .replace(/\s+/g, '')
+        .trim();
+    const pair = cleaned.match(/^(\d{4})\/(\d{4})$/);
+    if (pair) return `${pair[1]}/${pair[2]}`;
+    const single = cleaned.match(/^(\d{4})$/);
+    if (single) {
+        const y = Number(single[1]);
+        return `${y}/${y + 1}`;
+    }
+    return String(raw || '').replace(/\s*M$/i, '').trim();
+};
+
+export const getNextAcademicYearLabel = (baseLabel?: string | null): string => {
+    const normalized = normalizeAcademicYearLabel(baseLabel || deriveAcademicYearLabel());
+    const match = normalized.match(/^(\d{4})\/(\d{4})$/);
+    if (match) {
+        const start = Number(match[1]) + 1;
+        return `${start}/${start + 1}`;
+    }
+    const y = new Date().getFullYear();
+    return `${y + 1}/${y + 2}`;
+};
+
+export interface AcademicYearHijriOverride {
+    hijriEnabled?: boolean;
+    labelHijriah?: string;
+    hijriStartMonth?: number;
+    hijriStartYear?: number;
+    hijriEndMonth?: number;
+    hijriEndYear?: number;
+}
+
+export interface EnsureAcademicYearResult {
+    academicYears: AcademicYearConfig[];
+    created: boolean;
+    yearConfig: AcademicYearConfig;
+    normalizedLabel: string;
+}
+
+/**
+ * Memastikan tahun ajaran tujuan (mis. dari form PSB) terdaftar di `settings.academicYears`.
+ * Jika belum ada, otomatis membuat entri baru dengan status 'Mendatang' dan `isActive: false`
+ * sehingga tahun ajaran aktif yang sedang berjalan TIDAK berubah.
+ */
+export const ensureAcademicYearInSettings = (
+    settings: Pick<PondokSettings, 'academicYears' | 'psbConfig' | 'hijriAdjustment'> | null | undefined,
+    targetLabel: string,
+    hijriOverride?: AcademicYearHijriOverride
+): EnsureAcademicYearResult => {
+    const existingList = getAcademicYearsFromSettings(settings).map((item) => ({ ...item }));
+    const normalizedLabel = normalizeAcademicYearLabel(targetLabel) || getDefaultAcademicYear(settings);
+
+    const found = existingList.find(
+        (item) => normalizeAcademicYearLabel(item.labelMasehi) === normalizedLabel
+    );
+    if (found) {
+        return {
+            academicYears: existingList,
+            created: false,
+            yearConfig: found,
+            normalizedLabel: found.labelMasehi,
+        };
+    }
+
+    const pair = normalizedLabel.match(/^(\d{4})\/(\d{4})$/);
+    const startYear = pair ? Number(pair[1]) : new Date().getFullYear();
+    const endYear = pair ? Number(pair[2]) : startYear + 1;
+    const hijriInfo = deriveHijriAcademicYearRaw(
+        startYear,
+        endYear,
+        7,
+        6,
+        Number((settings as any)?.hijriAdjustment || 0)
+    );
+    const activeCfg = existingList.find((y) => y.isActive);
+    const activePair = activeCfg?.labelMasehi?.match(/^(\d{4})/);
+    const activeStartYear = activePair ? Number(activePair[1]) : 0;
+    const derivedStatus: AcademicYearConfig['status'] =
+        activeStartYear > 0 && startYear < activeStartYear ? 'Arsip' : 'Mendatang';
+
+    const resolvedHijriEnabled =
+        hijriOverride?.hijriEnabled !== undefined
+            ? Boolean(hijriOverride.hijriEnabled)
+            : Boolean(activeCfg?.hijriEnabled);
+
+    const rawOverrideLabel = String(hijriOverride?.labelHijriah || '')
+        .replace(/\s*H$/i, '')
+        .trim();
+
+    const newConfig: AcademicYearConfig = {
+        id: `ta-${normalizedLabel.replace(/[^0-9]/g, '-')}-${Date.now().toString(36)}`,
+        labelMasehi: normalizedLabel,
+        masehiStartMonth: 7,
+        masehiStartYear: startYear,
+        masehiEndMonth: 6,
+        masehiEndYear: endYear,
+        hijriEnabled: resolvedHijriEnabled,
+        labelHijriah: resolvedHijriEnabled ? (rawOverrideLabel || hijriInfo.raw) : '',
+        hijriStartMonth: Number(hijriOverride?.hijriStartMonth) || 1,
+        hijriStartYear: Number(hijriOverride?.hijriStartYear) || hijriInfo.startHijri,
+        hijriEndMonth: Number(hijriOverride?.hijriEndMonth) || 12,
+        hijriEndYear: Number(hijriOverride?.hijriEndYear) || hijriInfo.endHijri,
+        isActive: false,
+        semesterAktif: 'Ganjil',
+        status: derivedStatus,
+    };
+
+    const nextList = [...existingList, newConfig].sort((a, b) =>
+        normalizeAcademicYearLabel(b.labelMasehi).localeCompare(normalizeAcademicYearLabel(a.labelMasehi))
+    );
+
+    return {
+        academicYears: nextList,
+        created: true,
+        yearConfig: newConfig,
+        normalizedLabel,
+    };
+};
+
 export const resolveAcademicYearLabels = (
     settings?: Partial<PondokSettings> | null,
     overrideMasehiLabel?: string | null,

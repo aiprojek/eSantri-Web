@@ -27,14 +27,21 @@ import {
     createDefaultWrittenTestTemplate,
     deriveWrittenTestSubmissionId,
     getAutoTextDir,
+    getNormalizedMultipleSelectKeys,
     gradeWrittenTestSubmission,
     hasValidMultipleChoiceKey,
+    hasValidMultipleSelectKey,
+    hasValidTrueFalseKey,
     isWrittenTestSubmissionRow,
     matchWrittenTestToPendaftar,
+    parseMultipleSelectAnswerIndices,
     parseWrittenTestAnswers,
     parseWrittenTestWaBackup,
 } from './utils/psbWrittenTestUtils';
-import { FormattedQuestionText } from './utils/psbQuestionFormat';
+import {
+    FormattedQuestionText,
+    sanitizeQuestionImageUrl,
+} from './utils/psbQuestionFormat';
 
 interface PsbWrittenTestProps {
     pendaftarList: Pendaftar[];
@@ -1011,21 +1018,114 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                     (tpl?.questions || []).map((q, idx) => {
                                         const bd = liveGrade.breakdown.find((b) => b.questionId === q.id);
                                         const ans = gradingSub.answers[q.id];
+                                        const safeImg = sanitizeQuestionImageUrl(q.imageDataUrl);
                                         return (
                                             <div key={q.id} className="p-3.5 rounded-xl border border-slate-200 space-y-2 bg-slate-50/50">
+                                                {q.section?.trim() && (
+                                                    <div className="text-[10.5px] font-extrabold uppercase tracking-wide text-teal-800 border-b border-teal-100 pb-1">
+                                                        {q.section.trim()}
+                                                    </div>
+                                                )}
+                                                {q.stimulus?.trim() && (
+                                                    <div className="p-2 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-700">
+                                                        <FormattedQuestionText text={q.stimulus} />
+                                                    </div>
+                                                )}
+                                                {safeImg && (
+                                                    <figure className="text-center">
+                                                        <img src={safeImg} alt={`Gambar soal ${idx + 1}`} className="max-h-48 mx-auto rounded border border-slate-200 object-contain" referrerPolicy="no-referrer" />
+                                                        {q.imageCaption?.trim() && <figcaption className="text-[10px] text-slate-500 italic mt-0.5">{q.imageCaption.trim()}</figcaption>}
+                                                    </figure>
+                                                )}
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div className="min-w-0 flex-1">
                                                         <span className="font-bold text-slate-800">Soal {idx + 1}:</span>{' '}
                                                         <FormattedQuestionText
                                                             text={q.prompt}
-                                                            dir={getAutoTextDir(q.prompt)}
-                                                            className={`font-bold text-slate-800 ${containsArabicText(q.prompt) ? 'font-serif text-[15px] leading-loose' : ''} ${getAutoTextDir(q.prompt) === 'rtl' ? 'block text-right mt-1' : ''}`}
+                                                            className={`font-bold text-slate-800 mt-0.5 ${containsArabicText(q.prompt) ? 'text-[14px]' : ''}`}
                                                         />
                                                     </div>
                                                     <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-bold shrink-0">
                                                         {bd ? `${bd.earned}/${bd.max}` : `${q.points} poin`}
                                                     </span>
                                                 </div>
+                                                {q.type === 'multiple_select' && (() => {
+                                                    const picked = parseMultipleSelectAnswerIndices(ans);
+                                                    const opts = q.options || [];
+                                                    const hasKey = hasValidMultipleSelectKey(q);
+                                                    const keys = getNormalizedMultipleSelectKeys(q);
+                                                    const pickedLabels = picked.map((i) => opts[i] ?? `#${i + 1}`);
+                                                    const keyLabels = keys.map((i) => opts[i] ?? `#${i + 1}`);
+                                                    return (
+                                                        <div className="space-y-1.5">
+                                                            <div>
+                                                                Jawaban peserta (PG Kompleks):{' '}
+                                                                <strong>{pickedLabels.length > 0 ? pickedLabels.join(' · ') : '(Kosong)'}</strong>
+                                                            </div>
+                                                            {!hasKey ? (
+                                                                <>
+                                                                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-semibold">
+                                                                        Tanpa kunci jawaban — silakan beri nilai manual.
+                                                                    </div>
+                                                                    <label className="flex items-center gap-2 font-bold text-slate-700">
+                                                                        Nilai Soal (0–{q.points}):
+                                                                        <input
+                                                                            type="number"
+                                                                            min={0}
+                                                                            max={q.points}
+                                                                            value={gradingEssayScores[q.id] ?? ''}
+                                                                            onChange={(e) => setGradingEssayScores((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                                                                            className="w-20 border border-amber-400 rounded-lg px-2 py-1 text-center font-bold bg-white"
+                                                                        />
+                                                                    </label>
+                                                                </>
+                                                            ) : (
+                                                                <div className={bd?.isCorrect ? 'text-emerald-700 font-bold' : 'text-amber-800 font-bold'}>
+                                                                    {bd?.isCorrect ? '✓ Semua tepat' : `Sebagian / Kurang tepat — Kunci: ${keyLabels.join(' · ')}`}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
+                                                {q.type === 'true_false' && (() => {
+                                                    const norm = typeof ans === 'string' ? ans.trim().toLowerCase() : '';
+                                                    const pickedLabel =
+                                                        norm === 'true' || norm === 'benar' || norm === '1' || norm === 'صحيح'
+                                                            ? 'Benar'
+                                                            : norm === 'false' || norm === 'salah' || norm === '0' || norm === 'خطأ'
+                                                            ? 'Salah'
+                                                            : '(Kosong)';
+                                                    const hasKey = hasValidTrueFalseKey(q);
+                                                    return (
+                                                        <div className="space-y-1.5">
+                                                            <div>
+                                                                Jawaban peserta: <strong>{pickedLabel}</strong>
+                                                            </div>
+                                                            {!hasKey ? (
+                                                                <>
+                                                                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-semibold">
+                                                                        Tanpa kunci jawaban — silakan beri nilai manual.
+                                                                    </div>
+                                                                    <label className="flex items-center gap-2 font-bold text-slate-700">
+                                                                        Nilai Soal (0–{q.points}):
+                                                                        <input
+                                                                            type="number"
+                                                                            min={0}
+                                                                            max={q.points}
+                                                                            value={gradingEssayScores[q.id] ?? ''}
+                                                                            onChange={(e) => setGradingEssayScores((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                                                                            className="w-20 border border-amber-400 rounded-lg px-2 py-1 text-center font-bold bg-white"
+                                                                        />
+                                                                    </label>
+                                                                </>
+                                                            ) : (
+                                                                <div className={bd?.isCorrect ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
+                                                                    {bd?.isCorrect ? '✓ Benar' : `✗ Salah — Kunci: ${q.trueFalseAnswer ? 'Benar' : 'Salah'}`}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
                                                 {q.type === 'multiple_choice' && (() => {
                                                     const chosenLabel = typeof ans === 'string' && ans !== '' && q.options?.[Number(ans)] !== undefined ? q.options[Number(ans)] : '(Kosong)';
                                                     const hasKey = hasValidMultipleChoiceKey(q);

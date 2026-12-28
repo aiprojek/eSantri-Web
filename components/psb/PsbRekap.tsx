@@ -8,6 +8,7 @@ import { loadFirebaseRealtimeRuntime } from '../../utils/lazyFirebaseRuntimes';
 import { buildStandardExportFileName } from '../../utils/exportFileName';
 import { generateSyncSafeId } from '../../utils/idGenerator';
 import { generateNis } from '../../utils/nisGenerator';
+import { ensureAcademicYearInSettings, normalizeAcademicYearLabel } from '../../utils/academicYear';
 import { logActivity, setAuditSyncMute } from '../../services/logService';
 import {
     buildPsbGasScriptV31,
@@ -96,7 +97,7 @@ interface PsbRekapProps {
 }
 
 export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onImportFromWA, onUpdateList, canWrite, onSaveConfig }) => {
-    const { showToast, showConfirmation, showAlert, currentUser } = useAppContext();
+    const { showToast, showConfirmation, showAlert, currentUser, onUpdateSettings } = useAppContext();
     const { santriList, setSantriFilters } = useSantriContext();
     const { activeYear: defaultActiveYear } = getPsbAcademicYearOptions(settings);
     const activePsbTa = (settings.psbConfig?.tahunAjaranAktif || defaultActiveYear || '').trim();
@@ -1174,19 +1175,30 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         const customData = parsePsbCustomDataSafe(pendaftar.customData);
         const pendaftarAny = pendaftar as any;
 
+        const targetTahunAjaran = normalizeAcademicYearLabel(
+            placementOption?.tahunAjaranMasuk || pendaftar.tahunAjaran || activePsbTa
+        );
+        const isWaitingList = placementOption?.placementMode === 'daftar_tunggu';
+
         const targetJenjangId = placementOption?.perPendaftar?.[pendaftar.id]?.jenjangId ?? placementOption?.jenjangId ?? pendaftar.jenjangId;
-        const targetKelasId = placementOption?.perPendaftar?.[pendaftar.id]?.kelasId ?? placementOption?.kelasId ?? 0;
-        const targetRombelId = placementOption?.perPendaftar?.[pendaftar.id]?.rombelId ?? placementOption?.rombelId ?? 0;
+        const targetKelasId = isWaitingList
+            ? 0
+            : (placementOption?.perPendaftar?.[pendaftar.id]?.kelasId ?? placementOption?.kelasId ?? 0);
+        const targetRombelId = isWaitingList
+            ? 0
+            : (placementOption?.perPendaftar?.[pendaftar.id]?.rombelId ?? placementOption?.rombelId ?? 0);
         const targetJenisSantri = placementOption?.jenisSantri || pendaftarAny.jenisSantri || 'Mondok - Baru';
 
-        const kelasNama = settings.kelas.find(k => k.id === targetKelasId)?.nama;
-        const rombelNama = settings.rombel.find(r => r.id === targetRombelId)?.nama;
+        const kelasNama = targetKelasId ? settings.kelas.find(k => k.id === targetKelasId)?.nama : undefined;
+        const rombelNama = targetRombelId ? settings.rombel.find(r => r.id === targetRombelId)?.nama : undefined;
 
         const firstRiwayat: RiwayatStatus = {
             id: santriId,
-            status: 'Masuk',
+            status: isWaitingList ? 'Diterima' : 'Masuk',
             tanggal: getTodayIsoDateLocal(),
-            keterangan: `Diterima melalui Penerimaan Santri Baru (PSB)${kelasNama ? ` — Penempatan: ${kelasNama}${rombelNama ? ` (${rombelNama})` : ''}` : ''}`
+            keterangan: isWaitingList
+                ? `Diterima melalui PSB (TA ${targetTahunAjaran}) — Masuk Daftar Tunggu / Calon Santri Baru`
+                : `Diterima melalui Penerimaan Santri Baru (PSB TA ${targetTahunAjaran})${kelasNama ? ` — Penempatan: ${kelasNama}${rombelNama ? ` (${rombelNama})` : ''}` : ''}`
         };
 
         return {
@@ -1258,12 +1270,13 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             pendidikanWali: pendaftar.pendidikanWali || customData.pendidikanWali || undefined,
             penghasilanWali: pendaftar.penghasilanWali || customData.penghasilanWali || undefined,
 
-            // Academic & Status (Direct Placement to Kelas & Rombel!)
+            // Academic & Status (Daftar Tunggu / Calon Santri OR Direct Placement to Kelas & Rombel)
             jenjangId: targetJenjangId,
             kelasId: targetKelasId,
             rombelId: targetRombelId,
-            status: 'Aktif',
+            status: isWaitingList ? 'Diterima' : 'Aktif',
             tanggalMasuk: getTodayIsoDateLocal(),
+            tahunAjaranMasuk: targetTahunAjaran || undefined,
             sekolahAsal: pendaftar.asalSekolah,
             asalSekolah: pendaftar.asalSekolah,
             alamatSekolahAsal: pendaftar.alamatSekolahAsal,
@@ -1460,7 +1473,27 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             const newTagihanList: Tagihan[] = [];
             const updatedPendaftarList: Pendaftar[] = [];
 
-            // Hitung periode tagihan wajar berdasarkan jatuhTempo atau awal tahun ajaran aktif/PSB
+            // Pastikan Tahun Ajaran tujuan (dari form PSB / pilihan admin) tersedia di Data Master
+            const requestedTa = normalizeAcademicYearLabel(
+                placementOption?.tahunAjaranMasuk || rawList[0]?.tahunAjaran || activePsbTa
+            );
+            const ensuredTa = ensureAcademicYearInSettings(
+                settings,
+                requestedTa,
+                placementOption?.newAcademicYearHijri
+            );
+            if (ensuredTa.created && onUpdateSettings) {
+                try {
+                    await onUpdateSettings({
+                        ...settings,
+                        academicYears: ensuredTa.academicYears,
+                    });
+                } catch (taErr) {
+                    console.warn('Gagal menyimpan tahun ajaran baru otomatis:', taErr);
+                }
+            }
+
+            // Hitung periode tagihan wajar berdasarkan jatuhTempo atau awal tahun ajaran masuk/PSB
             const nowDate = new Date();
             let billingMonth = nowDate.getMonth() + 1;
             let billingYear = nowDate.getFullYear();
@@ -1471,7 +1504,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     billingYear = jtDate.getFullYear();
                 }
             } else {
-                const targetAcadYear = settings.academicYears?.find(
+                const targetAcadYear = ensuredTa.yearConfig || settings.academicYears?.find(
                     ay => ay.labelMasehi === activePsbTa || ay.isActive
                 );
                 if (targetAcadYear && targetAcadYear.masehiStartYear && targetAcadYear.masehiStartMonth) {
@@ -1496,14 +1529,19 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 const santriId = generateSyncSafeId();
                 const newSantri = buildSantriFromPendaftar(pendaftar, santriId, placementOption);
 
-                // Auto-generate sequential NIS according to Pondok NIS Settings if possible
-                try {
-                    const generatedNis = generateNis(settings, workingSantriPool, newSantri);
-                    if (generatedNis) {
-                        newSantri.nis = generatedNis;
+                // Auto-generate sequential NIS according to Pondok NIS Settings unless deferred
+                if (!placementOption?.deferNis) {
+                    try {
+                        const effectiveSettingsForNis = ensuredTa.created
+                            ? { ...settings, academicYears: ensuredTa.academicYears }
+                            : settings;
+                        const generatedNis = generateNis(effectiveSettingsForNis, workingSantriPool, newSantri);
+                        if (generatedNis) {
+                            newSantri.nis = generatedNis;
+                        }
+                    } catch {
+                        // Fallback to empty NIS if jenjang kode / format is not yet configured
                     }
-                } catch {
-                    // Fallback to empty NIS if jenjang kode / format is not yet configured
                 }
 
                 workingSantriPool.push(newSantri);
@@ -1565,23 +1603,33 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 );
             }
 
-            const kelasNama = settings.kelas.find(k => k.id === placementOption?.kelasId)?.nama;
-            const rombelNama = settings.rombel.find(r => r.id === placementOption?.rombelId)?.nama;
-            const infoPenempatan = kelasNama ? ` ke ${kelasNama}${rombelNama ? ` (${rombelNama})` : ''}` : '';
+            const isWaitingPlacement = placementOption?.placementMode === 'daftar_tunggu';
+            const kelasNama = !isWaitingPlacement ? settings.kelas.find(k => k.id === placementOption?.kelasId)?.nama : undefined;
+            const rombelNama = !isWaitingPlacement ? settings.rombel.find(r => r.id === placementOption?.rombelId)?.nama : undefined;
+            const infoPenempatan = isWaitingPlacement
+                ? ` ke Daftar Tunggu Santri Baru (TA ${ensuredTa.normalizedLabel})`
+                : kelasNama
+                  ? ` ke ${kelasNama}${rombelNama ? ` (${rombelNama})` : ''} (TA ${ensuredTa.normalizedLabel})`
+                  : ` (TA ${ensuredTa.normalizedLabel})`;
+            const createdTaInfo = ensuredTa.created ? ` TA ${ensuredTa.normalizedLabel} otomatis dibuat di Data Master.` : '';
             const skippedInfo = batchDuplicateNames.length > 0 ? ` (${batchDuplicateNames.length} duplikat dilewati)` : '';
 
             setSelectedIds(prev => prev.filter(id => !updatedPendaftarList.some(p => p.id === id)));
             onUpdateList();
 
+            const deferredNisInfo = placementOption?.deferNis
+                ? ' NIS ditunda (dapat dibuat otomatis saat aktivasi di Data Santri).'
+                : '';
+
             if (list.length === 1 && newSantriList.length === 1) {
                 const nisLabel = newSantriList[0].nis ? ` [NIS: ${newSantriList[0].nis}]` : '';
                 showToast(
-                    `${list[0].namaLengkap}${nisLabel} resmi diterima & dimigrasikan${infoPenempatan}!${billingOption?.createBilling ? ' Tagihan daftar ulang telah dibuat.' : ''}${skippedInfo}`,
+                    `${list[0].namaLengkap}${nisLabel} resmi diterima${infoPenempatan}!${billingOption?.createBilling ? ' Tagihan daftar ulang telah dibuat.' : ''}${createdTaInfo}${deferredNisInfo}${skippedInfo}`,
                     'success'
                 );
             } else if (newSantriList.length > 0) {
                 showToast(
-                    `${newSantriList.length} santri resmi diterima & dimigrasikan${infoPenempatan}!${billingOption?.createBilling ? ' Tagihan daftar ulang telah dibuat.' : ''}${skippedInfo}`,
+                    `${newSantriList.length} santri resmi diterima${infoPenempatan}!${billingOption?.createBilling ? ' Tagihan daftar ulang telah dibuat.' : ''}${createdTaInfo}${deferredNisInfo}${skippedInfo}`,
                     'success'
                 );
             }

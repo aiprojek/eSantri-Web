@@ -10,7 +10,7 @@ import { sendManualWA, WA_TEMPLATES, formatWAMessage } from '../services/waServi
 import { parseSantriCsv, generateSantriCsvForUpdate, generateSantriCsvTemplate } from '../services/csvService';
 import { Pagination } from './common/Pagination';
 import { BulkStatusModal } from './santri/modals/BulkStatusModal';
-import { BulkMoveModal } from './santri/modals/BulkMoveModal';
+import { BulkMoveModal, BulkMoveMeta } from './santri/modals/BulkMoveModal';
 import { SantriFilterBar } from './common/SantriFilterBar';
 import { PageHeader } from './common/PageHeader';
 import { SectionCard } from './common/SectionCard';
@@ -19,6 +19,7 @@ import { buildStandardExportFileName } from '../utils/exportFileName';
 import { generateSyncSafeId } from '../utils/idGenerator';
 import { resolveSantriWaPhone } from '../utils/formatters';
 import { triggerBlobDownload } from '../utils/blobDownload';
+import { generateNis } from '../utils/nisGenerator';
 
 const SantriList: React.FC = () => {
     const { settings, showToast, showConfirmation, currentUser } = useAppContext();
@@ -85,6 +86,21 @@ const SantriList: React.FC = () => {
     useEffect(() => {
         setCurrentPage(1);
     }, [santriFilters, sortOrder]);
+
+    const waitingListCount = useMemo(
+        () => santriList.filter(s => s.status === 'Diterima').length,
+        [santriList]
+    );
+
+    const selectedWaitingListCount = useMemo(
+        () => santriList.filter(s => selectedIdSet.has(s.id) && s.status === 'Diterima').length,
+        [santriList, selectedIdSet]
+    );
+
+    const selectedMissingNisCount = useMemo(
+        () => santriList.filter(s => selectedIdSet.has(s.id) && !(s.nis || '').trim()).length,
+        [santriList, selectedIdSet]
+    );
 
     const sortedSantri = useMemo(() => {
         const copy = [...filteredSantri];
@@ -194,7 +210,7 @@ const SantriList: React.FC = () => {
         jenjangId: number,
         kelasId: number,
         rombelId: number,
-        meta?: { jenis: 'Kenaikan Kelas' | 'Pindah Rombel'; tanggal: string; catatan: string }
+        meta?: BulkMoveMeta
     ) => {
         if (!canWrite) return;
         const targetKelasName = kelasNameMap.get(Number(kelasId)) || '-';
@@ -202,32 +218,86 @@ const SantriList: React.FC = () => {
         const jenisLabel = meta?.jenis || 'Pindah Rombel';
         const effectiveDate = meta?.tanggal || new Date().toISOString().split('T')[0];
 
+        const workingPool: Santri[] = santriList.map(s => ({ ...s }));
+        let activatedCount = 0;
+        let generatedNisCount = 0;
+        let failedNisCount = 0;
+
         const updates = santriList.filter(s => selectedIdSet.has(s.id)).map(s => {
             const oldKelasName = kelasNameMap.get(Number(s.kelasId)) || '-';
             const oldRombelName = rombelNameMap.get(Number(s.rombelId)) || '-';
-            const ketParts = [`${jenisLabel}: ${oldKelasName} (${oldRombelName}) → ${targetKelasName} (${targetRombelName})`];
-            if (meta?.catatan) ketParts.push(meta.catatan);
+            const shouldActivate = Boolean(meta?.activateWaitingList && s.status === 'Diterima');
+            const nextStatus: Santri['status'] = shouldActivate ? 'Aktif' : (s.status || 'Aktif');
 
-            return {
+            let nextNis = s.nis || '';
+            const candidate: Santri = {
                 ...s,
                 jenjangId,
                 kelasId,
                 rombelId,
+                status: nextStatus,
+                tanggalStatus: shouldActivate ? effectiveDate : s.tanggalStatus,
+            };
+
+            if (meta?.generateMissingNis && !nextNis.trim()) {
+                try {
+                    const generated = generateNis(settings, workingPool, candidate);
+                    if (generated) {
+                        nextNis = generated;
+                        generatedNisCount++;
+                    }
+                } catch {
+                    failedNisCount++;
+                }
+            }
+
+            const ketParts = shouldActivate
+                ? [`Aktivasi dari Daftar Tunggu → Aktif & Penempatan: ${targetKelasName} (${targetRombelName})`]
+                : [`${jenisLabel}: ${oldKelasName} (${oldRombelName}) → ${targetKelasName} (${targetRombelName})`];
+            if (nextNis && !s.nis?.trim()) ketParts.push(`NIS: ${nextNis}`);
+            if (meta?.catatan) ketParts.push(meta.catatan);
+
+            if (shouldActivate) activatedCount++;
+
+            const updated: Santri = {
+                ...candidate,
+                nis: nextNis,
                 riwayatStatus: [
                     ...(s.riwayatStatus || []),
                     {
                         id: generateSyncSafeId(),
-                        status: s.status || 'Aktif',
+                        status: nextStatus,
                         tanggal: effectiveDate,
                         keterangan: ketParts.join(' — ')
                     }
                 ]
             };
+
+            const poolIdx = workingPool.findIndex(w => w.id === updated.id);
+            if (poolIdx >= 0) {
+                workingPool[poolIdx] = updated;
+            } else {
+                workingPool.push(updated);
+            }
+
+            return updated;
         });
+
         await onBulkUpdateSantri(updates);
         setIsBulkMoveOpen(false);
         setSelectedIds([]);
-        showToast(`${updates.length} santri berhasil diproses (${jenisLabel})`, 'success');
+
+        const notes: string[] = [];
+        if (activatedCount > 0) notes.push(`${activatedCount} santri diaktifkan`);
+        if (generatedNisCount > 0) notes.push(`${generatedNisCount} NIS dibuat otomatis`);
+        if (failedNisCount > 0) notes.push(`${failedNisCount} NIS belum bisa dibuat (cek pengaturan NIS/kode jenjang)`);
+
+        showToast(
+            notes.length > 0
+                ? `${updates.length} santri berhasil ditempatkan (${notes.join(', ')}).`
+                : `${updates.length} santri berhasil diproses (${jenisLabel}).`,
+            failedNisCount > 0 ? 'info' : 'success'
+        );
     };
 
     const handleBulkEditSelected = () => {
@@ -367,6 +437,40 @@ const SantriList: React.FC = () => {
                 contentClassName="p-0"
             >
             <div className="space-y-4 border-b border-app-border p-5 sm:p-6">
+                {waitingListCount > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setSantriFilters({ ...santriFilters, status: '' })}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                                    santriFilters.status !== 'Diterima'
+                                        ? 'bg-teal-700 text-white shadow-xs'
+                                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                                }`}
+                            >
+                                Semua Santri ({santriList.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSantriFilters({ ...santriFilters, status: 'Diterima', kelas: '', rombel: '' })}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                                    santriFilters.status === 'Diterima'
+                                        ? 'bg-amber-600 text-white shadow-xs'
+                                        : 'bg-white text-teal-900 border border-teal-300 hover:bg-teal-100/70'
+                                }`}
+                            >
+                                <i className="bi bi-hourglass-split"></i>
+                                Daftar Tunggu PSB ({waitingListCount})
+                            </button>
+                        </div>
+                        {santriFilters.status === 'Diterima' && (
+                            <p className="text-[11px] text-teal-900">
+                                Santri di sini belum masuk kelas aktif. Saat tahun ajaran baru tiba, centang santri lalu klik <strong>Aktifkan &amp; Pilih Kelas</strong> untuk mengubah status menjadi <strong>Aktif</strong>, menempatkan ke kelas/rombel, dan membuat NIS yang tertunda sekaligus.
+                            </p>
+                        )}
+                    </div>
+                )}
                 <SantriFilterBar
                     settings={settings}
                     filters={santriFilters}
@@ -439,7 +543,16 @@ const SantriList: React.FC = () => {
                         <div className="flex gap-2">
                             <button onClick={handleBulkEditSelected} className="rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-100">Edit Massal</button>
                             <button onClick={() => setIsBulkStatusOpen(true)} className="rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-bold text-teal-700 transition-colors hover:bg-teal-100">Ubah Status</button>
-                            <button onClick={() => setIsBulkMoveOpen(true)} className="rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-bold text-teal-700 transition-colors hover:bg-teal-100">Pindah Kelas</button>
+                            <button
+                                onClick={() => setIsBulkMoveOpen(true)}
+                                className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                                    selectedWaitingListCount > 0
+                                        ? 'border-teal-700 bg-teal-700 text-white hover:bg-teal-800'
+                                        : 'border-teal-300 bg-white text-teal-700 hover:bg-teal-100'
+                                }`}
+                            >
+                                {selectedWaitingListCount > 0 ? 'Aktifkan & Pilih Kelas' : 'Pindah Kelas'}
+                            </button>
                         </div>
                     </div>
                 )}
@@ -481,8 +594,24 @@ const SantriList: React.FC = () => {
                                 </td>
                                 <td className="p-4 font-mono text-xs text-slate-500">{s.nis || '-'} <br/> {s.nisn}</td>
                                 <td className="p-4">
-                                    <div className="font-medium text-slate-900">{kelasNameMap.get(Number(s.kelasId)) || '-'}</div>
-                                    <div className="text-xs text-slate-500">{rombelNameMap.get(Number(s.rombelId))}</div>
+                                    {s.status === 'Diterima' && !kelasNameMap.get(Number(s.kelasId)) ? (
+                                        <div>
+                                            <div className="font-semibold text-amber-800 text-xs flex items-center gap-1">
+                                                <i className="bi bi-hourglass-split"></i> Menunggu Kelas
+                                            </div>
+                                            {s.tahunAjaranMasuk && (
+                                                <div className="text-[11px] font-bold text-teal-700">TA {s.tahunAjaranMasuk}</div>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <div className="font-medium text-slate-900">{kelasNameMap.get(Number(s.kelasId)) || '-'}</div>
+                                            <div className="text-xs text-slate-500">
+                                                {rombelNameMap.get(Number(s.rombelId))}
+                                                {s.tahunAjaranMasuk ? ` • TA ${s.tahunAjaranMasuk}` : ''}
+                                            </div>
+                                        </>
+                                    )}
                                 </td>
                                 <td className="p-4 text-center"><span className={`px-2 py-0.5 rounded text-xs font-bold ${s.jenisKelamin === 'Laki-laki' ? 'bg-blue-100 text-blue-700' : 'bg-pink-100 text-pink-700'}`}>{s.jenisKelamin === 'Laki-laki' ? 'L' : 'P'}</span></td>
                                 <td className="p-4"><StatusBadge status={s.status} /></td>
@@ -571,8 +700,20 @@ const SantriList: React.FC = () => {
                         <div className="grid grid-cols-2 gap-3 text-xs">
                             <div className="rounded-lg border border-slate-100 bg-slate-50 p-2">
                                 <div className="text-[10px] uppercase tracking-wide text-slate-500">Kelas</div>
-                                <div className="mt-0.5 font-semibold text-slate-800">{kelasNameMap.get(Number(s.kelasId)) || '-'}</div>
-                                <div className="text-slate-500">{rombelNameMap.get(Number(s.rombelId)) || '-'}</div>
+                                {s.status === 'Diterima' && !kelasNameMap.get(Number(s.kelasId)) ? (
+                                    <>
+                                        <div className="mt-0.5 font-semibold text-amber-800">Menunggu Kelas</div>
+                                        <div className="text-teal-700 font-bold">{s.tahunAjaranMasuk ? `TA ${s.tahunAjaranMasuk}` : 'Daftar Tunggu'}</div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div className="mt-0.5 font-semibold text-slate-800">{kelasNameMap.get(Number(s.kelasId)) || '-'}</div>
+                                        <div className="text-slate-500">
+                                            {rombelNameMap.get(Number(s.rombelId)) || '-'}
+                                            {s.tahunAjaranMasuk ? ` • TA ${s.tahunAjaranMasuk}` : ''}
+                                        </div>
+                                    </>
+                                )}
                             </div>
                             <div className="rounded-lg border border-slate-100 bg-slate-50 p-2">
                                 <div className="text-[10px] uppercase tracking-wide text-slate-500">Gender</div>
@@ -663,6 +804,8 @@ const SantriList: React.FC = () => {
                 onClose={() => setIsBulkMoveOpen(false)}
                 onSave={handleBulkMoveSave}
                 selectedCount={selectedIds.length}
+                waitingListCount={selectedWaitingListCount}
+                missingNisCount={selectedMissingNisCount}
             />
         </div>
     );

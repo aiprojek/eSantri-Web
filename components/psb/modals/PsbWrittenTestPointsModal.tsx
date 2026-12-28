@@ -22,6 +22,16 @@ const TYPE_META: Record<PsbWrittenTestQuestionType, { label: string; shortLabel:
         shortLabel: 'PG',
         badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
     },
+    multiple_select: {
+        label: 'PG Kompleks',
+        shortLabel: 'PGK',
+        badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    },
+    true_false: {
+        label: 'Benar / Salah',
+        shortLabel: 'B/S',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    },
     matching: {
         label: 'Menjodohkan',
         shortLabel: 'Jodoh',
@@ -48,7 +58,7 @@ export const PsbWrittenTestPointsModal: React.FC<PsbWrittenTestPointsModalProps>
     );
 
     const counts = useMemo<TypeWeightMap>(() => {
-        const res: TypeWeightMap = { multiple_choice: 0, matching: 0, essay: 0 };
+        const res: TypeWeightMap = { multiple_choice: 0, multiple_select: 0, true_false: 0, matching: 0, essay: 0 };
         for (const q of questions) {
             res[q.type] = (res[q.type] || 0) + 1;
         }
@@ -56,7 +66,10 @@ export const PsbWrittenTestPointsModal: React.FC<PsbWrittenTestPointsModalProps>
     }, [questions]);
 
     const presentTypes = useMemo(
-        () => (['multiple_choice', 'matching', 'essay'] as PsbWrittenTestQuestionType[]).filter((t) => counts[t] > 0),
+        () =>
+            (['multiple_choice', 'multiple_select', 'true_false', 'matching', 'essay'] as PsbWrittenTestQuestionType[]).filter(
+                (t) => counts[t] > 0
+            ),
         [counts]
     );
 

@@ -26,9 +26,12 @@ import {
     getWrittenTestWaSentLog,
     gradeWrittenTestSubmission,
     hasValidMultipleChoiceKey,
+    hasValidMultipleSelectKey,
+    hasValidTrueFalseKey,
     isWrittenTestQuestionAutoGraded,
     isWrittenTestSubmissionRow,
     matchWrittenTestToPendaftar,
+    parseMultipleSelectAnswerIndices,
     parseWrittenTestAnswers,
     parseWrittenTestWaBackup,
     renderWrittenTestWaMessage,
@@ -338,7 +341,7 @@ describe('psbWrittenTestUtils', () => {
         const byRatio = distributeWrittenTestPoints(manyQuestions, {
             targetTotal: 100,
             mode: 'ratio',
-            ratios: { multiple_choice: 1, matching: 2, essay: 3 },
+            ratios: { multiple_choice: 1, multiple_select: 1.5, true_false: 1, matching: 2, essay: 3 },
         });
         expect(byRatio.actualTotal).toBe(100);
         expect(byRatio.questions.reduce((acc, q) => acc + q.points, 0)).toBe(100);
@@ -353,7 +356,7 @@ describe('psbWrittenTestUtils', () => {
         const byPct = distributeWrittenTestPoints(manyQuestions, {
             targetTotal: 100,
             mode: 'percentage',
-            percentages: { multiple_choice: 50, matching: 20, essay: 30 },
+            percentages: { multiple_choice: 50, multiple_select: 0, true_false: 0, matching: 20, essay: 30 },
         });
         expect(byPct.actualTotal).toBe(100);
         expect(byPct.summary.find((s) => s.type === 'multiple_choice')?.subtotal).toBe(50);
@@ -364,7 +367,7 @@ describe('psbWrittenTestUtils', () => {
         const nonHundred = distributeWrittenTestPoints(manyQuestions, {
             targetTotal: 100,
             mode: 'percentage',
-            percentages: { multiple_choice: 100, matching: 40, essay: 60 },
+            percentages: { multiple_choice: 100, multiple_select: 0, true_false: 0, matching: 40, essay: 60 },
         });
         expect(nonHundred.actualTotal).toBe(100);
         expect(nonHundred.summary.find((s) => s.type === 'multiple_choice')?.subtotal).toBe(50);
@@ -751,5 +754,106 @@ describe('psbWrittenTestUtils', () => {
         expect(mixedModel.questions[2].numberLabel).toBe('3');
         expect(mixedModel.questions[2].useArabicOptions).toBe(true);
         expect(mixedModel.questions[2].options?.map((o) => o.displayLetter)).toEqual(['أ', 'ب', 'ج', 'د']);
+    });
+
+    it('grades multiple_select (partial credit & clamp) and true_false questions and routes unkeyed ones to manual', () => {
+        const msKeyed: PsbWrittenTestTemplate['questions'][number] = {
+            id: 'q_ms1',
+            type: 'multiple_select',
+            prompt: 'Pilih rukun Islam:',
+            points: 40,
+            options: ['Syahadat', 'Shalat', 'Iman kepada malaikat', 'Zakat', 'Ihsan'],
+            correctOptionIndices: [0, 1, 3], // 3 keys
+        };
+        const msUnkeyed: PsbWrittenTestTemplate['questions'][number] = {
+            id: 'q_ms_nokey',
+            type: 'multiple_select',
+            prompt: 'PG Kompleks tanpa kunci',
+            points: 20,
+            options: ['A', 'B'],
+            correctOptionIndices: [],
+        };
+        const tfKeyed: PsbWrittenTestTemplate['questions'][number] = {
+            id: 'q_tf1',
+            type: 'true_false',
+            prompt: 'Al-Quran diturunkan kepada Nabi Muhammad SAW.',
+            points: 20,
+            trueFalseAnswer: true,
+        };
+        const tfUnkeyed: PsbWrittenTestTemplate['questions'][number] = {
+            id: 'q_tf_nokey',
+            type: 'true_false',
+            prompt: 'Benar/Salah tanpa kunci',
+            points: 20,
+        };
+
+        expect(hasValidMultipleSelectKey(msKeyed)).toBe(true);
+        expect(hasValidMultipleSelectKey(msUnkeyed)).toBe(false);
+        expect(hasValidTrueFalseKey(tfKeyed)).toBe(true);
+        expect(hasValidTrueFalseKey(tfUnkeyed)).toBe(false);
+        expect(isWrittenTestQuestionAutoGraded(msKeyed)).toBe(true);
+        expect(isWrittenTestQuestionAutoGraded(msUnkeyed)).toBe(false);
+        expect(isWrittenTestQuestionAutoGraded(tfKeyed)).toBe(true);
+        expect(isWrittenTestQuestionAutoGraded(tfUnkeyed)).toBe(false);
+        expect(parseMultipleSelectAnswerIndices('3, 0, 1, 1')).toEqual([0, 1, 3]);
+
+        const tpl: PsbWrittenTestTemplate = {
+            ...sampleTemplate,
+            id: 'tpl_sg',
+            optionsColumns: 2,
+            questions: [
+                { ...msKeyed, section: 'Bagian A: PG Kompleks', stimulus: 'Bacalah materi berikut.' },
+                msUnkeyed,
+                { ...tfKeyed, imageDataUrl: 'https://example.com/q.png', imageCaption: 'Gambar 1' },
+                tfUnkeyed,
+            ],
+        };
+
+        // Partial credit: 2 hits (0,1), 1 wrong (2) -> (2 - 1) / 3 * 40 = 13.3
+        const partial = gradeWrittenTestSubmission(tpl, { q_ms1: '0,1,2', q_tf1: 'true' }, {}, 70);
+        expect(partial.autoScoreEarned).toBeCloseTo(33.3, 1);
+        expect(partial.autoScoreMax).toBe(60);
+        expect(partial.essayScoreMax).toBe(40);
+        expect(partial.gradingStatus).toBe('menunggu_koreksi');
+
+        // Over-selection wrong > hits -> clamped to 0
+        const clamped = gradeWrittenTestSubmission(tpl, { q_ms1: '2,4', q_tf1: 'خطأ' }, { q_ms_nokey: 20, q_tf_nokey: 20 }, 70);
+        expect(clamped.autoScoreEarned).toBe(0);
+        expect(clamped.finalScore).toBe(40);
+        expect(clamped.passStatus).toBe('tidak_lulus');
+
+        // Exact match with Arabic true_false value
+        const exact = gradeWrittenTestSubmission(tpl, { q_ms1: '0,1,3', q_tf1: 'صحيح' }, { q_ms_nokey: 20, q_tf_nokey: 20 }, 70);
+        expect(exact.autoScoreEarned).toBe(60);
+        expect(exact.finalScore).toBe(100);
+        expect(exact.passStatus).toBe('lulus');
+
+        // Standalone HTML must NOT leak correctOptionIndices or trueFalseAnswer, and script must be valid
+        const html = buildWrittenTestStandaloneHtml({ template: tpl, config: sampleConfig, settings: sampleSettings });
+        expect(html).not.toContain('correctOptionIndices');
+        expect(html).not.toContain('trueFalseAnswer');
+        expect(html).toContain('Bagian A: PG Kompleks');
+        expect(html).toContain('Bacalah materi berikut.');
+        expect(html).toContain('https://example.com/q.png');
+        const inlineScripts = [...html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)]
+            .map((m) => m[1])
+            .filter((code) => code.trim().length > 0);
+        for (const code of inlineScripts) {
+            expect(() => new Function(code)).not.toThrow();
+        }
+
+        // Printable model preserves section/stimulus/image/optionsColumns and strips keys in participant mode
+        const pModel = buildWrittenTestPrintableModel(tpl, { mode: 'participant', seed: 99 });
+        expect(pModel.optionsColumns).toBe(2);
+        expect(pModel.questions[0].section).toBe('Bagian A: PG Kompleks');
+        expect(pModel.questions[0].stimulus).toBe('Bacalah materi berikut.');
+        expect(pModel.questions[2].imageDataUrl).toBe('https://example.com/q.png');
+        expect(pModel.questions[2].imageCaption).toBe('Gambar 1');
+        expect(JSON.stringify(pModel)).not.toContain('trueFalseAnswer');
+        expect(JSON.stringify(pModel)).not.toContain('correctLetters');
+
+        const kModel = buildWrittenTestPrintableModel(tpl, { mode: 'answer_key', seed: 99 });
+        expect(kModel.questions[0].correctLetters?.length).toBe(3);
+        expect(kModel.questions[2].trueFalseAnswer).toBe(true);
     });
 });

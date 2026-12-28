@@ -10,7 +10,7 @@ import {
     WrittenTestNumberingMode,
     WrittenTestPrintMode,
 } from '../utils/psbWrittenTestUtils';
-import { FormattedQuestionText } from '../utils/psbQuestionFormat';
+import { FormattedQuestionText, getFirstLineDir } from '../utils/psbQuestionFormat';
 
 interface PsbWrittenTestPrintModalProps {
     isOpen: boolean;
@@ -40,6 +40,7 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
     const [showPoints, setShowPoints] = useState<boolean>(true);
     const [showExaminerSign, setShowExaminerSign] = useState<boolean>(true);
     const [essayLines, setEssayLines] = useState<number>(5);
+    const [optionsColumns, setOptionsColumns] = useState<'auto' | 1 | 2>(template.optionsColumns || 'auto');
     const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(Boolean(template.shuffleQuestions));
     const [shuffleOptions, setShuffleOptions] = useState<boolean>(Boolean(template.shuffleOptions));
     const [seed, setSeed] = useState<number>(() => {
@@ -52,6 +53,7 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
         if (!isOpen) return;
         setShuffleQuestions(Boolean(template.shuffleQuestions));
         setShuffleOptions(Boolean(template.shuffleOptions));
+        setOptionsColumns(template.optionsColumns || 'auto');
         const hash = (template.id || 'psb').split('').reduce((acc, ch) => acc + ch.charCodeAt(0) * 17, 137);
         setSeed((hash % 8999) + 1000);
         setPrintMode('participant');
@@ -231,6 +233,22 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                 <option value={9}>9 baris</option>
                             </select>
                         </div>
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Kolom Pilihan Ganda</label>
+                        <select
+                            value={String(optionsColumns)}
+                            onChange={(e) => {
+                                const v = e.target.value;
+                                setOptionsColumns(v === '1' ? 1 : v === '2' ? 2 : 'auto');
+                            }}
+                            className="w-full border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-semibold bg-white"
+                        >
+                            <option value="auto">Otomatis (2 kolom bila jawaban singkat)</option>
+                            <option value="1">1 Kolom (memanjang ke bawah)</option>
+                            <option value="2">2 Kolom (hemat kertas)</option>
+                        </select>
                     </div>
 
                     <div>
@@ -475,14 +493,14 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                         )}
 
                         {/* Answer Key Summary Strip (Only in Answer Key Mode) */}
-                        {isAnswerKey && model.questions.some((q) => q.type === 'multiple_choice') && (
+                        {isAnswerKey && model.questions.some((q) => q.type === 'multiple_choice' || q.type === 'multiple_select' || q.type === 'true_false') && (
                             <div className="border border-black px-3 py-2 mb-4 text-[11px]">
                                 <div className="font-bold uppercase text-[10px] mb-1.5 tracking-wide">
-                                    Ringkasan Kunci Pilihan Ganda ({model.packetCode})
+                                    Ringkasan Kunci PG / PG Kompleks / Benar-Salah ({model.packetCode})
                                 </div>
                                 <div dir={model.useArabicNumbers ? 'rtl' : 'ltr'} className="flex flex-wrap gap-2">
                                     {model.questions
-                                        .filter((q) => q.type === 'multiple_choice')
+                                        .filter((q) => q.type === 'multiple_choice' || q.type === 'multiple_select' || q.type === 'true_false')
                                         .map((q) => (
                                             <span
                                                 key={q.id}
@@ -490,7 +508,7 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                                     model.useArabicNumbers || q.useArabicOptions ? ARABIC_PRINT_CLASS : 'font-mono'
                                                 }`}
                                             >
-                                                <strong>{q.numberLabel}.</strong> {q.correctDisplayLetter || '-'}
+                                                <strong dir="ltr">{q.numberLabel}.</strong> {q.correctDisplayLetter || '-'}
                                             </span>
                                         ))}
                                 </div>
@@ -499,88 +517,165 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
 
                         {/* Questions List */}
                         <div className="space-y-4">
-                            {model.questions.map((q) => (
-                                <section
-                                    key={q.id}
-                                    className="wt-print-question border-b border-dashed border-black/35 pb-3.5 last:border-b-0"
-                                >
-                                    <div
-                                        dir={q.promptDir === 'rtl' || q.useArabicOptions ? 'rtl' : 'ltr'}
-                                        className="flex items-start gap-2 mb-1.5"
-                                    >
-                                        <span
-                                            className={`font-bold min-w-[22px] shrink-0 ${
-                                                model.useArabicNumbers ? `${ARABIC_PRINT_CLASS} text-[15px] leading-relaxed text-right` : 'text-[12px] pt-0.5'
-                                            }`}
-                                        >
-                                            {q.numberLabel}.
-                                        </span>
-                                        <div className="flex-1 min-w-0">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div
-                                                    dir={q.promptDir}
-                                                    className={`flex-1 font-semibold leading-relaxed ${
-                                                        q.promptHasArabic ? `${ARABIC_PRINT_CLASS} text-[15px]` : 'text-[12px]'
-                                                    } ${q.promptDir === 'rtl' ? 'text-right' : 'text-left'}`}
-                                                >
-                                                    {q.prompt ? <FormattedQuestionText text={q.prompt} dir={q.promptDir} /> : '(Pertanyaan belum diisi)'}
-                                                </div>
-                                                {showPoints && (
-                                                    <span
-                                                        dir="ltr"
-                                                        className="text-[10px] font-semibold border border-black/50 px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap"
-                                                    >
-                                                        {q.points} poin
-                                                    </span>
-                                                )}
-                                            </div>
+                            {(() => {
+                                let lastSection = '';
+                                return model.questions.map((q) => {
+                                    const sectionLabel = q.section || '';
+                                    const showSectionBanner = Boolean(sectionLabel && sectionLabel !== lastSection);
+                                    if (sectionLabel) lastSection = sectionLabel;
+                                    const headerDir = numberingMode === 'arabic' ? 'rtl' : numberingMode === 'latin' ? 'ltr' : getFirstLineDir(q.prompt);
+                                    const isMultiSelect = q.type === 'multiple_select';
+                                    const opts = q.options || [];
+                                    const useTwoCol =
+                                        optionsColumns === 2 ||
+                                        (optionsColumns === 'auto' &&
+                                            opts.length >= 4 &&
+                                            opts.every((o) => (o.text || '').length <= 36 && !(o.text || '').includes('\n')));
 
-                                            {/* Multiple Choice */}
-                                            {q.type === 'multiple_choice' && q.options && (
-                                                <div
-                                                    dir={q.useArabicOptions ? 'rtl' : 'ltr'}
-                                                    className={`mt-2 space-y-1.5 ${q.useArabicOptions ? 'pr-0.5' : 'pl-0.5'}`}
+                                    return (
+                                    <React.Fragment key={q.id}>
+                                        {showSectionBanner && (
+                                            <div
+                                                dir={getAutoTextDir(sectionLabel)}
+                                                className={`pt-2 pb-1 border-b-2 border-black text-[12px] font-black uppercase tracking-wide ${
+                                                    containsArabicText(sectionLabel) ? `${ARABIC_PRINT_CLASS} text-[14.5px]` : ''
+                                                } ${getAutoTextDir(sectionLabel) === 'rtl' ? 'text-right' : 'text-left'}`}
+                                            >
+                                                <FormattedQuestionText text={sectionLabel} inline dir={getAutoTextDir(sectionLabel)} />
+                                            </div>
+                                        )}
+                                        <section
+                                            className="wt-print-question border-b border-dashed border-black/35 pb-3.5 last:border-b-0"
+                                        >
+                                            <div
+                                                dir={headerDir}
+                                                className="flex items-start gap-2 mb-1.5"
+                                            >
+                                                <span
+                                                    dir={model.useArabicNumbers ? 'rtl' : 'ltr'}
+                                                    style={{ unicodeBidi: 'isolate' }}
+                                                    className={`font-bold min-w-[22px] shrink-0 ${
+                                                        model.useArabicNumbers ? `${ARABIC_PRINT_CLASS} text-[15px] leading-relaxed text-right` : 'text-[12px] pt-0.5'
+                                                    }`}
                                                 >
-                                                    {q.options.map((opt) => {
-                                                        const markedCorrect = isAnswerKey && opt.isCorrect;
-                                                        return (
-                                                            <div
-                                                                key={opt.letter}
-                                                                dir={q.useArabicOptions ? 'rtl' : 'ltr'}
-                                                                className={`flex items-start gap-2 px-1.5 py-0.5 rounded-sm ${
-                                                                    markedCorrect ? 'border border-black font-bold bg-slate-100' : ''
-                                                                }`}
+                                                    <span dir="ltr">{q.numberLabel}</span>.
+                                                </span>
+                                                <div className="flex-1 min-w-0">
+                                                    {q.stimulus && (
+                                                        <div className="mb-1.5 border border-black/60 bg-slate-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed">
+                                                            <FormattedQuestionText text={q.stimulus} />
+                                                        </div>
+                                                    )}
+                                                    {q.imageDataUrl && (
+                                                        <figure className="my-1.5 text-center">
+                                                            <img
+                                                                src={q.imageDataUrl}
+                                                                alt={`Gambar soal ${q.number}`}
+                                                                className="max-h-56 mx-auto border border-black/30 object-contain"
+                                                                referrerPolicy="no-referrer"
+                                                            />
+                                                            {q.imageCaption && (
+                                                                <figcaption className="text-[9.5px] italic mt-0.5">{q.imageCaption}</figcaption>
+                                                            )}
+                                                        </figure>
+                                                    )}
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div
+                                                            className={`flex-1 font-semibold leading-relaxed ${
+                                                                q.promptHasArabic ? 'text-[13.5px]' : 'text-[12px]'
+                                                            }`}
+                                                        >
+                                                            {q.prompt ? <FormattedQuestionText text={q.prompt} /> : '(Pertanyaan belum diisi)'}
+                                                        </div>
+                                                        {showPoints && (
+                                                            <span
+                                                                dir="ltr"
+                                                                className="text-[10px] font-semibold border border-black/50 px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap"
                                                             >
-                                                                <span
-                                                                    className={`inline-flex items-center justify-center rounded-full border border-black font-bold shrink-0 ${
-                                                                        q.useArabicOptions
-                                                                            ? `${ARABIC_PRINT_CLASS} w-6 h-6 text-[13px] leading-none mt-1`
-                                                                            : 'w-5 h-5 text-[10px] mt-0.5'
-                                                                    }`}
-                                                                >
-                                                                    {opt.displayLetter}
-                                                                </span>
-                                                                <span
-                                                                    dir={opt.dir}
-                                                                    className={`flex-1 leading-relaxed ${
-                                                                        opt.hasArabic ? `${ARABIC_PRINT_CLASS} text-[14px]` : 'text-[11.5px]'
-                                                                    } ${opt.dir === 'rtl' ? 'text-right' : 'text-left'}`}
-                                                                >
-                                                                    {opt.text ? <FormattedQuestionText text={opt.text} inline dir={opt.dir} /> : '-'}
-                                                                </span>
-                                                                {markedCorrect && (
-                                                                    <span
-                                                                        dir="ltr"
-                                                                        className="text-[9.5px] font-black uppercase tracking-wide shrink-0 pt-0.5"
-                                                                    >
-                                                                        ✓ BENAR
-                                                                    </span>
-                                                                )}
+                                                                {q.points} poin
+                                                            </span>
+                                                        )}
+                                                    </div>
+
+                                                    {/* Multiple Choice & Multiple Select */}
+                                                    {(q.type === 'multiple_choice' || isMultiSelect) && q.options && (
+                                                        <div className="mt-2">
+                                                            {isMultiSelect && (
+                                                                <div dir="ltr" className="text-[9.5px] italic mb-1">
+                                                                    (PG Kompleks: centang lebih dari satu jawaban yang benar)
+                                                                </div>
+                                                            )}
+                                                            <div
+                                                                dir={q.useArabicOptions ? 'rtl' : 'ltr'}
+                                                                className={`${useTwoCol ? 'grid grid-cols-2 gap-x-4 gap-y-1.5' : 'space-y-1.5'} ${q.useArabicOptions ? 'pr-0.5' : 'pl-0.5'}`}
+                                                            >
+                                                                {q.options.map((opt) => {
+                                                                    const markedCorrect = isAnswerKey && opt.isCorrect;
+                                                                    return (
+                                                                        <div
+                                                                            key={opt.letter}
+                                                                            dir={q.useArabicOptions ? 'rtl' : 'ltr'}
+                                                                            className={`flex items-start gap-2 px-1.5 py-0.5 rounded-sm ${
+                                                                                markedCorrect ? 'border border-black font-bold bg-slate-100' : ''
+                                                                            }`}
+                                                                        >
+                                                                            <span
+                                                                                className={`inline-flex items-center justify-center border border-black font-bold shrink-0 ${
+                                                                                    isMultiSelect ? 'rounded-sm' : 'rounded-full'
+                                                                                } ${
+                                                                                    q.useArabicOptions
+                                                                                        ? `${ARABIC_PRINT_CLASS} w-6 h-6 text-[13px] leading-none mt-1`
+                                                                                        : 'w-5 h-5 text-[10px] mt-0.5'
+                                                                                }`}
+                                                                            >
+                                                                                {opt.displayLetter}
+                                                                            </span>
+                                                                            <span
+                                                                                dir={opt.dir}
+                                                                                className={`flex-1 leading-relaxed ${
+                                                                                    opt.hasArabic ? `${ARABIC_PRINT_CLASS} text-[14px]` : 'text-[11.5px]'
+                                                                                } ${opt.dir === 'rtl' ? 'text-right' : 'text-left'}`}
+                                                                            >
+                                                                                {opt.text ? <FormattedQuestionText text={opt.text} inline dir={opt.dir} /> : '-'}
+                                                                            </span>
+                                                                            {markedCorrect && (
+                                                                                <span
+                                                                                    dir="ltr"
+                                                                                    className="text-[9.5px] font-black uppercase tracking-wide shrink-0 pt-0.5"
+                                                                                >
+                                                                                    ✓ BENAR
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                    );
+                                                                })}
                                                             </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            )}
+                                                        </div>
+                                                    )}
+
+                                                    {/* True / False */}
+                                                    {q.type === 'true_false' && (
+                                                        <div className="mt-2 flex flex-wrap gap-3">
+                                                            {[
+                                                                { val: true, label: q.useArabicOptions ? 'صحيح (Benar)' : 'Benar' },
+                                                                { val: false, label: q.useArabicOptions ? 'خطأ (Salah)' : 'Salah' },
+                                                            ].map((choice) => {
+                                                                const markedCorrect = isAnswerKey && q.trueFalseAnswer === choice.val;
+                                                                return (
+                                                                    <span
+                                                                        key={String(choice.val)}
+                                                                        className={`inline-flex items-center gap-2 border border-black px-3.5 py-1 text-[11px] ${
+                                                                            markedCorrect ? 'font-black bg-slate-100 border-2' : ''
+                                                                        }`}
+                                                                    >
+                                                                        <span className="inline-block w-3.5 h-3.5 border border-black rounded-full"></span>
+                                                                        <span>{choice.label}</span>
+                                                                        {markedCorrect && <span className="text-[9.5px] font-black">✓ KUNCI</span>}
+                                                                    </span>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
 
                                             {/* Matching */}
                                             {q.type === 'matching' && q.matchingLeft && q.matchingRight && (
@@ -696,7 +791,7 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                                     ) : (
                                                         <div className="space-y-1.5 mt-1.5">
                                                             <div className="text-[10px] font-semibold">Jawaban:</div>
-                                                            {Array.from({ length: Math.max(2, essayLines) }).map((_, lineIdx) => (
+                                                            {Array.from({ length: Math.max(2, q.essayLines || essayLines) }).map((_, lineIdx) => (
                                                                 <div
                                                                     key={lineIdx}
                                                                     className="border-b border-dotted border-black/75 h-5"
@@ -709,7 +804,10 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                         </div>
                                     </div>
                                 </section>
-                            ))}
+                                    </React.Fragment>
+                                    );
+                                });
+                            })()}
                         </div>
 
                         {/* Examiner Signature Footer */}

@@ -2011,9 +2011,10 @@ export const panduanData: PanduanSectionData[] = [
                 )
             },
             {
-                title: 'Kenaikan Kelas & Alumni',
+                title: 'Aktivasi Daftar Tunggu PSB, Kenaikan Kelas & Alumni',
                 content: (
                     <ul className="list-disc pl-5 space-y-1 text-sm mt-1">
+                        <li><strong>Aktivasi Daftar Tunggu PSB (1 Langkah):</strong> Buka tab <strong>Daftar Tunggu PSB</strong> di menu Data Santri, centang santri baru yang akan masuk, lalu klik <strong>Aktifkan &amp; Pilih Kelas</strong>. Status otomatis berubah dari <code>Diterima</code> menjadi <code>Aktif</code>, kelas/rombel terisi, dan NIS yang tertunda dapat langsung dibuat otomatis mengikuti tahun ajaran masuk.</li>
                         <li><strong>Pindah Kelas Massal:</strong> Di menu Data Santri, filter kelas lama, centang semua (klik checkbox di header), klik tombol <strong>Pindah Kelas</strong> yang muncul di atas tabel.</li>
                         <li><strong>Kelulusan:</strong> Pilih santri, klik <strong>Ubah Status</strong>, pilih 'Lulus'. Data akan diarsipkan sebagai alumni dan tidak muncul di tagihan aktif.</li>
                     </ul>

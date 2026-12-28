@@ -387,22 +387,24 @@ export const psbPanduan: PanduanSectionData = {
             )
         },
         {
-            title: '7. Integrasi Lintas Modul: Santri Aktif, Keuangan, Data Lain & WhatsApp Center',
+            title: '7. Integrasi Lintas Modul: Daftar Tunggu, Tahun Ajaran, NIS, Keuangan & WhatsApp',
             color: 'emerald',
             content: (
                 <div className="space-y-3 text-sm text-gray-700">
                     <p className="text-xs text-gray-600 leading-relaxed">
-                        Saat panitia mengklik <strong>Terima Santri</strong> pada satu peserta atau melakukan <strong>Ubah Status Massal &rarr; Diterima</strong>, sistem mengeksekusi migrasi atomik ke seluruh modul terkait:
+                        Saat panitia mengklik <strong>Terima Santri</strong> pada satu peserta atau melakukan <strong>Ubah Status Massal &rarr; Diterima</strong>, sistem mengeksekusi migrasi atomik ke seluruh modul terkait dengan pengaman tahun ajaran dan pesan WhatsApp:
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                         <div className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 space-y-1.5">
                             <strong className="text-emerald-950 font-bold flex items-center gap-1.5">
-                                <i className="bi bi-person-check-fill text-emerald-700"></i> 1. Buku Induk Santri &amp; Pengaman Duplikat Cerdas
+                                <i className="bi bi-person-check-fill text-emerald-700"></i> 1. Tahun Ajaran Masuk, Daftar Tunggu &amp; NIS Berbasis TA
                             </strong>
                             <ul className="list-disc pl-4 text-[11px] text-emerald-900 space-y-1">
-                                <li>Otomatis membuat data Santri Aktif, men-generate <strong>NIS berurutan</strong>, dan mencatat <code>nis</code> serta <code>santriId</code> balik ke pendaftar secara atomik agar status migrasi &amp; rincian data tampil akurat.</li>
-                                <li><strong>Deteksi Duplikat Aman (Anti-Tertaut Keliru):</strong> Pencocokan berdasar ID, NIK, NISN, atau Nama+Tanggal Lahir. Jika nama sama tetapi tanggal lahir salah satu kosong (<code>status_nama</code>), sistem meminta konfirmasi manual agar nama umum tidak tertaut keliru. Saat duplikat persis ditautkan ke santri lama, berkas offline (<code>santriBerkas</code>) ikut dipindahkan ke santri tersebut dan lampiran yang kurang dapat ditarik otomatis.</li>
+                                <li><strong>Pilihan Tahun Ajaran &amp; Hijriah Opsional:</strong> Jika <em>Tahun Ajaran Masuk</em> dari formulir PSB belum ada di Data Master, sistem otomatis membuatnya berstatus <strong>Mendatang</strong> tanpa mengubah TA aktif berjalan. Tersedia pula panel opsional untuk langsung mengatur <strong>label &amp; rentang bulan/tahun Hijriah</strong> (dapat disesuaikan lagi kapan saja di <em>Data Master &rarr; Tahun Ajaran</em>).</li>
+                                <li><strong>Daftar Tunggu Santri Baru vs Aktif Langsung:</strong> Untuk PSB tahun depan, mode bawaan adalah <strong>Daftar Tunggu Santri Baru</strong> (status <code>Diterima</code>, belum masuk kelas aktif) agar tidak bercampur dengan santri Kelas 1 yang sedang berjalan. Saat tahun ajaran baru tiba, buka <em>Data Santri &rarr; Tab Daftar Tunggu PSB</em>, centang santri, lalu klik <strong>Aktifkan &amp; Pilih Kelas</strong> untuk mengubah status ke <strong>Aktif</strong>, memilih kelas/rombel, dan membuat NIS yang tertunda dalam satu langkah.</li>
+                                <li><strong>NIS Mengikuti Tahun Ajaran &amp; Opsi Tunda:</strong> Pembuatan NIS otomatis kini mengambil tahun mulai <code>tahunAjaranMasuk</code> (bukan tahun hari penerimaan) pada mode otomatis Custom maupun Global, serta mendukung opsi <strong>Tunda pembuatan NIS</strong> sampai santri diaktifkan di Data Santri.</li>
+                                <li><strong>Deteksi Duplikat Aman (Anti-Tertaut Keliru):</strong> Pencocokan berdasar ID, NIK, NISN, atau Nama+Tanggal Lahir. Jika nama sama tetapi tanggal lahir salah satu kosong (<code>status_nama</code>), sistem meminta konfirmasi manual agar nama umum tidak tertaut keliru. Saat duplikat persis ditautkan ke santri lama, berkas offline (<code>santriBerkas</code>) ikut dipindahkan ke santri tersebut.</li>
                             </ul>
                         </div>
 
@@ -428,11 +430,11 @@ export const psbPanduan: PanduanSectionData = {
 
                         <div className="bg-blue-50/70 p-3 rounded-xl border border-blue-200 space-y-1.5">
                             <strong className="text-blue-950 font-bold flex items-center gap-1.5">
-                                <i className="bi bi-whatsapp text-blue-700"></i> 4. WhatsApp Center &amp; Ringkasan Dashboard Utama
+                                <i className="bi bi-whatsapp text-blue-700"></i> 4. Template WA Diterima (Tanpa Auto-Redirect) &amp; WA Center
                             </strong>
                             <ul className="list-disc pl-4 text-[11px] text-blue-900 space-y-1">
-                                <li>Di menu <strong>WhatsApp Communication Center</strong>, seluruh pendaftar PSB tampil sebagai audiens khusus dengan nomor HP &amp; nama wali yang sudah dibersihkan otomatis serta mendukung variabel dinamis PSB untuk siaran info ujian/kelulusan.</li>
-                                <li>Ringkasan metrik PSB tahun aktif juga otomatis tampil pada widget <strong>Dashboard Utama</strong> aplikasi.</li>
+                                <li>Di modal penerimaan tersedia opsi <strong>Siapkan Pesan Pengumuman Diterima via WhatsApp</strong> lengkap dengan editor template, chip variabel, pratinjau langsung, dan tombol <strong>Simpan Default WA</strong>. Saat opsi ini aktif, aplikasi <strong>tidak langsung mengarahkan ke WhatsApp</strong>, melainkan menampilkan layar siap kirim untuk mengedit pesan akhir, menyalin teks, atau membuka WhatsApp secara manual per santri (termasuk penerimaan massal).</li>
+                                <li>Di menu <strong>WhatsApp Communication Center</strong>, seluruh pendaftar PSB tampil sebagai audiens khusus dengan nomor HP &amp; nama wali yang sudah dibersihkan otomatis. Ringkasan metrik PSB tahun aktif juga otomatis tampil pada widget <strong>Dashboard Utama</strong>.</li>
                             </ul>
                         </div>
                     </div>
@@ -493,7 +495,7 @@ export const psbPanduan: PanduanSectionData = {
                             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-1">
                                 <span className="w-5 h-5 mx-auto bg-teal-700 text-white rounded-full flex items-center justify-center text-[10px] font-bold">1</span>
                                 <strong className="text-slate-900 block text-[11px]">Terima &amp; Tarik Berkas</strong>
-                                <p className="text-[10px] text-gray-500">Terima peserta lulus ke Santri Aktif &amp; jalankan <em>Simpan Lampiran</em> ke perangkat.</p>
+                                <p className="text-[10px] text-gray-500">Terima peserta lulus ke <em>Daftar Tunggu PSB</em> (atau langsung Aktif) &amp; simpan lampiran ke perangkat.</p>
                             </div>
                             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-1">
                                 <span className="w-5 h-5 mx-auto bg-teal-700 text-white rounded-full flex items-center justify-center text-[10px] font-bold">2</span>
@@ -507,8 +509,8 @@ export const psbPanduan: PanduanSectionData = {
                             </div>
                             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-1">
                                 <span className="w-5 h-5 mx-auto bg-teal-700 text-white rounded-full flex items-center justify-center text-[10px] font-bold">4</span>
-                                <strong className="text-slate-900 block text-[11px]">Rotasi TA Baru</strong>
-                                <p className="text-[10px] text-gray-500">Ubah <em>TA PSB Aktif</em> — tab Sheet &amp; folder berkas otomatis ikut tahun baru (ganti link/kunci opsional).</p>
+                                <strong className="text-slate-900 block text-[11px]">Rotasi TA &amp; Aktifkan</strong>
+                                <p className="text-[10px] text-gray-500">Aktifkan TA baru (cek setelan Hijriah) lalu di <em>Data Santri &rarr; Daftar Tunggu</em> klik <em>Aktifkan &amp; Pilih Kelas</em>.</p>
                             </div>
                         </div>
                     </div>

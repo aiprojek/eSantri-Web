@@ -175,6 +175,7 @@ export interface Santri {
     kelasId: number;
     rombelId: number;
     tanggalMasuk: string;
+    tahunAjaranMasuk?: string; // Tahun ajaran masuk santri (mis. "2027/2028" dari PSB)
     status: 'Aktif' | 'Hiatus' | 'Lulus' | 'Keluar/Pindah' | 'Masuk' | 'Baru' | 'Diterima' | 'Cadangan' | 'Ditolak';
     tanggalStatus?: string;
     
@@ -656,11 +657,12 @@ export interface PsbConfig {
     examCardScaleModeDefault?: 'fit_1_page' | 'auto' | '95' | '90' | '85' | '80' | '75';
     examCardTanggalUjianDefault?: string;
     examCardRuangUjianDefault?: string;
+    acceptanceWaTemplateDefault?: string;
     archives?: PsbArchiveRecord[];
     writtenTestConfig?: PsbWrittenTestConfig;
 }
 
-export type PsbWrittenTestQuestionType = 'multiple_choice' | 'essay' | 'matching';
+export type PsbWrittenTestQuestionType = 'multiple_choice' | 'multiple_select' | 'true_false' | 'essay' | 'matching';
 
 export interface PsbWrittenTestMatchingPair {
     id: string;
@@ -673,10 +675,17 @@ export interface PsbWrittenTestQuestion {
     type: PsbWrittenTestQuestionType;
     prompt: string;
     points: number;
+    section?: string; // Judul bagian / kelompok soal opsional (mis. "Bagian A: Pilihan Ganda")
+    stimulus?: string; // Teks bacaan / kutipan / ayat pengantar soal opsional
+    imageDataUrl?: string; // Gambar soal opsional (data URL terkompresi atau URL HTTPS)
+    imageCaption?: string; // Keterangan gambar opsional
     options?: string[];
     correctOptionIndex?: number; // Disimpan hanya di sisi admin, tidak pernah masuk ke HTML peserta
+    correctOptionIndices?: number[]; // Kunci PG Kompleks (beberapa jawaban benar), hanya sisi admin
+    trueFalseAnswer?: boolean; // Kunci Benar/Salah (true = Benar, false = Salah), hanya sisi admin
     matchingPairs?: PsbWrittenTestMatchingPair[]; // Pasangan left-right benar disimpan hanya di sisi admin
     essayKeyNote?: string; // Panduan/rubrik koreksi manual admin
+    essayLines?: number; // Override jumlah baris jawab cetak untuk soal isian ini
 }
 
 export interface PsbWrittenTestTemplate {
@@ -689,6 +698,7 @@ export interface PsbWrittenTestTemplate {
     durationMinutes?: number; // Opsional; 0 atau undefined = tanpa timer
     shuffleQuestions?: boolean;
     shuffleOptions?: boolean;
+    optionsColumns?: 'auto' | 1 | 2; // Tata letak pilihan ganda pada cetak & pratinjau
     passingScore?: number; // KKM 0-100
     targetScoreField?: PsbNilaiUjianScoreKey;
     submissionMethod?: PsbSubmissionMethod;

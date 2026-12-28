@@ -30,7 +30,8 @@ import { sanitizePendaftar } from '../../utils/sanitizePendaftar';
 import { isWrittenTestSubmissionRow } from './utils/psbWrittenTestUtils';
 import { LoadingFallback } from '../common/LoadingFallback';
 import { PsbExamCardModal } from './modals/PsbExamCardModal';
-import { PsbAcceptanceModal, PsbAttachmentOption, PsbBillingOption, PsbPlacementOption } from './modals/PsbAcceptanceModal';
+import { PsbAcceptanceModal, PsbAcceptanceWaOption, PsbAttachmentOption, PsbBillingOption, PsbPlacementOption } from './modals/PsbAcceptanceModal';
+import { PsbAcceptanceWaModal, PsbAcceptanceWaQueueItem } from './modals/PsbAcceptanceWaModal';
 import { PsbPrintFormModal } from './modals/PsbPrintFormModal';
 import { PsbGasConfigModal } from './modals/PsbGasConfigModal';
 import { PsbAnnouncementModal } from './modals/PsbAnnouncementModal';
@@ -57,6 +58,7 @@ import {
     findMatchingPendaftarInPool,
     getPsbRegistrationNumber,
     calculatePsbAverageScore,
+    generatePsbAcceptanceMessage,
     openWhatsappChat,
     healPendaftarRecord,
     healPendaftarRecordWithDetails,
@@ -119,6 +121,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const [bulkPrintFormList, setBulkPrintFormList] = useState<Pendaftar[] | null>(null);
     const [bulkExamCardList, setBulkExamCardList] = useState<Pendaftar[] | null>(null);
     const [bulkAcceptanceList, setBulkAcceptanceList] = useState<Pendaftar[] | null>(null);
+    const [acceptanceWaQueue, setAcceptanceWaQueue] = useState<PsbAcceptanceWaQueueItem[] | null>(null);
     const [selectedIds, setSelectedIds] = useState<number[]>([]);
     const [bulkStatusTarget, setBulkStatusTarget] = useState<PendaftarStatus | '__delete__' | ''>('');
     const [isBulkEditorOpen, setIsBulkEditorOpen] = useState(false);
@@ -1332,6 +1335,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         billingOption?: PsbBillingOption,
         placementOption?: PsbPlacementOption,
         attachmentOption?: PsbAttachmentOption,
+        waOption?: PsbAcceptanceWaOption,
         behaviorOption?: { ignoreIdentifierConflict?: boolean }
     ): Promise<'migrated' | 'duplicate' | 'needs_confirmation' | void> => {
         if (!canWrite) return;
@@ -1422,6 +1426,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                 billingOption,
                                 placementOption,
                                 attachmentOption,
+                                waOption,
                                 { ignoreIdentifierConflict: true }
                             );
                         },
@@ -1634,6 +1639,48 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 );
             }
 
+            if (newSantriList.length > 0 && waOption?.enabled) {
+                const effectiveSettingsForWa = ensuredTa.created
+                    ? { ...settings, academicYears: ensuredTa.academicYears }
+                    : settings;
+                const waQueue: PsbAcceptanceWaQueueItem[] = list.map((p) => {
+                    const entry = placementOption?.perPendaftar?.[p.id];
+                    const pKelasNama = !isWaitingPlacement
+                        ? settings.kelas.find(k => k.id === (entry?.kelasId ?? placementOption?.kelasId))?.nama
+                        : undefined;
+                    const pRombelNama = !isWaitingPlacement
+                        ? settings.rombel.find(r => r.id === (entry?.rombelId ?? placementOption?.rombelId))?.nama
+                        : undefined;
+                    const statusLabel = isWaitingPlacement
+                        ? `Daftar Tunggu Santri Baru (TA ${ensuredTa.normalizedLabel})`
+                        : pKelasNama
+                          ? `${pKelasNama}${pRombelNama ? ` (${pRombelNama})` : ''} — TA ${ensuredTa.normalizedLabel}`
+                          : `Santri Aktif TA ${ensuredTa.normalizedLabel}`;
+                    let message = '';
+                    try {
+                        message = generatePsbAcceptanceMessage(p, effectiveSettingsForWa, {
+                            nominalDaftarUlang: billingOption?.createBilling ? billingOption.nominal : undefined,
+                            batasWaktu: billingOption?.jatuhTempo,
+                            rekeningPembayaran: waOption.rekeningPembayaran,
+                            catatan: waOption.catatan,
+                            tahunAjaran: ensuredTa.normalizedLabel,
+                            statusPenempatan: statusLabel,
+                            customTemplate: waOption.template,
+                        });
+                    } catch {
+                        message = `Assalamu'alaikum. Selamat, ${p.namaLengkap} dinyatakan DITERIMA (${statusLabel}).`;
+                    }
+                    return {
+                        pendaftar: p,
+                        phone: getPendaftarPhone(p),
+                        message,
+                        statusLabel,
+                        sent: false,
+                    };
+                });
+                setAcceptanceWaQueue(waQueue);
+            }
+
             if (identifierConflicts.length > 0) {
                 const firstConflict = identifierConflicts[0];
                 const isNameConflict = firstConflict.reason === 'status_nama';
@@ -1653,6 +1700,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                             billingOption,
                             placementOption,
                             attachmentOption,
+                            waOption,
                             { ignoreIdentifierConflict: true }
                         );
                     },
@@ -3020,6 +3068,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     onConfirmed={handleAcceptConfirmed}
                 />
             )}
+
+            <PsbAcceptanceWaModal
+                queue={acceptanceWaQueue}
+                onClose={() => setAcceptanceWaQueue(null)}
+                onToast={showToast}
+            />
 
             {(printFormPendaftar || (bulkPrintFormList && bulkPrintFormList.length > 0)) && (
                 <PsbPrintFormModal

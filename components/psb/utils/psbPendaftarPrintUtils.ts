@@ -58,6 +58,7 @@ export interface PsbFormCustomFieldCatalogItem {
     sourceLabel: string;
     isFinancial: boolean;
     canBeFeeNominal: boolean;
+    hasWillingnessFeeOption?: boolean;
     sampleCount: number;
     nonZeroNominalCount: number;
     jenjangIds: number[];
@@ -406,17 +407,18 @@ const parseCustomDataObject = (customData?: string | Record<string, any> | null)
 };
 
 export const normalizeCustomOptionValue = (rawVal: unknown): string => {
-    if (rawVal === undefined || rawVal === null) return '';
-    if (Array.isArray(rawVal)) {
-        return rawVal
-            .map(v => String(v ?? '').trim())
-            .filter(Boolean)
-            .join(', ')
-            .toLowerCase()
-            .replace(/\s+/g, ' ');
-    }
-    return String(rawVal).trim().toLowerCase().replace(/\s+/g, ' ');
+    const display = formatCustomValToDisplayString(rawVal);
+    if (!display) return '';
+    return display.toLowerCase().replace(/\s+/g, ' ').trim();
 };
+
+const normalizeFieldLabelMatchKey = (raw?: string | null): string =>
+    String(raw || '')
+        .trim()
+        .replace(/^custom[_\s]+/i, '')
+        .replace(/(\[\])+$/g, '')
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
 
 export const buildCustomFeeOptionOverrideKey = (
     jenjangId: number | undefined | null,
@@ -470,22 +472,177 @@ const formatCustomValToDisplayString = (val: unknown): string => {
     return String(val).trim();
 };
 
-export const getCustomFieldRawValue = (p: Pendaftar, fieldId: string): unknown => {
+const getTemplateOwnerJenjangIdsForField = (
+    fieldId: string,
+    settings?: PondokSettings
+): Set<number> => {
+    const owners = new Set<number>();
+    const norm = normalizeCustomFieldId(fieldId);
+    if (!norm || !settings?.psbConfig) return owners;
+
+    const templates = Array.isArray(settings.psbConfig.templates) ? settings.psbConfig.templates : [];
+    const mainTargetJenjangId = toNumericJenjangId(settings.psbConfig.targetJenjangId);
+    let inUnscopedTemplate = false;
+
+    for (const tpl of templates) {
+        if (!Array.isArray(tpl.customFields)) continue;
+        if (!tpl.customFields.some(f => f?.id && normalizeCustomFieldId(f.id) === norm)) continue;
+        const jId = toNumericJenjangId(tpl.targetJenjangId);
+        if (!jId) {
+            inUnscopedTemplate = true;
+        } else {
+            owners.add(jId);
+        }
+    }
+
+    if (inUnscopedTemplate) {
+        // Defined in an unscoped template => shared across all jenjangs
+        return new Set<number>();
+    }
+
+    const inMainForm = (settings.psbConfig.customFields || []).some(
+        f => f?.id && normalizeCustomFieldId(f.id) === norm
+    );
+    if (inMainForm) {
+        if (mainTargetJenjangId && templates.length > 0) {
+            owners.add(mainTargetJenjangId);
+        } else if (owners.size === 0) {
+            // Only treat Main Form fields as unscoped when no scoped template claims them
+            return new Set<number>();
+        }
+    }
+
+    return owners;
+};
+
+const hasTemplateOwnerWithSameLabelForJenjang = (
+    labelNorm: string,
+    jenjangId: number | undefined,
+    settings?: PondokSettings
+): boolean => {
+    if (!labelNorm || !jenjangId || !settings?.psbConfig) return false;
+    const templates = Array.isArray(settings.psbConfig.templates) ? settings.psbConfig.templates : [];
+    for (const tpl of templates) {
+        if (toNumericJenjangId(tpl.targetJenjangId) !== jenjangId) continue;
+        if (!Array.isArray(tpl.customFields)) continue;
+        if (tpl.customFields.some(f => f?.label && normalizeFieldLabelMatchKey(f.label) === labelNorm)) {
+            return true;
+        }
+    }
+    if (
+        templates.length > 0 &&
+        toNumericJenjangId(settings.psbConfig.targetJenjangId) === jenjangId &&
+        (settings.psbConfig.customFields || []).some(
+            f => f?.label && normalizeFieldLabelMatchKey(f.label) === labelNorm
+        )
+    ) {
+        return true;
+    }
+    return false;
+};
+
+const resolveCustomFieldEntry = (
+    p: Pendaftar,
+    fieldId: string,
+    settings?: PondokSettings
+): { key: string; value: unknown } | undefined => {
     const parsed = parseCustomDataObject(p.customData);
     const norm = normalizeCustomFieldId(fieldId);
+    const pJenjangId = toNumericJenjangId(p.jenjangId);
+
+    // Enforce exclusive template/form jenjang ownership BEFORE exact key match so a stray
+    // key from another jenjang (e.g. applicant switched jenjang or imported sheet) never
+    // leaks into the wrong jenjang card, rincian, total, or recap.
+    const ownerJenjangIds = settings ? getTemplateOwnerJenjangIdsForField(norm, settings) : new Set<number>();
+    if (ownerJenjangIds.size > 0 && pJenjangId && !ownerJenjangIds.has(pJenjangId)) {
+        return undefined;
+    }
+
     const candidates = [fieldId, norm, `custom_${norm}`, `${norm}[]`, `custom_${norm}[]`];
     for (const key of candidates) {
         if (parsed[key] !== undefined && parsed[key] !== null && parsed[key] !== '') {
-            return parsed[key];
+            return { key, value: parsed[key] };
         }
     }
-    for (const [k, v] of Object.entries(parsed)) {
-        if (/^docs(\[\])?$/i.test(k) || /(_status|\s+status)$/i.test(k)) continue;
-        if (normalizeCustomFieldId(k) === norm && v !== undefined && v !== null && v !== '') {
-            return v;
+    const entries = Object.entries(parsed).filter(
+        ([k, v]) => !/^docs(\[\])?$/i.test(k) && !/(_status|\s+status)$/i.test(k) && v !== undefined && v !== null && v !== ''
+    );
+    for (const [k, v] of entries) {
+        if (normalizeCustomFieldId(k) === norm) {
+            return { key: k, value: v };
         }
     }
+
+    // Bidirectional fallback: healPendaftarRecordWithDetails replaces raw field_xxx keys
+    // with their human-readable label (and legacy localStorage selections may hold labels).
+    if (settings) {
+
+        const configuredFields = getAllConfiguredCustomFields(settings, pJenjangId);
+        const labelMatchKeys = new Set<string>();
+        const idAliasKeys = new Set<string>();
+
+        const matchedById = configuredFields.find(f => normalizeCustomFieldId(f.id) === norm);
+        if (matchedById?.label && matchedById.label.trim()) {
+            const labelNorm = normalizeFieldLabelMatchKey(matchedById.label);
+            // If this field is NOT owned by pJenjangId's template, do not steal answers
+            // when pJenjangId's own template defines a field with the same label.
+            const isShadowedByJenjangTemplate =
+                ownerJenjangIds.size === 0 &&
+                hasTemplateOwnerWithSameLabelForJenjang(labelNorm, pJenjangId, settings);
+            if (!isShadowedByJenjangTemplate) {
+                labelMatchKeys.add(labelNorm);
+            }
+        } else {
+            const resolvedLabel = resolveCustomFieldLabel(norm, settings, pJenjangId);
+            if (resolvedLabel && resolvedLabel !== norm && !/\(#\d{4}\)$/.test(resolvedLabel)) {
+                const labelNorm = normalizeFieldLabelMatchKey(resolvedLabel);
+                const isShadowedByJenjangTemplate =
+                    ownerJenjangIds.size === 0 &&
+                    hasTemplateOwnerWithSameLabelForJenjang(labelNorm, pJenjangId, settings);
+                if (!isShadowedByJenjangTemplate) {
+                    labelMatchKeys.add(labelNorm);
+                }
+            }
+        }
+
+        const normInputAsLabel = normalizeFieldLabelMatchKey(fieldId);
+        if (normInputAsLabel) {
+            for (const f of configuredFields) {
+                if (f.label && normalizeFieldLabelMatchKey(f.label) === normInputAsLabel) {
+                    const fNorm = normalizeCustomFieldId(f.id);
+                    const fOwners = getTemplateOwnerJenjangIdsForField(fNorm, settings);
+                    if (fOwners.size > 0 && pJenjangId && !fOwners.has(pJenjangId)) continue;
+                    idAliasKeys.add(fNorm);
+                }
+            }
+        }
+
+        if (idAliasKeys.size > 0) {
+            for (const [k, v] of entries) {
+                if (idAliasKeys.has(normalizeCustomFieldId(k))) {
+                    return { key: k, value: v };
+                }
+            }
+        }
+
+        if (labelMatchKeys.size > 0) {
+            for (const [k, v] of entries) {
+                if (labelMatchKeys.has(normalizeFieldLabelMatchKey(k))) {
+                    return { key: k, value: v };
+                }
+            }
+        }
+    }
+
     return undefined;
+};
+
+export const getCustomFieldRawValue = (
+    p: Pendaftar,
+    fieldId: string,
+    settings?: PondokSettings
+): unknown => {
+    return resolveCustomFieldEntry(p, fieldId, settings)?.value;
 };
 
 const FINANCE_KEYWORD_REGEX =
@@ -495,7 +652,13 @@ const NON_FEE_NUMBER_EXCLUSION_REGEX =
     /(nik\b|nisn\b|telepon|no\.?\s*hp|\bhp\b|\bwa\b|whatsapp|rekening|norek|no\.?\s*rek|tanggal|\btgl\b|tahun|umur|usia|penghasilan|gaji|pendapatan|tinggi|berat|anak\s*ke|saudara|\bjuz\b|jarak|kode\s*pos|\brt\b|\brw\b)/i;
 
 const FEE_NOMINAL_KEYWORD_REGEX =
-    /(biaya|nominal|uang|infaq|infak|wakaf|shadaqah|sedekah|spp|syahriah|pangkal|tarif|donasi|iuran|bayar|kesanggupan|seragam|kitab|paket|registrasi|daftar\s*ulang)/i;
+    /(biaya|nominal|uang|infaq|infak|wakaf|shadaqah|sedekah|spp|syahriah|syahriyah|pangkal|tarif|donasi|iuran|bayar|pembayaran|kesanggupan|sanggup|seragam|kitab|paket|registrasi|daftar\s*ulang|pembangunan|gedung|asrama|mondok)/i;
+
+const WILLINGNESS_FEE_OPTION_REGEX =
+    /\b(siap|tidak\s*siap|bersedia|tidak\s*bersedia|sanggup|tidak\s*sanggup|mampu|tidak\s*mampu|setuju|tidak\s*setuju)\b/i;
+
+const NON_FEE_POLICY_EXCLUSION_REGEX =
+    /(tata\s*tertib|disiplin|peraturan|aturan\s*pondok|sanksi|pelanggaran|merokok|rambut|gadget|handphone|membawa\s*hp|prestasi|hafalan|ekstrakurikuler|organisasi)/i;
 
 export const parseNominalFromCustomValue = (rawVal: unknown): number => {
     if (rawVal === undefined || rawVal === null || rawVal === '') return 0;
@@ -525,37 +688,51 @@ export const parseNominalFromCustomValue = (rawVal: unknown): number => {
         return parseInt(digitsOnly, 10) || 0;
     };
 
-    // 1. Explicit "Rp ..." tokens
+    // 1. Indonesian shorthand with optional leading "Rp" (e.g. "Rp 1,5 jt", "Rp 500rb", "2 juta", "500k")
+    // Must run BEFORE plain "Rp ..." matching so "Rp 1,5 jt" is never truncated to 15.
+    let shorthandSum = 0;
+    let matchedShorthand = false;
+    let workingStr = str.replace(
+        /(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(jt|juta|rb|ribu|k)\b/gi,
+        (_match, numRaw: string, unitRaw: string) => {
+            const num = parseFloat(numRaw.replace(',', '.'));
+            if (!Number.isFinite(num)) return ' ';
+            const unit = unitRaw.toLowerCase();
+            const mult = unit === 'jt' || unit === 'juta' ? 1_000_000 : 1_000;
+            shorthandSum += Math.round(num * mult);
+            matchedShorthand = true;
+            return ' ';
+        }
+    );
+
+    if (matchedShorthand) {
+        const remainingRp = Array.from(workingStr.matchAll(/(?:rp\.?\s*)(\d[\d.,]*)/gi));
+        const remainingGrouped =
+            remainingRp.length === 0
+                ? Array.from(workingStr.matchAll(/\b\d{1,3}(?:(?:\.\d{3})+|(?:,\d{3})+)\b/g))
+                : [];
+        const extraSum =
+            remainingRp.length > 0
+                ? remainingRp.reduce((sum, m) => sum + parseDigitGroup(m[1]), 0)
+                : remainingGrouped.reduce((sum, m) => sum + parseDigitGroup(m[0]), 0);
+        return shorthandSum + extraSum;
+    }
+
+    // 2. Explicit "Rp ..." tokens
     const rpMatches = Array.from(str.matchAll(/(?:rp\.?\s*)(\d[\d.,]*)/gi));
     if (rpMatches.length > 0) {
         return rpMatches.reduce((sum, m) => sum + parseDigitGroup(m[1]), 0);
     }
 
-    // 2. Pure numeric / formatted currency string
+    // 3. Pure numeric / formatted currency string
     if (/^[\d.,\s]+$/.test(str)) {
         return parseDigitGroup(str);
     }
 
-    // 3. Embedded thousand-grouped number like "Paket B (2.500.000)" or "Option A (1,500,000)"
+    // 4. Embedded thousand-grouped number like "Paket B (2.500.000)" or "Option A (1,500,000)"
     const groupedMatches = Array.from(str.matchAll(/\b\d{1,3}(?:(?:\.\d{3})+|(?:,\d{3})+)\b/g));
     if (groupedMatches.length > 0) {
         return groupedMatches.reduce((sum, m) => sum + parseDigitGroup(m[0]), 0);
-    }
-
-    // 4. Indonesian shorthand like "1,5 jt", "2 juta", "500rb", "750 ribu", "500k"
-    const jtMatches = Array.from(str.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:jt|juta)\b/gi));
-    if (jtMatches.length > 0) {
-        return jtMatches.reduce((sum, m) => {
-            const num = parseFloat(m[1].replace(',', '.'));
-            return sum + (Number.isFinite(num) ? Math.round(num * 1_000_000) : 0);
-        }, 0);
-    }
-    const rbMatches = Array.from(str.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:rb|ribu|k)\b/gi));
-    if (rbMatches.length > 0) {
-        return rbMatches.reduce((sum, m) => {
-            const num = parseFloat(m[1].replace(',', '.'));
-            return sum + (Number.isFinite(num) ? Math.round(num * 1_000) : 0);
-        }, 0);
     }
 
     // 5. Embedded ungrouped 5-9 digit nominal like "Paket A 1500000" (skips 4-digit years, phone numbers starting with 0, and 10+ digit NIK/NISN)
@@ -590,15 +767,24 @@ export const isFeeNominalCandidateCustomField = (meta: {
     type?: string;
     options?: string[];
     nonZeroNominalCount?: number;
+    hasWillingnessOption?: boolean;
 }): boolean => {
     if (meta.type === 'file' || meta.type === 'date' || meta.type === 'markdown') return false;
     const text = `${meta.label || ''} ${meta.id || ''}`;
     if (NON_FEE_NUMBER_EXCLUSION_REGEX.test(text)) return false;
     if (meta.type === 'number') return true;
+    const hasOptNominal = Array.isArray(meta.options) && meta.options.some(opt => parseNominalFromCustomValue(opt) > 0);
+    if ((meta.nonZeroNominalCount || 0) === 0 && !hasOptNominal && NON_FEE_POLICY_EXCLUSION_REGEX.test(text)) {
+        return false;
+    }
     if (FEE_NOMINAL_KEYWORD_REGEX.test(text)) {
-        if (Array.isArray(meta.options) && meta.options.some(opt => parseNominalFromCustomValue(opt) > 0)) return true;
+        if (hasOptNominal) return true;
         if ((meta.nonZeroNominalCount || 0) > 0) return true;
-        return /(nominal|biaya|uang|infaq|infak|wakaf|spp|pangkal|tarif|donasi|iuran|kesanggupan)/i.test(text);
+        if (meta.hasWillingnessOption) return true;
+        if (Array.isArray(meta.options) && meta.options.some(opt => WILLINGNESS_FEE_OPTION_REGEX.test(opt))) {
+            return true;
+        }
+        return /(nominal|biaya|uang|infaq|infak|wakaf|spp|syahriah|syahriyah|pangkal|tarif|donasi|iuran|kesanggupan|sanggup|pembayaran|pembangunan|gedung)/i.test(text);
     }
     if (Array.isArray(meta.options) && meta.options.some(opt => /\brp\.?\s*\d/i.test(opt))) {
         return true;
@@ -647,7 +833,10 @@ export const buildAutoCustomFeeFieldMapping = (
 
     for (const item of catalog.customFields) {
         if (!item.canBeFeeNominal) continue;
-        const hasSignal = item.nonZeroNominalCount > 0 || item.fieldType === 'number';
+        const hasSignal =
+            item.nonZeroNominalCount > 0 ||
+            item.fieldType === 'number' ||
+            Boolean(item.hasWillingnessFeeOption);
         if (!hasSignal) continue;
 
         const scopedIds = item.jenjangIds.filter(id => validJenjangIds.has(id));
@@ -676,14 +865,15 @@ export const getPsbFormChecklistCatalog = (
     const templateJenjangSetByFieldId = new Map<string, Set<number>>();
     const sampleSetByFieldId = new Map<string, Set<string>>();
 
-    const addJenjangTag = (fieldId: string, jenjangId?: number, fromTemplate = false) => {
-        if (!jenjangId || typeof jenjangId !== 'number') return;
+    const addJenjangTag = (fieldId: string, jenjangId?: number | string, fromTemplate = false) => {
+        const numericId = toNumericJenjangId(jenjangId);
+        if (!numericId) return;
         const target = jenjangSetByFieldId.get(fieldId) || new Set<number>();
-        target.add(jenjangId);
+        target.add(numericId);
         jenjangSetByFieldId.set(fieldId, target);
         if (fromTemplate) {
             const tplTarget = templateJenjangSetByFieldId.get(fieldId) || new Set<number>();
-            tplTarget.add(jenjangId);
+            tplTarget.add(numericId);
             templateJenjangSetByFieldId.set(fieldId, tplTarget);
         }
     };
@@ -743,10 +933,20 @@ export const getPsbFormChecklistCatalog = (
         });
     };
 
-    // 1. Main psbConfig customFields
+    // 1. Main psbConfig customFields (scoped to psbConfig.targetJenjangId when templates exist)
+    const hasTemplates = Boolean(settings?.psbConfig?.templates && settings.psbConfig.templates.length > 0);
+    const mainTargetJenjangId = toNumericJenjangId(settings?.psbConfig?.targetJenjangId);
     for (const f of settings?.psbConfig?.customFields || []) {
         if (!f || !f.id) continue;
-        registerField(f.id, f.label || resolveCustomFieldLabel(f.id, settings), f.type || 'text', 'Form Utama', f.options);
+        registerField(
+            f.id,
+            f.label || resolveCustomFieldLabel(f.id, settings, mainTargetJenjangId),
+            f.type || 'text',
+            'Form Utama',
+            f.options,
+            mainTargetJenjangId,
+            Boolean(mainTargetJenjangId && hasTemplates)
+        );
     }
 
     // 2. All saved template customFields
@@ -765,9 +965,47 @@ export const getPsbFormChecklistCatalog = (
         }
     }
 
+    // Track which normalized labels belong exclusively to specific jenjang templates vs unscoped forms
+    const scopedLabelsByJenjang = new Map<string, Set<number>>();
+    const unscopedConfiguredLabels = new Set<string>();
+    for (const item of map.values()) {
+        const lblNorm = normalizeFieldLabelMatchKey(item.label);
+        if (!lblNorm) continue;
+        const tplSet = templateJenjangSetByFieldId.get(item.fieldId);
+        if (tplSet && tplSet.size > 0) {
+            const existing = scopedLabelsByJenjang.get(lblNorm) || new Set<number>();
+            tplSet.forEach(id => existing.add(id));
+            scopedLabelsByJenjang.set(lblNorm, existing);
+        } else {
+            unscopedConfiguredLabels.add(lblNorm);
+        }
+    }
+
     // 3. Fallback: non-file customData keys discovered on rows + compute sample & nominal counts
+    const findExistingFieldIdByLabel = (rawKey: string, jenjangId?: number): string | undefined => {
+        const keyLabelNorm = normalizeFieldLabelMatchKey(rawKey);
+        if (!keyLabelNorm) return undefined;
+        let unscopedFallbackId: string | undefined;
+        let anyFallbackId: string | undefined;
+        for (const item of map.values()) {
+            if (normalizeFieldLabelMatchKey(item.label) !== keyLabelNorm) continue;
+            const tplSet = templateJenjangSetByFieldId.get(item.fieldId);
+            if (jenjangId && tplSet && tplSet.has(jenjangId)) {
+                return item.fieldId;
+            }
+            if ((!tplSet || tplSet.size === 0) && !unscopedFallbackId) {
+                unscopedFallbackId = item.fieldId;
+            }
+            if (!jenjangId && !anyFallbackId) {
+                anyFallbackId = item.fieldId;
+            }
+        }
+        return unscopedFallbackId ?? anyFallbackId;
+    };
+
     for (const p of pendaftarList) {
         const parsed = parseCustomDataObject(p.customData);
+        const pJenjangId = toNumericJenjangId(p.jenjangId);
         for (const [rawKey, val] of Object.entries(parsed)) {
             if (/^docs(\[\])?$/i.test(rawKey) || /(_status|\s+status)$/i.test(rawKey)) continue;
             const normId = normalizeCustomFieldId(rawKey);
@@ -778,11 +1016,27 @@ export const getPsbFormChecklistCatalog = (
                 (val.startsWith('data:') || val.startsWith('http://') || val.startsWith('https://'));
 
             if (!map.has(normId)) {
-                const resolvedLabel = resolveCustomFieldLabel(normId, settings, p.jenjangId, val);
+                // Skip creating a duplicate row when healPendaftarRecordWithDetails already converted
+                // field_xxx into its human-readable label.
+                const existingByLabel = findExistingFieldIdByLabel(rawKey, pJenjangId);
+                if (existingByLabel) {
+                    if (pJenjangId) addJenjangTag(existingByLabel, pJenjangId, false);
+                    continue;
+                }
+                // Block healed label keys that exclusively belong to another jenjang's template
+                // (e.g. applicant changed jenjang after healing or shared sheet brought another jenjang's column)
+                const rawLabelNorm = normalizeFieldLabelMatchKey(rawKey);
+                if (pJenjangId && rawLabelNorm && !unscopedConfiguredLabels.has(rawLabelNorm)) {
+                    const ownersForLabel = scopedLabelsByJenjang.get(rawLabelNorm);
+                    if (ownersForLabel && ownersForLabel.size > 0 && !ownersForLabel.has(pJenjangId)) {
+                        continue;
+                    }
+                }
+                const resolvedLabel = resolveCustomFieldLabel(normId, settings, pJenjangId, val);
                 const inferredType = isFileVal ? 'file' : typeof val === 'number' ? 'number' : 'text';
                 const inferredFin = isFinancialCustomField({ id: normId, label: resolvedLabel, type: inferredType });
                 if (isFileVal && !inferredFin) continue;
-                registerField(normId, resolvedLabel, inferredType, 'Data Pendaftar', undefined, p.jenjangId, false);
+                registerField(normId, resolvedLabel, inferredType, 'Data Pendaftar', undefined, pJenjangId, false);
             }
         }
     }
@@ -793,6 +1047,8 @@ export const getPsbFormChecklistCatalog = (
         const dataJenjangSet = new Set<number>();
         const globalOptMap = new Map<string, PsbCustomFieldOptionStat>();
         const jenjangOptMaps = new Map<number, Map<string, PsbCustomFieldOptionStat>>();
+        const itemLabelNorm = normalizeFieldLabelMatchKey(item.label);
+        const scopedLabelOwners = itemLabelNorm ? scopedLabelsByJenjang.get(itemLabelNorm) : undefined;
 
         const recordOptionStat = (targetMap: Map<string, PsbCustomFieldOptionStat>, rawVal: unknown) => {
             const displayStr = formatCustomValToDisplayString(rawVal);
@@ -815,7 +1071,18 @@ export const getPsbFormChecklistCatalog = (
         };
 
         for (const p of pendaftarList) {
-            const val = getCustomFieldRawValue(p, item.fieldId);
+            const numericJenjangId = toNumericJenjangId(p.jenjangId);
+            if (
+                item.sourceLabel === 'Data Pendaftar' &&
+                numericJenjangId &&
+                scopedLabelOwners &&
+                scopedLabelOwners.has(numericJenjangId)
+            ) {
+                // Prevent a Data Pendaftar fallback entry from pulling responses belonging to a jenjang's own template field
+                continue;
+            }
+
+            const val = getCustomFieldRawValue(p, item.fieldId, settings);
             if (val !== undefined && val !== null && val !== '') {
                 const displayStr = formatCustomValToDisplayString(val);
                 if (!displayStr) continue;
@@ -826,7 +1093,6 @@ export const getPsbFormChecklistCatalog = (
                 }
                 recordOptionStat(globalOptMap, val);
 
-                const numericJenjangId = toNumericJenjangId(p.jenjangId);
                 if (numericJenjangId) {
                     dataJenjangSet.add(numericJenjangId);
                     item.countByJenjang[numericJenjangId] = (item.countByJenjang[numericJenjangId] || 0) + 1;
@@ -859,7 +1125,7 @@ export const getPsbFormChecklistCatalog = (
 
         const tplSet = templateJenjangSetByFieldId.get(item.fieldId);
         const mergedJenjang = tplSet && tplSet.size > 0
-            ? new Set<number>([...tplSet, ...dataJenjangSet])
+            ? new Set<number>(tplSet)
             : dataJenjangSet.size > 0
                 ? dataJenjangSet
                 : (jenjangSetByFieldId.get(item.fieldId) || new Set<number>());
@@ -869,6 +1135,9 @@ export const getPsbFormChecklistCatalog = (
         item.sampleValues = Array.from(sampleSet);
 
         const opts = optionsByFieldId.get(item.fieldId);
+        const hasWillingnessOption =
+            (Array.isArray(opts) && opts.some(opt => WILLINGNESS_FEE_OPTION_REGEX.test(opt))) ||
+            item.globalOptionBreakdown.some(o => WILLINGNESS_FEE_OPTION_REGEX.test(o.value));
         if (!item.isFinancial && item.nonZeroNominalCount > 0 && FEE_NOMINAL_KEYWORD_REGEX.test(`${item.label} ${item.fieldId}`)) {
             item.isFinancial = true;
         }
@@ -878,7 +1147,9 @@ export const getPsbFormChecklistCatalog = (
             type: item.fieldType,
             options: opts,
             nonZeroNominalCount: item.nonZeroNominalCount,
+            hasWillingnessOption,
         });
+        item.hasWillingnessFeeOption = item.canBeFeeNominal && hasWillingnessOption;
     }
 
     const customFields = Array.from(map.values()).sort((a, b) => {
@@ -1009,14 +1280,19 @@ export const computePendaftarFinanceSummary = (
                 : [];
         const combinedFieldIds = [...jenjangMappedIds, ...(financeConfig.selectedCustomFeeFieldIds || [])];
         const seenNormIds = new Set<string>();
+        const usedCustomDataKeys = new Set<string>();
 
         for (const rawFieldId of combinedFieldIds) {
             const normId = normalizeCustomFieldId(rawFieldId);
             if (!normId || seenNormIds.has(normId)) continue;
             seenNormIds.add(normId);
 
-            const val = getCustomFieldRawValue(pendaftar, normId);
-            if (val === undefined || val === null || val === '') continue;
+            const entry = resolveCustomFieldEntry(pendaftar, normId, settings);
+            if (!entry) continue;
+            const normDataKey = normalizeFieldLabelMatchKey(entry.key);
+            if (usedCustomDataKeys.has(normDataKey)) continue;
+            usedCustomDataKeys.add(normDataKey);
+            const val = entry.value;
 
             const resolved = resolveEffectiveCustomOptionNominal(
                 val,
@@ -1181,13 +1457,14 @@ export const getPendaftarColumnValue = (
     financeSummary: PsbPendaftarFinanceSummary,
     financeConfig: PsbFinanceConfig
 ): string => {
-    const jenjangName = settings.jenjang.find(j => j.id === p.jenjangId)?.nama || '-';
+    const pJenjangId = toNumericJenjangId(p.jenjangId);
+    const jenjangName = pJenjangId ? settings.jenjang.find(j => j.id === pJenjangId)?.nama || '-' : '-';
     const phoneMain = getPendaftarPhone(p) || '-';
     const waliName = getPendaftarWaliName(p);
 
     if (colId.startsWith('custom:')) {
         const rawKey = colId.slice('custom:'.length);
-        const val = getCustomFieldRawValue(p, rawKey);
+        const val = getCustomFieldRawValue(p, rawKey, settings);
         if (val === undefined || val === null || val === '') return '-';
         if (typeof val === 'boolean') return val ? 'Ya' : 'Tidak';
         if (typeof val === 'string' && (val.startsWith('data:') || val.startsWith('http://') || val.startsWith('https://'))) {
@@ -1195,12 +1472,17 @@ export const getPendaftarColumnValue = (
         }
         const displayStr = formatCustomValToDisplayString(val);
         if (!displayStr) return '-';
-        const configuredFields = getAllConfiguredCustomFields(settings, p.jenjangId);
+        const configuredFields = getAllConfiguredCustomFields(settings, pJenjangId);
         const normKey = normalizeCustomFieldId(rawKey);
         const fieldDef = configuredFields.find(f => normalizeCustomFieldId(f.id) === normKey);
         if (fieldDef?.type === 'number' && isFeeNominalCandidateCustomField(fieldDef)) {
-            const nom = parseNominalFromCustomValue(displayStr);
-            if (nom > 0) return formatRupiah(nom);
+            const resolved = resolveEffectiveCustomOptionNominal(
+                val,
+                rawKey,
+                pJenjangId,
+                financeConfig.customFeeOptionOverrides
+            );
+            if (resolved.nominal > 0) return formatRupiah(resolved.nominal);
         }
         return displayStr;
     }
@@ -1522,11 +1804,11 @@ export const buildPsbExcelRows = (
                 row[header] = '';
             } else if (colId.startsWith('custom:') && colDef?.isCurrency) {
                 const rawFieldId = colId.slice('custom:'.length);
-                const rawVal = getCustomFieldRawValue(p, rawFieldId);
+                const rawVal = getCustomFieldRawValue(p, rawFieldId, settings);
                 const resolved = resolveEffectiveCustomOptionNominal(
                     rawVal,
                     rawFieldId,
-                    p.jenjangId,
+                    toNumericJenjangId(p.jenjangId),
                     financeConfig.customFeeOptionOverrides
                 );
                 row[header] = resolved.nominal > 0 ? resolved.nominal : getPendaftarColumnValue(p, idx, colId, settings, fin, financeConfig);
@@ -1589,14 +1871,19 @@ export const buildPsbPerJenjangFeeRecap = (
 
         const configuredFields = getAllConfiguredCustomFields(settings, jId);
         const seenNormIds = new Set<string>();
+        const usedCustomDataKeys = new Set<string>();
 
         for (const rawFieldId of combinedFieldIds) {
             const normId = normalizeCustomFieldId(rawFieldId);
             if (!normId || seenNormIds.has(normId)) continue;
             seenNormIds.add(normId);
 
-            const val = getCustomFieldRawValue(p, normId);
-            if (val === undefined || val === null || val === '') continue;
+            const entry = resolveCustomFieldEntry(p, normId, settings);
+            if (!entry) continue;
+            const normDataKey = normalizeFieldLabelMatchKey(entry.key);
+            if (usedCustomDataKeys.has(normDataKey)) continue;
+            usedCustomDataKeys.add(normDataKey);
+            const val = entry.value;
 
             const displayStr = formatCustomValToDisplayString(val);
             if (!displayStr || displayStr.startsWith('http://') || displayStr.startsWith('https://') || displayStr.startsWith('data:')) {

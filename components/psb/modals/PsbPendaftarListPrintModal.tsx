@@ -164,6 +164,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     const [showFeeRecapSummary, setShowFeeRecapSummary] = useState<boolean>(true);
     const [showAllPerJenjangFields, setShowAllPerJenjangFields] = useState<boolean>(false);
     const [editingOverrideKey, setEditingOverrideKey] = useState<string | null>(null);
+    const [editingOverrideDraft, setEditingOverrideDraft] = useState<string>('');
+    const editingOverridePrevRef = useRef<number | undefined>(undefined);
     const [customFeeOptionOverrides, setCustomFeeOptionOverrides] = useState<Record<string, number>>(() => {
         try {
             const raw = localStorage.getItem(STORAGE_CUSTOM_FEE_OPTION_OVERRIDES_KEY);
@@ -369,24 +371,13 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
 
         setSeenCustomColIds(prev => [...new Set([...prev, ...unseen.map(u => u.columnId)])]);
 
-        const autoCandidates = unseen.filter(cf => cf.canBeFeeNominal && (cf.nonZeroNominalCount > 0 || cf.fieldType === 'number'));
-        if (autoCandidates.length === 0) return;
-
-        const validJenjangIds = new Set(settings.jenjang.map(j => j.id));
-        const globalToAdd: string[] = [];
-        const byJenjangToAdd: Record<number, string[]> = {};
-
-        for (const cf of autoCandidates) {
-            const scoped = cf.jenjangIds.filter(id => validJenjangIds.has(id));
-            if (scoped.length > 0) {
-                for (const jId of scoped) {
-                    if (!byJenjangToAdd[jId]) byJenjangToAdd[jId] = [];
-                    if (!byJenjangToAdd[jId].includes(cf.fieldId)) byJenjangToAdd[jId].push(cf.fieldId);
-                }
-            } else if (!globalToAdd.includes(cf.fieldId)) {
-                globalToAdd.push(cf.fieldId);
-            }
-        }
+        const auto = buildAutoCustomFeeFieldMapping(
+            { ...formCatalog, customFields: unseen },
+            settings.jenjang
+        );
+        const globalToAdd = auto.globalIds;
+        const byJenjangToAdd = auto.byJenjang;
+        if (globalToAdd.length === 0 && Object.keys(byJenjangToAdd).length === 0) return;
 
         if (globalToAdd.length > 0) {
             setSelectedCustomFeeFieldIds(prev => [...new Set([...prev, ...globalToAdd])]);
@@ -755,7 +746,13 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         if (isAdding) ensureFormFeeModeActive(true);
     };
 
-    const handleSetOptionNominalOverride = (jenjangId: number | undefined, fieldId: string, optionValue: string, rawInput: string) => {
+    const handleSetOptionNominalOverride = (
+        jenjangId: number | undefined,
+        fieldId: string,
+        optionValue: string,
+        rawInput: string,
+        allowExplicitZero = false
+    ) => {
         const key = buildCustomFeeOptionOverrideKey(jenjangId, fieldId, optionValue);
         const trimmed = rawInput.trim();
         if (trimmed === '') {
@@ -766,7 +763,24 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             });
             return;
         }
-        const parsed = Math.max(0, parseInt(trimmed.replace(/[^0-9]/g, ''), 10) || 0);
+        const digitsOnly = trimmed.replace(/[^0-9]/g, '');
+        if (!digitsOnly) {
+            setCustomFeeOptionOverrides(prev => {
+                const next = { ...prev };
+                delete next[key];
+                return next;
+            });
+            return;
+        }
+        const parsed = Math.max(0, parseInt(digitsOnly, 10) || 0);
+        if (parsed === 0 && !allowExplicitZero) {
+            setCustomFeeOptionOverrides(prev => {
+                const next = { ...prev };
+                delete next[key];
+                return next;
+            });
+            return;
+        }
         setCustomFeeOptionOverrides(prev => ({ ...prev, [key]: parsed }));
     };
 
@@ -777,21 +791,67 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             delete next[key];
             return next;
         });
+        if (editingOverrideKey === key) {
+            setEditingOverrideKey(null);
+            setEditingOverrideDraft('');
+            editingOverridePrevRef.current = undefined;
+        }
+    };
+
+    const startEditingOverride = (oKey: string, initialNominal: number, existingOverride?: number) => {
+        editingOverridePrevRef.current = existingOverride;
+        setEditingOverrideKey(oKey);
+        setEditingOverrideDraft(initialNominal > 0 ? String(initialNominal) : existingOverride === 0 ? '0' : '');
+    };
+
+    const commitEditingOverride = (
+        jenjangId: number | undefined,
+        fieldId: string,
+        optionValue: string,
+        explicitSubmit = false
+    ) => {
+        const draft = editingOverrideDraft.trim();
+        const digits = draft.replace(/[^0-9]/g, '');
+        if (digits === '0' && explicitSubmit) {
+            handleSetOptionNominalOverride(jenjangId, fieldId, optionValue, '0', true);
+        } else {
+            handleSetOptionNominalOverride(jenjangId, fieldId, optionValue, digits, explicitSubmit && digits === '0');
+        }
+        setEditingOverrideKey(null);
+        setEditingOverrideDraft('');
+        editingOverridePrevRef.current = undefined;
+    };
+
+    const cancelEditingOverride = (jenjangId: number | undefined, fieldId: string, optionValue: string) => {
+        const prevVal = editingOverridePrevRef.current;
+        if (prevVal === undefined) {
+            handleClearOptionNominalOverride(jenjangId, fieldId, optionValue);
+        } else {
+            handleSetOptionNominalOverride(jenjangId, fieldId, optionValue, String(prevVal), true);
+        }
+        setEditingOverrideKey(null);
+        setEditingOverrideDraft('');
+        editingOverridePrevRef.current = undefined;
     };
 
     const handleAutoDetectFormFeeMapping = () => {
         const auto = buildAutoCustomFeeFieldMapping(formCatalog, settings.jenjang);
-        const mappedCount =
-            auto.globalIds.length + new Set(Object.values(auto.byJenjang).flat()).size;
+        const mappedIds = new Set([...auto.globalIds, ...Object.values(auto.byJenjang).flat()]);
+        const mappedCount = mappedIds.size;
         if (mappedCount === 0) {
-            showToast('Belum ditemukan pertanyaan biaya bernominal di form PSB. Centang manual di daftar tiap jenjang.', 'info');
+            showToast('Belum ditemukan pertanyaan biaya pada form PSB. Centang manual di daftar tiap jenjang.', 'info');
             return;
         }
+        const hasManualWillingness = formCatalog.customFields.some(
+            cf => mappedIds.has(cf.fieldId) && cf.hasWillingnessFeeOption && cf.nonZeroNominalCount === 0
+        );
         setSelectedCustomFeeFieldIds(auto.globalIds);
         setSelectedCustomFeeFieldIdsByJenjang(auto.byJenjang);
         ensureFormFeeModeActive(true);
         showToast(
-            `Berhasil memetakan ${mappedCount} pertanyaan biaya (${Object.keys(auto.byJenjang).length} jenjang terdeteksi).`,
+            hasManualWillingness
+                ? `Berhasil memetakan ${mappedCount} pertanyaan biaya (${Object.keys(auto.byJenjang).length} jenjang). Isi tarif Rp pada opsi Siap/Tidak Siap yang belum bernominal.`
+                : `Berhasil memetakan ${mappedCount} pertanyaan biaya (${Object.keys(auto.byJenjang).length} jenjang terdeteksi).`,
             'success'
         );
     };
@@ -1866,10 +1926,17 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                             </p>
                                         ) : (
                                             <div className="space-y-3">
-                                                {settings.jenjang.map(j => {
+                                                {(() => {
+                                                    const normalizeFieldLbl = (lbl: string) => lbl.trim().replace(/\s+/g, ' ').toLowerCase();
+                                                    const allScopedTemplateLabels = new Set(
+                                                        formCatalog.customFields
+                                                            .filter(cf => cf.jenjangIds.length > 0)
+                                                            .map(cf => normalizeFieldLbl(cf.label))
+                                                    );
+                                                    return settings.jenjang.map(j => {
                                                     const jenjangApplicants = scopedRows.filter(p => toNumericJenjangId(p.jenjangId) === j.id);
                                                     const mappedIds = selectedCustomFeeFieldIdsByJenjang[j.id] || [];
-                                                    const matchedFields = formCatalog.customFields.filter(cf => {
+                                                    const rawMatchedFields = formCatalog.customFields.filter(cf => {
                                                         const belongsToJenjang =
                                                             cf.jenjangIds.length === 0 ||
                                                             cf.jenjangIds.includes(j.id) ||
@@ -1880,9 +1947,28 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                             cf.canBeFeeNominal ||
                                                             cf.isFinancial ||
                                                             mappedIds.includes(cf.fieldId) ||
-                                                            selectedCustomFeeFieldIds.includes(cf.fieldId)
+                                                            (cf.jenjangIds.length === 0 && selectedCustomFeeFieldIds.includes(cf.fieldId))
                                                         );
                                                     });
+                                                    const scopedLabelsInJenjang = new Set(
+                                                        rawMatchedFields
+                                                            .filter(cf => cf.jenjangIds.includes(j.id))
+                                                            .map(cf => normalizeFieldLbl(cf.label))
+                                                    );
+                                                    const matchedFields = rawMatchedFields.filter(cf => {
+                                                        const normLbl = normalizeFieldLbl(cf.label);
+                                                        const isShadowedByJenjangOrOtherTemplate =
+                                                            !cf.jenjangIds.includes(j.id) &&
+                                                            (cf.countByJenjang[j.id] || 0) === 0 &&
+                                                            (scopedLabelsInJenjang.has(normLbl) ||
+                                                                (cf.jenjangIds.length === 0 && allScopedTemplateLabels.has(normLbl)));
+                                                        return !isShadowedByJenjangOrOtherTemplate;
+                                                    });
+                                                    const activeCountInJenjang = matchedFields.filter(
+                                                        cf =>
+                                                            mappedIds.includes(cf.fieldId) ||
+                                                            (cf.jenjangIds.length === 0 && selectedCustomFeeFieldIds.includes(cf.fieldId))
+                                                    ).length;
 
                                                     return (
                                                         <div key={j.id} className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
@@ -1893,8 +1979,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                                         ({jenjangApplicants.length} pendaftar)
                                                                     </span>
                                                                 </div>
-                                                                <span className={`text-[10px] font-bold shrink-0 ${mappedIds.length > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
-                                                                    {mappedIds.length > 0 ? `${mappedIds.length} aktif` : 'Belum dipilih'}
+                                                                <span className={`text-[10px] font-bold shrink-0 ${activeCountInJenjang > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                                                    {activeCountInJenjang > 0 ? `${activeCountInJenjang} aktif` : 'Belum dipilih'}
                                                                 </span>
                                                             </div>
 
@@ -1907,7 +1993,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                                     matchedFields.map(cf => {
                                                                         const isMapped =
                                                                             mappedIds.includes(cf.fieldId) ||
-                                                                            selectedCustomFeeFieldIds.includes(cf.fieldId);
+                                                                            (cf.jenjangIds.length === 0 && selectedCustomFeeFieldIds.includes(cf.fieldId));
                                                                         const colChecked = activeColumns.includes(cf.columnId);
                                                                         const jenjangCount = cf.countByJenjang[j.id] || 0;
                                                                         const jenjangOptions = cf.optionBreakdownByJenjang[j.id] || [];
@@ -1927,7 +2013,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                                                             type="checkbox"
                                                                                             checked={isMapped}
                                                                                             onChange={() => {
-                                                                                                if (selectedCustomFeeFieldIds.includes(cf.fieldId) && !mappedIds.includes(cf.fieldId)) {
+                                                                                                if (cf.jenjangIds.length === 0 && selectedCustomFeeFieldIds.includes(cf.fieldId) && !mappedIds.includes(cf.fieldId)) {
                                                                                                     handleToggleUnassignedCustomFeeField(cf.fieldId);
                                                                                                 } else {
                                                                                                     handleToggleJenjangCustomFeeField(j.id, cf.fieldId);
@@ -1971,7 +2057,18 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                                                                 j.id,
                                                                                                 customFeeOptionOverrides
                                                                                             );
-                                                                                            const isEditing = editingOverrideKey === oKey || (isMapped && resolved.nominal === 0 && cf.fieldType !== 'file');
+                                                                                            const hasExplicitOverride = Object.prototype.hasOwnProperty.call(customFeeOptionOverrides, oKey);
+                                                                                            const isActiveEdit = editingOverrideKey === oKey;
+                                                                                            const isEditing =
+                                                                                                isActiveEdit ||
+                                                                                                (isMapped && resolved.nominal === 0 && !hasExplicitOverride && cf.fieldType !== 'file');
+                                                                                            const displayedEditValue = isActiveEdit
+                                                                                                ? editingOverrideDraft
+                                                                                                : hasExplicitOverride
+                                                                                                    ? String(customFeeOptionOverrides[oKey])
+                                                                                                    : resolved.parsedNominal > 0
+                                                                                                        ? String(resolved.parsedNominal)
+                                                                                                        : '';
                                                                                             return (
                                                                                                 <div
                                                                                                     key={oKey}
@@ -1985,26 +2082,68 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                                                                         <div className="flex items-center gap-1 shrink-0">
                                                                                                             <span className="text-slate-500">Rp</span>
                                                                                                             <input
-                                                                                                                type="number"
-                                                                                                                min={0}
-                                                                                                                step={50000}
-                                                                                                                value={
-                                                                                                                    Object.prototype.hasOwnProperty.call(customFeeOptionOverrides, oKey)
-                                                                                                                        ? customFeeOptionOverrides[oKey]
-                                                                                                                        : resolved.parsedNominal > 0
-                                                                                                                            ? resolved.parsedNominal
-                                                                                                                            : ''
-                                                                                                                }
+                                                                                                                type="text"
+                                                                                                                inputMode="numeric"
+                                                                                                                autoFocus={isActiveEdit}
+                                                                                                                value={displayedEditValue}
                                                                                                                 placeholder="Tarif"
-                                                                                                                onChange={e =>
-                                                                                                                    handleSetOptionNominalOverride(j.id, cf.fieldId, opt.value, e.target.value)
-                                                                                                                }
-                                                                                                                className="w-24 bg-white border border-emerald-400 rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-900"
+                                                                                                                onFocus={e => {
+                                                                                                                    if (!isActiveEdit) {
+                                                                                                                        startEditingOverride(
+                                                                                                                            oKey,
+                                                                                                                            resolved.nominal,
+                                                                                                                            hasExplicitOverride ? customFeeOptionOverrides[oKey] : undefined
+                                                                                                                        );
+                                                                                                                    }
+                                                                                                                    e.currentTarget.select();
+                                                                                                                }}
+                                                                                                                onChange={e => {
+                                                                                                                    const cleanDigits = e.target.value.replace(/[^0-9]/g, '');
+                                                                                                                    if (!isActiveEdit) {
+                                                                                                                        editingOverridePrevRef.current = hasExplicitOverride
+                                                                                                                            ? customFeeOptionOverrides[oKey]
+                                                                                                                            : undefined;
+                                                                                                                        setEditingOverrideKey(oKey);
+                                                                                                                    }
+                                                                                                                    setEditingOverrideDraft(cleanDigits);
+                                                                                                                    handleSetOptionNominalOverride(j.id, cf.fieldId, opt.value, cleanDigits);
+                                                                                                                }}
+                                                                                                                onKeyDown={e => {
+                                                                                                                    if (e.key === 'Enter') {
+                                                                                                                        e.preventDefault();
+                                                                                                                        commitEditingOverride(j.id, cf.fieldId, opt.value, true);
+                                                                                                                    } else if (e.key === 'Escape') {
+                                                                                                                        e.preventDefault();
+                                                                                                                        cancelEditingOverride(j.id, cf.fieldId, opt.value);
+                                                                                                                    }
+                                                                                                                }}
+                                                                                                                onBlur={() => {
+                                                                                                                    if (editingOverrideKey === oKey) {
+                                                                                                                        commitEditingOverride(j.id, cf.fieldId, opt.value, false);
+                                                                                                                    }
+                                                                                                                }}
+                                                                                                                className="w-24 bg-white border border-emerald-400 rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                                                                                                             />
+                                                                                                            {isActiveEdit && (
+                                                                                                                <button
+                                                                                                                    type="button"
+                                                                                                                    onMouseDown={e => {
+                                                                                                                        e.preventDefault();
+                                                                                                                        commitEditingOverride(j.id, cf.fieldId, opt.value, true);
+                                                                                                                    }}
+                                                                                                                    className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] cursor-pointer leading-none"
+                                                                                                                    title="Simpan tarif (Enter)"
+                                                                                                                >
+                                                                                                                    ✓
+                                                                                                                </button>
+                                                                                                            )}
                                                                                                             {resolved.isOverridden && (
                                                                                                                 <button
                                                                                                                     type="button"
-                                                                                                                    onClick={() => handleClearOptionNominalOverride(j.id, cf.fieldId, opt.value)}
+                                                                                                                    onMouseDown={e => {
+                                                                                                                        e.preventDefault();
+                                                                                                                        handleClearOptionNominalOverride(j.id, cf.fieldId, opt.value);
+                                                                                                                    }}
                                                                                                                     className="text-slate-400 hover:text-rose-600 cursor-pointer"
                                                                                                                     title="Reset ke nominal otomatis"
                                                                                                                 >
@@ -2014,13 +2153,30 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                                                                         </div>
                                                                                                     ) : (
                                                                                                         <div className="flex items-center gap-1.5 shrink-0">
-                                                                                                            <span className={`font-mono tabular-nums font-bold ${resolved.nominal > 0 ? 'text-emerald-800' : 'text-slate-400'}`}>
+                                                                                                            <button
+                                                                                                                type="button"
+                                                                                                                onClick={() =>
+                                                                                                                    isMapped &&
+                                                                                                                    startEditingOverride(
+                                                                                                                        oKey,
+                                                                                                                        resolved.nominal,
+                                                                                                                        hasExplicitOverride ? customFeeOptionOverrides[oKey] : undefined
+                                                                                                                    )
+                                                                                                                }
+                                                                                                                className={`font-mono tabular-nums font-bold ${resolved.nominal > 0 ? 'text-emerald-800' : 'text-slate-400'} ${isMapped ? 'hover:underline cursor-pointer' : 'cursor-default'}`}
+                                                                                                            >
                                                                                                                 {resolved.nominal > 0 ? formatRupiah(resolved.nominal) : 'Rp 0'}
-                                                                                                            </span>
+                                                                                                            </button>
                                                                                                             {isMapped && (
                                                                                                                 <button
                                                                                                                     type="button"
-                                                                                                                    onClick={() => setEditingOverrideKey(oKey)}
+                                                                                                                    onClick={() =>
+                                                                                                                        startEditingOverride(
+                                                                                                                            oKey,
+                                                                                                                            resolved.nominal,
+                                                                                                                            hasExplicitOverride ? customFeeOptionOverrides[oKey] : undefined
+                                                                                                                        )
+                                                                                                                    }
                                                                                                                     className="text-[9px] text-indigo-700 hover:underline cursor-pointer"
                                                                                                                 >
                                                                                                                     ubah
@@ -2051,7 +2207,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                             </div>
                                                         </div>
                                                     );
-                                                })}
+                                                });
+                                                })()}
                                             </div>
                                         )}
 

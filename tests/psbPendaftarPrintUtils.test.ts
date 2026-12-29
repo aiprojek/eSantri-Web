@@ -630,4 +630,436 @@ describe('psbPendaftarPrintUtils', () => {
         expect(sumBeasiswa.totalBiayaMasuk).toBe(0);
         expect(sumBeasiswa.rincianText).toBe('Paket Biaya: Beasiswa Penuh');
     });
+
+    it('matches healed label keys against template fieldId, parses Rp shorthand, and normalizes JSON array override keys', () => {
+        // Rp + Indonesian shorthand must NOT truncate to 15 / 500 / 2
+        expect(parseNominalFromCustomValue('Paket A - Rp 1,5 jt')).toBe(1500000);
+        expect(parseNominalFromCustomValue('Infaq Rp 500rb')).toBe(500000);
+        expect(parseNominalFromCustomValue('Rp 2 juta')).toBe(2000000);
+        expect(parseNominalFromCustomValue('Rp 2.5jt')).toBe(2500000);
+        expect(parseNominalFromCustomValue('Pangkal Rp 1,5 jt + Seragam Rp 500.000')).toBe(2000000);
+
+        const settings = createMockSettings();
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            customFields: [],
+            templates: [
+                {
+                    id: 'tpl_mts',
+                    name: 'Form MTs',
+                    targetJenjangId: 1,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'field_1791259609262',
+                            type: 'radio',
+                            label: 'Pilihan Biaya Daftar Ulang',
+                            options: ['Paket A (Rp 1,5 jt)', 'Paket B (Rp 2 juta)'],
+                            required: true,
+                        },
+                        {
+                            id: 'field_1791259609999',
+                            type: 'checkbox',
+                            label: 'Tambahan Perlengkapan',
+                            options: ['Seragam', 'Kitab'],
+                            required: false,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // Simulates data already healed by healPendaftarRecordWithDetails (field_xxx key replaced by human label)
+        const pHealed = createMockPendaftar({
+            id: 401,
+            jenjangId: 1,
+            customData: JSON.stringify({
+                'Pilihan Biaya Daftar Ulang': 'Paket A (Rp 1,5 jt)',
+                'Tambahan Perlengkapan': JSON.stringify(['Seragam', 'Kitab']),
+            }),
+        });
+
+        // Simulates an unhealed legacy record still keyed by raw field_xxx
+        const pUnhealed = createMockPendaftar({
+            id: 402,
+            jenjangId: 1,
+            customData: JSON.stringify({
+                field_1791259609262: 'Paket B (Rp 2 juta)',
+            }),
+        });
+
+        const catalog = getPsbFormChecklistCatalog(settings, [pHealed, pUnhealed]);
+        const matchingRows = catalog.customFields.filter(c => c.label === 'Pilihan Biaya Daftar Ulang');
+        expect(matchingRows).toHaveLength(1);
+        expect(matchingRows[0].fieldId).toBe('field_1791259609262');
+        expect(matchingRows[0].countByJenjang[1]).toBe(2);
+        expect(matchingRows[0].nonZeroByJenjang[1]).toBe(2);
+
+        const overrideKey = buildCustomFeeOptionOverrideKey(1, 'field_1791259609999', 'Seragam, Kitab');
+        const config: PsbFinanceConfig = {
+            financeSourceMode: 'form',
+            includeBiayaPendaftaran: false,
+            selectedBiayaIds: [101],
+            selectedCustomFeeFieldIds: [],
+            selectedCustomFeeFieldIdsByJenjang: {
+                1: ['field_1791259609262', 'field_1791259609999'],
+            },
+            customFeeOptionOverrides: {
+                [overrideKey]: 450000,
+            },
+            customFees: [],
+            catatanKeuangan: '',
+        };
+
+        const sumHealed = computePendaftarFinanceSummary(pHealed, settings, config, new Map());
+        expect(sumHealed.totalFormCustomBiaya).toBe(1950000);
+        expect(sumHealed.totalBiayaMasuk).toBe(1950000);
+
+        const recap = buildPsbPerJenjangFeeRecap([pHealed, pUnhealed], settings, config);
+        expect(recap).toHaveLength(1);
+        expect(recap[0].groupSubtotal).toBe(3950000);
+
+        // Reverse lookup: legacy localStorage storing human label still reads unhealed field_xxx
+        const legacyLabelConfig: PsbFinanceConfig = {
+            ...config,
+            selectedCustomFeeFieldIdsByJenjang: { 1: ['Pilihan Biaya Daftar Ulang'] },
+        };
+        const sumUnhealedViaLabel = computePendaftarFinanceSummary(pUnhealed, settings, legacyLabelConfig, new Map());
+        expect(sumUnhealedViaLabel.totalFormCustomBiaya).toBe(2000000);
+        expect(sumUnhealedViaLabel.totalBiayaMasuk).toBe(2000000);
+    });
+
+    it('isolates same-label fields across templates and main form per jenjang without double-counting', () => {
+        const settings = createMockSettings();
+        settings.jenjang = [
+            { id: 1, nama: 'MTs', kode: 'MTS' },
+            { id: 2, nama: 'MA', kode: 'MA' },
+            { id: 3, nama: 'SMK', kode: 'SMK' },
+        ] as unknown as PondokSettings['jenjang'];
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            customFields: [
+                {
+                    id: 'wajib_main',
+                    type: 'radio',
+                    label: 'Wajib Mondok',
+                    options: ['Ya (Rp 1.000.000)', 'Tidak'],
+                    required: true,
+                },
+            ],
+            templates: [
+                {
+                    id: 'tpl_mts',
+                    name: 'Form MTs',
+                    targetJenjangId: 1,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'wajib_mts',
+                            type: 'radio',
+                            label: 'Wajib Mondok',
+                            options: ['Ya (Rp 1.500.000)', 'Tidak'],
+                            required: true,
+                        },
+                    ],
+                },
+                {
+                    id: 'tpl_ma',
+                    name: 'Form MA',
+                    targetJenjangId: 2,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'wajib_ma',
+                            type: 'radio',
+                            label: 'Wajib Mondok',
+                            options: ['Ya (Rp 2.250.000)', 'Tidak'],
+                            required: true,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const pMts = createMockPendaftar({
+            id: 501,
+            jenjangId: 1,
+            customData: JSON.stringify({ 'Wajib Mondok': 'Ya (Rp 1.500.000)' }),
+        });
+        const pMa = createMockPendaftar({
+            id: 502,
+            jenjangId: 2,
+            customData: JSON.stringify({ 'Wajib Mondok': 'Ya (Rp 2.250.000)' }),
+        });
+        const pSmk = createMockPendaftar({
+            id: 503,
+            jenjangId: 3,
+            customData: JSON.stringify({ 'Wajib Mondok': 'Ya (Rp 1.000.000)' }),
+        });
+
+        const allRows = [pMts, pMa, pSmk];
+        const catalog = getPsbFormChecklistCatalog(settings, allRows);
+
+        const mainItem = catalog.customFields.find(c => c.fieldId === 'wajib_main')!;
+        const mtsItem = catalog.customFields.find(c => c.fieldId === 'wajib_mts')!;
+        const maItem = catalog.customFields.find(c => c.fieldId === 'wajib_ma')!;
+
+        expect(mtsItem.jenjangIds).toEqual([1]);
+        expect(mtsItem.countByJenjang).toEqual({ 1: 1 });
+
+        expect(maItem.jenjangIds).toEqual([2]);
+        expect(maItem.countByJenjang).toEqual({ 2: 1 });
+
+        // Main form field must NOT steal MTs or MA answers; it only receives SMK (jenjang without its own template field)
+        expect(mainItem.jenjangIds).toEqual([3]);
+        expect(mainItem.countByJenjang).toEqual({ 3: 1 });
+
+        // Even if stale localStorage includes all 3 IDs for every jenjang, totals must never double-count
+        const staleConfig: PsbFinanceConfig = {
+            financeSourceMode: 'form',
+            includeBiayaPendaftaran: false,
+            selectedBiayaIds: [101, 102],
+            selectedCustomFeeFieldIds: ['wajib_main', 'wajib_mts', 'wajib_ma'],
+            selectedCustomFeeFieldIdsByJenjang: {
+                1: ['wajib_main', 'wajib_mts', 'wajib_ma'],
+                2: ['wajib_main', 'wajib_mts', 'wajib_ma'],
+                3: ['wajib_main', 'wajib_mts', 'wajib_ma'],
+            },
+            customFees: [],
+            catatanKeuangan: '',
+        };
+
+        expect(computePendaftarFinanceSummary(pMts, settings, staleConfig, new Map()).totalBiayaMasuk).toBe(1500000);
+        expect(computePendaftarFinanceSummary(pMa, settings, staleConfig, new Map()).totalBiayaMasuk).toBe(2250000);
+        expect(computePendaftarFinanceSummary(pSmk, settings, staleConfig, new Map()).totalBiayaMasuk).toBe(1000000);
+
+        const recap = buildPsbPerJenjangFeeRecap(allRows, settings, staleConfig);
+        expect(recap).toHaveLength(3);
+        expect(recap[0].jenjangName).toBe('MTs');
+        expect(recap[0].groupSubtotal).toBe(1500000);
+        expect(recap[1].jenjangName).toBe('MA');
+        expect(recap[1].groupSubtotal).toBe(2250000);
+        expect(recap[2].jenjangName).toBe('SMK');
+        expect(recap[2].groupSubtotal).toBe(1000000);
+    });
+
+    it('auto-detects Siap/Tidak Siap fee questions while blocking stray other-jenjang fields and scoped psbConfig from leaking into Ibtidaiyah', () => {
+        const settings = createMockSettings();
+        settings.jenjang = [
+            { id: 1, nama: 'Ibtidaiyah', kode: 'IBT' },
+            { id: 2, nama: 'Tsanawiyah', kode: 'TSN' },
+        ] as unknown as PondokSettings['jenjang'];
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            // Main form itself was saved targeting Tsanawiyah while templates also exist
+            targetJenjangId: 2,
+            customFields: [
+                {
+                    id: 'tsn_main_gedung',
+                    type: 'radio',
+                    label: 'Infaq Gedung Tsanawiyah',
+                    options: ['Siap', 'Tidak Siap'],
+                    required: true,
+                },
+            ],
+            templates: [
+                {
+                    id: 'tpl_ibt',
+                    name: 'Form Ibtidaiyah',
+                    targetJenjangId: 1,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'ibt_mondok',
+                            type: 'radio',
+                            label: 'Wajib Mondok',
+                            options: ['Siap', 'Tidak Siap'],
+                            required: true,
+                        },
+                        {
+                            id: 'ibt_disiplin',
+                            type: 'radio',
+                            label: 'Siap Patuh Tata Tertib',
+                            options: ['Siap', 'Tidak Siap'],
+                            required: true,
+                        },
+                    ],
+                },
+                {
+                    id: 'tpl_tsn',
+                    name: 'Form Tsanawiyah',
+                    targetJenjangId: 2,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'tsn_kitab',
+                            type: 'radio',
+                            label: 'Kesanggupan Biaya Kitab TSN',
+                            options: ['Siap', 'Tidak Siap'],
+                            required: true,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // Even if an Ibtidaiyah applicant carries a stray key belonging exclusively to Tsanawiyah,
+        // it must NOT leak into Ibtidaiyah's catalog, rincian, total, or recap.
+        const pIbt = createMockPendaftar({
+            id: 601,
+            jenjangId: 1,
+            customData: JSON.stringify({
+                ibt_mondok: 'Siap',
+                ibt_disiplin: 'Siap',
+                tsn_kitab: 'Siap',
+                tsn_main_gedung: 'Siap',
+            }),
+        });
+        const pTsn = createMockPendaftar({
+            id: 602,
+            jenjangId: 2,
+            customData: JSON.stringify({
+                tsn_kitab: 'Siap',
+                tsn_main_gedung: 'Siap',
+            }),
+        });
+
+        const catalog = getPsbFormChecklistCatalog(settings, [pIbt, pTsn]);
+        const auto = buildAutoCustomFeeFieldMapping(catalog, settings.jenjang);
+
+        // Siap/Tidak Siap fee questions are auto-detected per jenjang; policy question is ignored
+        expect(auto.byJenjang[1]).toEqual(['ibt_mondok']);
+        expect(auto.byJenjang[2]?.sort()).toEqual(['tsn_kitab', 'tsn_main_gedung']);
+        expect(auto.globalIds).toEqual([]);
+
+        // Stray Tsanawiyah fields must NOT have Ibtidaiyah (1) in their jenjangIds or countByJenjang
+        const tsnKitab = catalog.customFields.find(c => c.fieldId === 'tsn_kitab')!;
+        const tsnMainGedung = catalog.customFields.find(c => c.fieldId === 'tsn_main_gedung')!;
+        expect(tsnKitab.jenjangIds).toEqual([2]);
+        expect(tsnKitab.countByJenjang[1] || 0).toBe(0);
+        expect(tsnMainGedung.jenjangIds).toEqual([2]);
+        expect(tsnMainGedung.countByJenjang[1] || 0).toBe(0);
+
+        const config: PsbFinanceConfig = {
+            financeSourceMode: 'form',
+            includeBiayaPendaftaran: false,
+            selectedBiayaIds: [],
+            selectedCustomFeeFieldIds: ['tsn_kitab', 'tsn_main_gedung'], // stale global leak attempt
+            selectedCustomFeeFieldIdsByJenjang: {
+                1: ['ibt_mondok', 'tsn_kitab'], // stale per-jenjang leak attempt
+                2: ['tsn_kitab', 'tsn_main_gedung'],
+            },
+            customFeeOptionOverrides: {
+                [buildCustomFeeOptionOverrideKey(1, 'ibt_mondok', 'Siap')]: 1200000,
+                [buildCustomFeeOptionOverrideKey(2, 'tsn_kitab', 'Siap')]: 400000,
+                [buildCustomFeeOptionOverrideKey(2, 'tsn_main_gedung', 'Siap')]: 900000,
+            },
+            customFees: [],
+            catatanKeuangan: '',
+        };
+
+        const sumIbt = computePendaftarFinanceSummary(pIbt, settings, config, new Map());
+        expect(sumIbt.totalBiayaMasuk).toBe(1200000);
+        expect(sumIbt.rincianText).toContain('Wajib Mondok');
+        expect(sumIbt.rincianText).not.toContain('Kitab TSN');
+        expect(sumIbt.rincianText).not.toContain('Gedung Tsanawiyah');
+
+        const sumTsn = computePendaftarFinanceSummary(pTsn, settings, config, new Map());
+        expect(sumTsn.totalBiayaMasuk).toBe(1300000);
+    });
+
+    it('blocks healed other-jenjang labels in customData and preserves template ownership even when psbConfig.customFields lacks targetJenjangId', () => {
+        const settings = createMockSettings();
+        settings.jenjang = [
+            { id: 1, nama: 'Ibtidaiyah', kode: 'IBT' },
+            { id: 2, nama: 'Tsanawiyah', kode: 'TSN' },
+        ] as unknown as PondokSettings['jenjang'];
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            // Main working copy lacks targetJenjangId (0/undefined) while holding Tsanawiyah's fields
+            targetJenjangId: undefined,
+            customFields: [
+                {
+                    id: 'tsn_seragam',
+                    type: 'radio',
+                    label: 'Biaya Seragam Tsanawiyah',
+                    options: ['Siap', 'Tidak Siap'],
+                    required: true,
+                },
+            ],
+            templates: [
+                {
+                    id: 'tpl_ibt',
+                    name: 'Form Ibtidaiyah',
+                    targetJenjangId: 1,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'ibt_spp',
+                            type: 'radio',
+                            label: 'Kesanggupan Syahriyah IBT',
+                            options: ['Siap', 'Tidak Siap'],
+                            required: true,
+                        },
+                    ],
+                },
+                {
+                    id: 'tpl_tsn',
+                    name: 'Form Tsanawiyah',
+                    targetJenjangId: 2,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'tsn_seragam',
+                            type: 'radio',
+                            label: 'Biaya Seragam Tsanawiyah',
+                            options: ['Siap', 'Tidak Siap'],
+                            required: true,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // Simulates an Ibtidaiyah applicant carrying BOTH raw tsn_seragam and healed 'Biaya Seragam Tsanawiyah'
+        // (for instance if applicant changed jenjang after heal or shared sheet included other-jenjang column)
+        const pIbt = createMockPendaftar({
+            id: 701,
+            jenjangId: 1,
+            customData: JSON.stringify({
+                ibt_spp: 'Siap',
+                tsn_seragam: 'Siap',
+                'Biaya Seragam Tsanawiyah': 'Siap',
+            }),
+        });
+        const pTsn = createMockPendaftar({
+            id: 702,
+            jenjangId: 2,
+            customData: JSON.stringify({
+                'Biaya Seragam Tsanawiyah': 'Siap',
+            }),
+        });
+
+        const catalog = getPsbFormChecklistCatalog(settings, [pIbt, pTsn]);
+
+        // Must NOT synthesize a fake Data Pendaftar item for 'Biaya Seragam Tsanawiyah' under Ibtidaiyah
+        const seragamItems = catalog.customFields.filter(c => c.label === 'Biaya Seragam Tsanawiyah');
+        expect(seragamItems).toHaveLength(1);
+        expect(seragamItems[0].fieldId).toBe('tsn_seragam');
+        expect(seragamItems[0].jenjangIds).toEqual([2]);
+        expect(seragamItems[0].countByJenjang[1] || 0).toBe(0);
+        expect(seragamItems[0].optionBreakdownByJenjang[1]).toBeUndefined();
+        expect(seragamItems[0].countByJenjang[2]).toBe(1);
+
+        const auto = buildAutoCustomFeeFieldMapping(catalog, settings.jenjang);
+        expect(auto.byJenjang[1]).toEqual(['ibt_spp']);
+        expect(auto.byJenjang[2]).toEqual(['tsn_seragam']);
+    });
 });

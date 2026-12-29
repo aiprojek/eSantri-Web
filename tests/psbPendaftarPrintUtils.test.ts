@@ -4,8 +4,12 @@ import {
     PSB_COLUMN_PRESETS,
     PSB_PRINT_COLUMNS,
     PsbFinanceConfig,
+    buildAutoCustomFeeFieldMapping,
+    buildCustomFeeOptionOverrideKey,
     buildPsbExcelRows,
+    buildPsbPerJenjangFeeRecap,
     computePendaftarFinanceSummary,
+    formatCustomFeeOptionLabel,
     getDefaultEnrollmentBiayaIds,
     getPendaftarColumnValue,
     getPsbCustomPrintColumns,
@@ -346,5 +350,284 @@ describe('psbPendaftarPrintUtils', () => {
         expect(groups[3].title).toContain('Jenjang: MA');
         expect(groups[3].title).toContain('Putri');
         expect(groups[3].items.map(p => p.namaLengkap)).toEqual(['Aisyah']);
+    });
+
+    it('supports form-driven per-jenjang fee mapping across unified finance recap columns', () => {
+        const settings = createMockSettings();
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            customFields: [],
+            templates: [
+                {
+                    id: 'tpl_mts',
+                    name: 'Form MTs',
+                    targetJenjangId: 1,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'infaq_mts',
+                            type: 'radio',
+                            label: 'Pilihan Biaya Masuk MTs',
+                            options: ['Paket A (Rp 1.500.000)', 'Beasiswa Penuh'],
+                            required: true,
+                        },
+                    ],
+                },
+                {
+                    id: 'tpl_ma',
+                    name: 'Form MA',
+                    targetJenjangId: 2,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'biaya_ma',
+                            type: 'select',
+                            label: 'Pilihan Infaq Masuk MA',
+                            options: ['Paket Reguler - Rp 2.750.000', 'Paket Asrama - Rp 3.500.000'],
+                            required: true,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const pMts = createMockPendaftar({
+            id: 101,
+            jenjangId: 1,
+            customData: JSON.stringify({ infaq_mts: 'Paket A (Rp 1.500.000)' }),
+        });
+        const pMtsBeasiswa = createMockPendaftar({
+            id: 102,
+            jenjangId: 1,
+            customData: JSON.stringify({ infaq_mts: 'Beasiswa Penuh' }),
+        });
+        const pMa = createMockPendaftar({
+            id: 103,
+            jenjangId: 2,
+            customData: JSON.stringify({ biaya_ma: 'Paket Reguler - Rp 2.750.000' }),
+        });
+
+        const catalog = getPsbFormChecklistCatalog(settings, [pMts, pMtsBeasiswa, pMa]);
+        const auto = buildAutoCustomFeeFieldMapping(catalog, settings.jenjang);
+
+        expect(auto.byJenjang[1]).toEqual(['infaq_mts']);
+        expect(auto.byJenjang[2]).toEqual(['biaya_ma']);
+        expect(auto.globalIds).toEqual([]);
+
+        expect(formatCustomFeeOptionLabel('Paket A (Rp 1.500.000)')).toBe('Paket A');
+        expect(formatCustomFeeOptionLabel('Paket Reguler - Rp 2.750.000')).toBe('Paket Reguler');
+        expect(formatCustomFeeOptionLabel('Rp 1.500.000')).toBeUndefined();
+
+        const formModeConfig: PsbFinanceConfig = {
+            financeSourceMode: 'form',
+            includeBiayaPendaftaran: false,
+            selectedBiayaIds: [101, 102, 103], // must be ignored in 'form' mode
+            selectedCustomFeeFieldIds: [],
+            selectedCustomFeeFieldIdsByJenjang: auto.byJenjang,
+            customFees: [],
+            catatanKeuangan: '',
+        };
+
+        const sumMts = computePendaftarFinanceSummary(pMts, settings, formModeConfig, new Map());
+        expect(sumMts.totalBiayaMasuk).toBe(1500000);
+        expect(sumMts.rincianText).toContain('Pilihan Biaya Masuk MTs (Paket A)');
+        expect(sumMts.rincianText).not.toContain('Uang Pangkal MTs');
+
+        const sumMtsBeasiswa = computePendaftarFinanceSummary(pMtsBeasiswa, settings, formModeConfig, new Map());
+        expect(sumMtsBeasiswa.totalBiayaMasuk).toBe(0);
+        expect(sumMtsBeasiswa.rincianText).toBe('Pilihan Biaya Masuk MTs: Beasiswa Penuh');
+
+        const sumMa = computePendaftarFinanceSummary(pMa, settings, formModeConfig, new Map());
+        expect(sumMa.totalBiayaMasuk).toBe(2750000);
+        expect(sumMa.rincianText).toContain('Pilihan Infaq Masuk MA (Paket Reguler)');
+        expect(sumMa.rincianText).not.toContain('Uang Pangkal MA');
+
+        // Master mode explicitly ignores form custom fields
+        const masterModeConfig: PsbFinanceConfig = {
+            ...formModeConfig,
+            financeSourceMode: 'master',
+        };
+        const sumMtsMaster = computePendaftarFinanceSummary(pMts, settings, masterModeConfig, new Map());
+        expect(sumMtsMaster.totalBiayaMasuk).toBe(2650000); // 2.000k Pangkal MTs + 650k Seragam
+        expect(sumMtsMaster.rincianText).not.toContain('Paket A');
+
+        // Combined mode sums both master + form fee choice
+        const combinedModeConfig: PsbFinanceConfig = {
+            ...formModeConfig,
+            financeSourceMode: 'combined',
+        };
+        const sumMtsCombined = computePendaftarFinanceSummary(pMts, settings, combinedModeConfig, new Map());
+        expect(sumMtsCombined.totalBiayaMasuk).toBe(4150000); // 2.650k master + 1.500k form
+    });
+
+    it('groups identical shared questions by jenjang with separate option breakdowns, overrides, shorthand Rp parsing, and recap totals', () => {
+        expect(parseNominalFromCustomValue('Paket 1,5 jt')).toBe(1500000);
+        expect(parseNominalFromCustomValue('Infaq 500rb')).toBe(500000);
+        expect(parseNominalFromCustomValue('Seragam 750 ribu')).toBe(750000);
+
+        const settings = createMockSettings();
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            customFields: [
+                {
+                    id: 'pilihan_biaya',
+                    type: 'radio',
+                    label: 'Pilihan Paket Biaya Masuk',
+                    required: true,
+                },
+            ],
+            templates: [],
+        };
+
+        const pMts1 = createMockPendaftar({
+            id: 201,
+            jenjangId: 1,
+            customData: JSON.stringify({ pilihan_biaya: 'Paket Reguler' }),
+        });
+        const pMts2 = createMockPendaftar({
+            id: 202,
+            jenjangId: 1,
+            customData: JSON.stringify({ pilihan_biaya: 'Paket Reguler' }),
+        });
+        const pMts3 = createMockPendaftar({
+            id: 203,
+            jenjangId: 1,
+            customData: JSON.stringify({ pilihan_biaya: 'Beasiswa' }),
+        });
+        const pMa1 = createMockPendaftar({
+            id: 204,
+            jenjangId: 2,
+            customData: JSON.stringify({ pilihan_biaya: 'Paket Reguler' }),
+        });
+        const pMa2 = createMockPendaftar({
+            id: 205,
+            jenjangId: 2,
+            customData: JSON.stringify({ pilihan_biaya: 'Paket Asrama - 3,5 jt' }),
+        });
+
+        const allRows = [pMts1, pMts2, pMts3, pMa1, pMa2];
+        const catalog = getPsbFormChecklistCatalog(settings, allRows);
+        const sharedField = catalog.customFields.find(c => c.fieldId === 'pilihan_biaya')!;
+
+        expect(sharedField.countByJenjang[1]).toBe(3);
+        expect(sharedField.countByJenjang[2]).toBe(2);
+        expect(sharedField.optionBreakdownByJenjang[1].map(o => `${o.value}:${o.count}`)).toEqual([
+            'Paket Reguler:2',
+            'Beasiswa:1',
+        ]);
+        expect(sharedField.optionBreakdownByJenjang[2].map(o => `${o.value}:${o.count}`)).toEqual([
+            'Paket Asrama - 3,5 jt:1',
+            'Paket Reguler:1',
+        ]);
+
+        // Same answer label ("Paket Reguler") can have DIFFERENT tariffs per jenjang
+        const overrides: Record<string, number> = {
+            [buildCustomFeeOptionOverrideKey(1, 'pilihan_biaya', 'Paket Reguler')]: 1500000,
+            [buildCustomFeeOptionOverrideKey(2, 'pilihan_biaya', 'Paket Reguler')]: 2500000,
+        };
+
+        const financeConfig: PsbFinanceConfig = {
+            financeSourceMode: 'form',
+            includeBiayaPendaftaran: false,
+            selectedBiayaIds: [101, 102, 103],
+            selectedCustomFeeFieldIds: [],
+            selectedCustomFeeFieldIdsByJenjang: {
+                1: ['pilihan_biaya'],
+                2: ['pilihan_biaya'],
+            },
+            customFeeOptionOverrides: overrides,
+            customFees: [],
+            catatanKeuangan: '',
+        };
+
+        expect(computePendaftarFinanceSummary(pMts1, settings, financeConfig, new Map()).totalBiayaMasuk).toBe(1500000);
+        expect(computePendaftarFinanceSummary(pMa1, settings, financeConfig, new Map()).totalBiayaMasuk).toBe(2500000);
+        expect(computePendaftarFinanceSummary(pMa2, settings, financeConfig, new Map()).totalBiayaMasuk).toBe(3500000);
+
+        const recap = buildPsbPerJenjangFeeRecap(allRows, settings, financeConfig);
+        expect(recap).toHaveLength(2);
+
+        const mtsRecap = recap[0];
+        expect(mtsRecap.jenjangName).toBe('MTs');
+        expect(mtsRecap.totalApplicants).toBe(3);
+        expect(mtsRecap.groupSubtotal).toBe(3000000); // 2 * 1.500.000 + 1 * 0
+
+        const maRecap = recap[1];
+        expect(maRecap.jenjangName).toBe('MA');
+        expect(maRecap.totalApplicants).toBe(2);
+        expect(maRecap.groupSubtotal).toBe(6000000); // 1 * 2.500.000 + 1 * 3.500.000
+    });
+
+    it('parses ungrouped/comma-grouped amounts safely, coerces string jenjangId, reports component totals, and prevents old tagihan fallback in form mode', () => {
+        expect(parseNominalFromCustomValue('Paket A 1500000')).toBe(1500000);
+        expect(parseNominalFromCustomValue('Option B (2,750,000)')).toBe(2750000);
+        expect(parseNominalFromCustomValue('Angkatan 2026')).toBe(0);
+        expect(parseNominalFromCustomValue('081234567890')).toBe(0);
+        expect(parseNominalFromCustomValue('3517011005130001')).toBe(0);
+
+        const settings = createMockSettings();
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            customFields: [{ id: 'paket_biaya', type: 'radio', label: 'Paket Biaya', required: true }],
+            templates: [],
+        };
+
+        const pStringJenjang = createMockPendaftar({
+            id: 301,
+            jenjangId: '1' as unknown as number,
+            customData: JSON.stringify({ paket_biaya: 'Paket A 1500000' }),
+        });
+
+        const pBeasiswaWithOldTagihan = createMockPendaftar({
+            id: 302,
+            santriId: 777,
+            jenjangId: 1,
+            customData: JSON.stringify({ paket_biaya: 'Beasiswa Penuh' }),
+        });
+
+        const oldTagihanMap = new Map<number, Tagihan[]>([
+            [
+                777,
+                [
+                    {
+                        id: 9001,
+                        santriId: 777,
+                        biayaId: 101,
+                        deskripsi: 'Uang Pangkal Lama',
+                        bulan: 7,
+                        tahun: 2026,
+                        nominal: 2000000,
+                        sudahDicicil: 0,
+                        isCicilan: false,
+                        status: 'Belum Lunas',
+                    },
+                ],
+            ],
+        ]);
+
+        const config: PsbFinanceConfig = {
+            financeSourceMode: 'form',
+            includeBiayaPendaftaran: false,
+            selectedBiayaIds: [101, 102],
+            selectedCustomFeeFieldIds: [],
+            selectedCustomFeeFieldIdsByJenjang: { 1: ['paket_biaya'] },
+            customFees: [{ id: 'm1', nama: 'Materai', nominal: 10000 }],
+            catatanKeuangan: '',
+        };
+
+        const sumStr = computePendaftarFinanceSummary(pStringJenjang, settings, config, new Map());
+        expect(sumStr.totalFormCustomBiaya).toBe(1500000);
+        expect(sumStr.totalMasterBiaya).toBe(0);
+        expect(sumStr.totalManualBiaya).toBe(10000);
+        expect(sumStr.totalBiayaMasuk).toBe(1510000);
+
+        // Beasiswa (nominal 0) with NO manual fee must NOT fall back to oldTagihan when in 'form' mode
+        const configNoManual: PsbFinanceConfig = { ...config, customFees: [] };
+        const sumBeasiswa = computePendaftarFinanceSummary(pBeasiswaWithOldTagihan, settings, configNoManual, oldTagihanMap);
+        expect(sumBeasiswa.totalFormCustomBiaya).toBe(0);
+        expect(sumBeasiswa.totalBiayaMasuk).toBe(0);
+        expect(sumBeasiswa.rincianText).toBe('Paket Biaya: Beasiswa Penuh');
     });
 });

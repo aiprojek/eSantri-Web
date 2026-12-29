@@ -18,10 +18,14 @@ import {
     PSB_PRINT_COLUMNS,
     PsbCustomFeeItem,
     PsbFinanceConfig,
+    PsbFinanceSourceMode,
     PsbPendaftarFinanceSummary,
     PsbPrintColumnCategory,
     PsbPrintGroupingMode,
+    buildAutoCustomFeeFieldMapping,
+    buildCustomFeeOptionOverrideKey,
     buildPsbExcelRows,
+    buildPsbPerJenjangFeeRecap,
     computePendaftarFinanceSummary,
     getDefaultEnrollmentBiayaIds,
     getPendaftarColumnValue,
@@ -32,6 +36,8 @@ import {
     getPsbFormChecklistCatalog,
     getPsbTableDensityStyle,
     groupPendaftarList,
+    resolveEffectiveCustomOptionNominal,
+    toNumericJenjangId,
 } from '../utils/psbPendaftarPrintUtils';
 
 export type PsbPrintScopeMode = 'filtered' | 'accepted' | 'selected' | 'all_year';
@@ -52,7 +58,16 @@ interface PsbPendaftarListPrintModalProps {
 const STORAGE_CUSTOM_FEES_KEY = 'psb_print_custom_fees_v1';
 const STORAGE_VISIBLE_COLS_KEY = 'psb_print_visible_columns_v1';
 const STORAGE_CUSTOM_FEE_FIELDS_KEY = 'psb_print_custom_fee_fields_v1';
+const STORAGE_CUSTOM_FEE_FIELDS_BY_JENJANG_KEY = 'psb_print_custom_fee_fields_by_jenjang_v1';
+const STORAGE_CUSTOM_FEE_OPTION_OVERRIDES_KEY = 'psb_print_custom_fee_option_overrides_v1';
+const STORAGE_FINANCE_SOURCE_MODE_KEY = 'psb_print_finance_source_mode_v1';
 const STORAGE_SEEN_CUSTOM_COLS_KEY = 'psb_print_seen_custom_cols_v1';
+
+const FINANCE_SOURCE_LABELS: Record<PsbFinanceSourceMode, string> = {
+    master: 'Master Biaya App',
+    form: 'Isian Form (Per Jenjang)',
+    combined: 'Gabungan',
+};
 
 const CATEGORY_TABS: Array<{ id: 'all' | PsbPrintColumnCategory; label: string }> = [
     { id: 'all', label: 'Semua' },
@@ -146,7 +161,30 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     const [newCustomFeeJenjangId, setNewCustomFeeJenjangId] = useState<string>('');
     const [catatanKeuangan, setCatatanKeuangan] = useState<string>(() => config.infoRekening || '');
     const [useTemplateBiayaPendaftaran, setUseTemplateBiayaPendaftaran] = useState<boolean>(true);
-    const [showAllFormCustomFields, setShowAllFormCustomFields] = useState<boolean>(false);
+    const [showFeeRecapSummary, setShowFeeRecapSummary] = useState<boolean>(true);
+    const [showAllPerJenjangFields, setShowAllPerJenjangFields] = useState<boolean>(false);
+    const [editingOverrideKey, setEditingOverrideKey] = useState<string | null>(null);
+    const [customFeeOptionOverrides, setCustomFeeOptionOverrides] = useState<Record<string, number>>(() => {
+        try {
+            const raw = localStorage.getItem(STORAGE_CUSTOM_FEE_OPTION_OVERRIDES_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+            }
+        } catch {
+            // ignore
+        }
+        return {};
+    });
+    const [financeSourceMode, setFinanceSourceMode] = useState<PsbFinanceSourceMode>(() => {
+        try {
+            const raw = localStorage.getItem(STORAGE_FINANCE_SOURCE_MODE_KEY);
+            if (raw === 'master' || raw === 'form' || raw === 'combined') return raw;
+        } catch {
+            // ignore
+        }
+        return 'master';
+    });
     const [selectedCustomFeeFieldIds, setSelectedCustomFeeFieldIds] = useState<string[]>(() => {
         try {
             const raw = localStorage.getItem(STORAGE_CUSTOM_FEE_FIELDS_KEY);
@@ -158,6 +196,18 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             // ignore
         }
         return [];
+    });
+    const [selectedCustomFeeFieldIdsByJenjang, setSelectedCustomFeeFieldIdsByJenjang] = useState<Record<number, string[]>>(() => {
+        try {
+            const raw = localStorage.getItem(STORAGE_CUSTOM_FEE_FIELDS_BY_JENJANG_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+            }
+        } catch {
+            // ignore
+        }
+        return {};
     });
     const [seenCustomColIds, setSeenCustomColIds] = useState<string[]>(() => {
         try {
@@ -273,6 +323,30 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
 
     useEffect(() => {
         try {
+            localStorage.setItem(STORAGE_CUSTOM_FEE_FIELDS_BY_JENJANG_KEY, JSON.stringify(selectedCustomFeeFieldIdsByJenjang));
+        } catch {
+            // ignore
+        }
+    }, [selectedCustomFeeFieldIdsByJenjang]);
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(STORAGE_CUSTOM_FEE_OPTION_OVERRIDES_KEY, JSON.stringify(customFeeOptionOverrides));
+        } catch {
+            // ignore
+        }
+    }, [customFeeOptionOverrides]);
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(STORAGE_FINANCE_SOURCE_MODE_KEY, financeSourceMode);
+        } catch {
+            // ignore
+        }
+    }, [financeSourceMode]);
+
+    useEffect(() => {
+        try {
             localStorage.setItem(STORAGE_SEEN_CUSTOM_COLS_KEY, JSON.stringify(seenCustomColIds));
         } catch {
             // ignore
@@ -285,7 +359,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         [settings, allPendaftarList]
     );
 
-    // Auto-sync brand-new financial custom fields added to the PSB form
+    // Auto-sync newly discovered nominal fee fields into unified per-jenjang / global mapping
+    // (without auto-bloating the table with separate columns for each jenjang)
     useEffect(() => {
         if (!isOpen || formCatalog.customFields.length === 0) return;
         const seenSet = new Set(seenCustomColIds);
@@ -294,33 +369,39 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
 
         setSeenCustomColIds(prev => [...new Set([...prev, ...unseen.map(u => u.columnId)])]);
 
-        const autoColsToInsert = unseen
-            .filter(cf => cf.isFinancial || cf.canBeFeeNominal)
-            .map(cf => cf.columnId);
+        const autoCandidates = unseen.filter(cf => cf.canBeFeeNominal && (cf.nonZeroNominalCount > 0 || cf.fieldType === 'number'));
+        if (autoCandidates.length === 0) return;
 
-        if (autoColsToInsert.length > 0) {
-            setVisibleColumns(prev => {
-                const missing = autoColsToInsert.filter(id => !prev.includes(id));
-                if (missing.length === 0) return prev;
-                const copy = [...prev];
-                const insertIdx = copy.findIndex(id => id === 'totalBiayaMasuk' || id === 'parafKeuangan');
-                if (insertIdx !== -1) {
-                    copy.splice(insertIdx, 0, ...missing);
-                } else {
-                    copy.push(...missing);
+        const validJenjangIds = new Set(settings.jenjang.map(j => j.id));
+        const globalToAdd: string[] = [];
+        const byJenjangToAdd: Record<number, string[]> = {};
+
+        for (const cf of autoCandidates) {
+            const scoped = cf.jenjangIds.filter(id => validJenjangIds.has(id));
+            if (scoped.length > 0) {
+                for (const jId of scoped) {
+                    if (!byJenjangToAdd[jId]) byJenjangToAdd[jId] = [];
+                    if (!byJenjangToAdd[jId].includes(cf.fieldId)) byJenjangToAdd[jId].push(cf.fieldId);
                 }
-                return copy;
+            } else if (!globalToAdd.includes(cf.fieldId)) {
+                globalToAdd.push(cf.fieldId);
+            }
+        }
+
+        if (globalToAdd.length > 0) {
+            setSelectedCustomFeeFieldIds(prev => [...new Set([...prev, ...globalToAdd])]);
+        }
+        if (Object.keys(byJenjangToAdd).length > 0) {
+            setSelectedCustomFeeFieldIdsByJenjang(prev => {
+                const next = { ...prev };
+                for (const [jIdStr, ids] of Object.entries(byJenjangToAdd)) {
+                    const jId = Number(jIdStr);
+                    next[jId] = Array.from(new Set([...(next[jId] || []), ...ids]));
+                }
+                return next;
             });
         }
-
-        const autoFeeIds = unseen
-            .filter(cf => cf.canBeFeeNominal && (cf.nonZeroNominalCount > 0 || cf.fieldType === 'number'))
-            .map(cf => cf.fieldId);
-
-        if (autoFeeIds.length > 0) {
-            setSelectedCustomFeeFieldIds(prev => [...new Set([...prev, ...autoFeeIds])]);
-        }
-    }, [isOpen, formCatalog.customFields, seenCustomColIds]);
+    }, [isOpen, formCatalog.customFields, seenCustomColIds, settings.jenjang]);
 
     // Merge standard + dynamic custom fields columns
     const allColumnDefs = useMemo(() => {
@@ -483,16 +564,47 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
 
     const financeConfig: PsbFinanceConfig = useMemo(
         () => ({
+            financeSourceMode,
             includeBiayaPendaftaran,
             biayaPendaftaranOverride,
             useTemplateBiayaPendaftaran,
             selectedBiayaIds,
             selectedCustomFeeFieldIds,
+            selectedCustomFeeFieldIdsByJenjang,
+            customFeeOptionOverrides,
             customFees,
             catatanKeuangan,
         }),
-        [includeBiayaPendaftaran, biayaPendaftaranOverride, useTemplateBiayaPendaftaran, selectedBiayaIds, selectedCustomFeeFieldIds, customFees, catatanKeuangan]
+        [
+            financeSourceMode,
+            includeBiayaPendaftaran,
+            biayaPendaftaranOverride,
+            useTemplateBiayaPendaftaran,
+            selectedBiayaIds,
+            selectedCustomFeeFieldIds,
+            selectedCustomFeeFieldIdsByJenjang,
+            customFeeOptionOverrides,
+            customFees,
+            catatanKeuangan,
+        ]
     );
+
+    const perJenjangFeeRecap = useMemo(
+        () => buildPsbPerJenjangFeeRecap(scopedRows, settings, financeConfig),
+        [scopedRows, settings, financeConfig]
+    );
+
+    const mappedFormFeeStats = useMemo(() => {
+        const jenjangWithMapping = Object.values(selectedCustomFeeFieldIdsByJenjang).filter(ids => ids.length > 0).length;
+        const totalPerJenjangFields = new Set(Object.values(selectedCustomFeeFieldIdsByJenjang).flat()).size;
+        const globalFields = selectedCustomFeeFieldIds.length;
+        return {
+            jenjangWithMapping,
+            totalUniqueFields: new Set([...Object.values(selectedCustomFeeFieldIdsByJenjang).flat(), ...selectedCustomFeeFieldIds]).size,
+            totalPerJenjangFields,
+            globalFields,
+        };
+    }, [selectedCustomFeeFieldIdsByJenjang, selectedCustomFeeFieldIds]);
 
     // Pre-compute finance summary per pendaftar ID
     const financeSummaryById = useMemo(() => {
@@ -508,6 +620,10 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         let l = 0;
         let pCount = 0;
         let totalBiayaPendaftaran = 0;
+        let totalMasterBiaya = 0;
+        let totalFormCustomBiaya = 0;
+        let totalManualBiaya = 0;
+        let totalTagihanFallback = 0;
         let totalBiayaMasuk = 0;
         let totalTerbayar = 0;
         let totalSisa = 0;
@@ -519,6 +635,14 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             const fin = financeSummaryById.get(p.id);
             if (fin) {
                 totalBiayaPendaftaran += fin.biayaPendaftaran;
+                totalMasterBiaya += fin.totalMasterBiaya;
+                totalFormCustomBiaya += fin.totalFormCustomBiaya;
+                totalManualBiaya += fin.totalManualBiaya;
+                const configuredSum =
+                    fin.biayaPendaftaran + fin.totalMasterBiaya + fin.totalFormCustomBiaya + fin.totalManualBiaya;
+                if (configuredSum === 0 && fin.totalBiayaMasuk > 0) {
+                    totalTagihanFallback += fin.totalBiayaMasuk;
+                }
                 totalBiayaMasuk += fin.totalBiayaMasuk;
                 totalTerbayar += fin.nominalTerbayar;
                 totalSisa += fin.sisaKewajiban;
@@ -530,6 +654,10 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             l,
             p: pCount,
             totalBiayaPendaftaran,
+            totalMasterBiaya,
+            totalFormCustomBiaya,
+            totalManualBiaya,
+            totalTagihanFallback,
             totalBiayaMasuk,
             totalTerbayar,
             totalSisa,
@@ -600,8 +728,78 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         setSelectedBiayaIds(prev => (prev.includes(biayaId) ? prev.filter(id => id !== biayaId) : [...prev, biayaId]));
     };
 
-    const handleToggleCustomFeeField = (fieldId: string) => {
-        setSelectedCustomFeeFieldIds(prev => (prev.includes(fieldId) ? prev.filter(id => id !== fieldId) : [...prev, fieldId]));
+    const ensureFormFeeModeActive = (nextWillHaveField: boolean) => {
+        if (nextWillHaveField && financeSourceMode === 'master') {
+            const nextMode: PsbFinanceSourceMode = selectedBiayaIds.length > 0 ? 'combined' : 'form';
+            setFinanceSourceMode(nextMode);
+            showToast(
+                nextMode === 'form'
+                    ? 'Sumber biaya otomatis diubah ke Isian Form (Per Jenjang) agar nominal langsung tampil.'
+                    : 'Sumber biaya otomatis diubah ke Gabungan agar nominal form langsung dihitung (pilih Isian Form bila ingin mengabaikan Master App).',
+                'info'
+            );
+        }
+    };
+
+    const handleToggleJenjangCustomFeeField = (jenjangId: number, fieldId: string) => {
+        const current = selectedCustomFeeFieldIdsByJenjang[jenjangId] || [];
+        const isAdding = !current.includes(fieldId);
+        const next = isAdding ? [...current, fieldId] : current.filter(id => id !== fieldId);
+        setSelectedCustomFeeFieldIdsByJenjang(prev => ({ ...prev, [jenjangId]: next }));
+        if (isAdding) ensureFormFeeModeActive(true);
+    };
+
+    const handleToggleUnassignedCustomFeeField = (fieldId: string) => {
+        const isAdding = !selectedCustomFeeFieldIds.includes(fieldId);
+        setSelectedCustomFeeFieldIds(prev => (isAdding ? [...prev, fieldId] : prev.filter(id => id !== fieldId)));
+        if (isAdding) ensureFormFeeModeActive(true);
+    };
+
+    const handleSetOptionNominalOverride = (jenjangId: number | undefined, fieldId: string, optionValue: string, rawInput: string) => {
+        const key = buildCustomFeeOptionOverrideKey(jenjangId, fieldId, optionValue);
+        const trimmed = rawInput.trim();
+        if (trimmed === '') {
+            setCustomFeeOptionOverrides(prev => {
+                const next = { ...prev };
+                delete next[key];
+                return next;
+            });
+            return;
+        }
+        const parsed = Math.max(0, parseInt(trimmed.replace(/[^0-9]/g, ''), 10) || 0);
+        setCustomFeeOptionOverrides(prev => ({ ...prev, [key]: parsed }));
+    };
+
+    const handleClearOptionNominalOverride = (jenjangId: number | undefined, fieldId: string, optionValue: string) => {
+        const key = buildCustomFeeOptionOverrideKey(jenjangId, fieldId, optionValue);
+        setCustomFeeOptionOverrides(prev => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
+    };
+
+    const handleAutoDetectFormFeeMapping = () => {
+        const auto = buildAutoCustomFeeFieldMapping(formCatalog, settings.jenjang);
+        const mappedCount =
+            auto.globalIds.length + new Set(Object.values(auto.byJenjang).flat()).size;
+        if (mappedCount === 0) {
+            showToast('Belum ditemukan pertanyaan biaya bernominal di form PSB. Centang manual di daftar tiap jenjang.', 'info');
+            return;
+        }
+        setSelectedCustomFeeFieldIds(auto.globalIds);
+        setSelectedCustomFeeFieldIdsByJenjang(auto.byJenjang);
+        ensureFormFeeModeActive(true);
+        showToast(
+            `Berhasil memetakan ${mappedCount} pertanyaan biaya (${Object.keys(auto.byJenjang).length} jenjang terdeteksi).`,
+            'success'
+        );
+    };
+
+    const handleClearFormFeeMapping = () => {
+        setSelectedCustomFeeFieldIds([]);
+        setSelectedCustomFeeFieldIdsByJenjang({});
+        showToast('Pemetaan pertanyaan biaya form dikosongkan.', 'info');
     };
 
     const handleApplyFormCustomPreset = () => {
@@ -698,6 +896,34 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                 const rows = buildPsbExcelRows(scopedRows, activeColumns, allColumnDefs, settings, financeConfig, tagihanBySantriId);
                 const ws = XLSX.utils.json_to_sheet(rows);
                 XLSX.utils.book_append_sheet(wb, ws, 'Daftar Pendaftar PSB');
+            }
+
+            if (perJenjangFeeRecap.length > 0) {
+                const recapRows: Array<Record<string, string | number>> = [];
+                for (const grp of perJenjangFeeRecap) {
+                    for (const r of grp.rows) {
+                        recapRows.push({
+                            Jenjang: grp.jenjangName,
+                            'Pertanyaan / Komponen Form': r.fieldLabel,
+                            'Opsi / Jawaban': r.optionText,
+                            'Jumlah Pendaftar': r.count,
+                            'Tarif Satuan (Rp)': r.unitNominal,
+                            'Subtotal (Rp)': r.subtotal,
+                            Sumber: r.isOverridden ? 'Tarif Manual' : 'Otomatis Form',
+                        });
+                    }
+                    recapRows.push({
+                        Jenjang: grp.jenjangName,
+                        'Pertanyaan / Komponen Form': `SUBTOTAL ${grp.jenjangName}`,
+                        'Opsi / Jawaban': '',
+                        'Jumlah Pendaftar': grp.totalApplicants,
+                        'Tarif Satuan (Rp)': '',
+                        'Subtotal (Rp)': grp.groupSubtotal,
+                        Sumber: '',
+                    });
+                }
+                const recapWs = XLSX.utils.json_to_sheet(recapRows);
+                XLSX.utils.book_append_sheet(wb, recapWs, 'Rekap Biaya per Jenjang');
             }
 
             const fileName = `${buildStandardExportFileName('psb-daftar-keuangan', [activeTahunAjaranLabel, settings.namaPonpes])}.xlsx`;
@@ -1213,6 +1439,15 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                             <label className="flex items-center gap-2 cursor-pointer text-slate-700">
                                                 <input
                                                     type="checkbox"
+                                                    checked={showFeeRecapSummary}
+                                                    onChange={e => setShowFeeRecapSummary(e.target.checked)}
+                                                    className="w-4 h-4 rounded text-teal-600"
+                                                />
+                                                <span>Tampilkan Rekap Opsi Biaya Form per Jenjang</span>
+                                            </label>
+                                            <label className="flex items-center gap-2 cursor-pointer text-slate-700">
+                                                <input
+                                                    type="checkbox"
                                                     checked={showSignatures}
                                                     onChange={e => setShowSignatures(e.target.checked)}
                                                     className="w-4 h-4 rounded text-teal-600"
@@ -1258,8 +1493,27 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                             setOrientationMode('landscape');
                                                             setGroupingMode('jenjang');
                                                             setShowSignatures(true);
+                                                        } else if (preset.id === 'keuangan-ringkas') {
+                                                            setReportTitle('REKAPITULASI KEUANGAN PSB');
+                                                            setOrientationMode('landscape');
+                                                            setGroupingMode('jenjang');
+                                                            setShowSignatures(true);
+                                                        } else if (preset.id === 'serah-terima-keuangan') {
+                                                            setReportTitle('BERITA ACARA & SERAH TERIMA KEUANGAN PSB');
+                                                            setOrientationMode('landscape');
+                                                            setGroupingMode('jenjang');
+                                                            setShowSignatures(true);
                                                         }
-                                                        showToast(`Preset "${preset.label}" diterapkan.`, 'success');
+                                                        const isFinancePreset =
+                                                            preset.id === 'rekap-bendahara' ||
+                                                            preset.id === 'keuangan-ringkas' ||
+                                                            preset.id === 'serah-terima-keuangan';
+                                                        showToast(
+                                                            isFinancePreset
+                                                                ? `Preset "${preset.label}" diterapkan (Sumber: ${FINANCE_SOURCE_LABELS[financeSourceMode]}).`
+                                                                : `Preset "${preset.label}" diterapkan.`,
+                                                            'success'
+                                                        );
                                                     }}
                                                     className={`text-[11px] px-2.5 py-1.5 border rounded-lg font-medium transition-colors cursor-pointer ${preset.badgeClass}`}
                                                 >
@@ -1283,6 +1537,70 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                 Pilih Semua ({allColumnDefs.length})
                                             </button>
                                         </div>
+
+                                        {/* Quick Finance Source Switcher when financial columns are visible */}
+                                        {(hasAnyCurrencyColumn || activeColumns.includes('rincianBiayaMasuk')) && (
+                                            <div className="p-2.5 rounded-lg bg-emerald-50/80 border border-emerald-200 space-y-2">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-[11px] font-bold text-emerald-950 flex items-center gap-1.5">
+                                                        <i className="bi bi-wallet2 text-emerald-700"></i>
+                                                        Sumber Patokan Biaya Awal
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setConfigTab('keuangan')}
+                                                        className="text-[10px] font-bold text-emerald-800 hover:underline cursor-pointer"
+                                                    >
+                                                        Atur Pemetaan →
+                                                    </button>
+                                                </div>
+                                                <div className="grid grid-cols-3 gap-1">
+                                                    {(['master', 'form', 'combined'] as PsbFinanceSourceMode[]).map(mode => {
+                                                        const active = financeSourceMode === mode;
+                                                        return (
+                                                            <button
+                                                                key={mode}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setFinanceSourceMode(mode);
+                                                                    if (mode !== 'master' && mappedFormFeeStats.totalUniqueFields === 0) {
+                                                                        const auto = buildAutoCustomFeeFieldMapping(formCatalog, settings.jenjang);
+                                                                        const count = auto.globalIds.length + new Set(Object.values(auto.byJenjang).flat()).size;
+                                                                        if (count > 0) {
+                                                                            setSelectedCustomFeeFieldIds(auto.globalIds);
+                                                                            setSelectedCustomFeeFieldIdsByJenjang(auto.byJenjang);
+                                                                        }
+                                                                    }
+                                                                }}
+                                                                className={`px-1.5 py-1.5 rounded-md border text-[10px] font-bold leading-tight transition-colors cursor-pointer ${
+                                                                    active
+                                                                        ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
+                                                                        : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                                                                }`}
+                                                            >
+                                                                {mode === 'master' ? 'Master App' : mode === 'form' ? 'Form Per Jenjang' : 'Gabungan'}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                                {financeSourceMode !== 'master' && (
+                                                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-emerald-900">
+                                                        <span>
+                                                            {mappedFormFeeStats.totalUniqueFields > 0
+                                                                ? `Terhubung: ${mappedFormFeeStats.jenjangWithMapping} jenjang · ${mappedFormFeeStats.totalUniqueFields} pertanyaan biaya`
+                                                                : 'Belum ada pertanyaan biaya form yang dipetakan.'}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleAutoDetectFormFeeMapping}
+                                                            className="font-bold text-emerald-800 underline cursor-pointer"
+                                                        >
+                                                            Deteksi Otomatis
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
 
                                         {/* Search Kolom */}
                                         <div className="relative">
@@ -1395,8 +1713,384 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                             <span>Rekap Serah Terima ke Bagian Keuangan</span>
                                         </div>
                                         <p className="text-[11px] text-teal-900 leading-relaxed">
-                                            Centang komponen biaya yang perlu didaftarkan/dibayar oleh calon santri. Anda juga dapat menambah pos biaya manual bila Bagian Keuangan tidak menggunakan aplikasi ini atau master biaya belum diisi.
+                                            Pilih sumber patokan biaya awal di bawah agar ketiga preset rekap keuangan otomatis menyatukan rincian &amp; total kewajiban, meskipun pertanyaan pilihan biaya tiap jenjang berbeda.
                                         </p>
+                                    </div>
+
+                                    {/* Sumber Patokan Biaya Awal */}
+                                    <div className="bg-white p-3.5 rounded-xl border border-emerald-200 space-y-2.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <h4 className="font-bold text-slate-800 flex items-center gap-1.5">
+                                                <i className="bi bi-wallet2 text-emerald-700"></i>
+                                                <span>Sumber Patokan Biaya Awal</span>
+                                            </h4>
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            {(
+                                                [
+                                                    {
+                                                        id: 'master',
+                                                        title: 'Master Biaya Aplikasi',
+                                                        desc: 'Gunakan daftar biaya dari menu Pengaturan Keuangan Pesantren.',
+                                                    },
+                                                    {
+                                                        id: 'form',
+                                                        title: 'Isian Form PSB (Per Jenjang)',
+                                                        desc: 'Abaikan Master Biaya App; ambil patokan langsung dari jawaban form tiap jenjang ke kolom Rincian & Total yang sama.',
+                                                    },
+                                                    {
+                                                        id: 'combined',
+                                                        title: 'Gabungan (Master App + Form PSB)',
+                                                        desc: 'Jumlahkan komponen dari Master Biaya Aplikasi sekaligus pilihan biaya dari isian formulir PSB.',
+                                                    },
+                                                ] as Array<{ id: PsbFinanceSourceMode; title: string; desc: string }>
+                                            ).map(opt => {
+                                                const active = financeSourceMode === opt.id;
+                                                return (
+                                                    <label
+                                                        key={opt.id}
+                                                        className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                                                            active
+                                                                ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                                                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="radio"
+                                                            name="psb-finance-source-mode"
+                                                            checked={active}
+                                                            onChange={() => {
+                                                                setFinanceSourceMode(opt.id);
+                                                                if (opt.id !== 'master' && mappedFormFeeStats.totalUniqueFields === 0) {
+                                                                    const auto = buildAutoCustomFeeFieldMapping(formCatalog, settings.jenjang);
+                                                                    const count = auto.globalIds.length + new Set(Object.values(auto.byJenjang).flat()).size;
+                                                                    if (count > 0) {
+                                                                        setSelectedCustomFeeFieldIds(auto.globalIds);
+                                                                        setSelectedCustomFeeFieldIdsByJenjang(auto.byJenjang);
+                                                                    }
+                                                                }
+                                                            }}
+                                                            className="mt-0.5 text-emerald-600 focus:ring-emerald-500 shrink-0"
+                                                        />
+                                                        <div className="min-w-0">
+                                                            <div className="font-bold text-xs leading-tight">{opt.title}</div>
+                                                            <div className="text-[10px] text-slate-600 leading-snug mt-0.5">{opt.desc}</div>
+                                                        </div>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                        {/* Rincian Asal Total Kewajiban Daftar Ulang */}
+                                        <div className="pt-2 border-t border-emerald-100 space-y-1 text-[10.5px]">
+                                            <div className="font-bold text-slate-700 mb-1">
+                                                Komposisi Total Kewajiban Daftar Ulang ({grandStats.total} pendaftar):
+                                            </div>
+                                            <div className="flex justify-between gap-2 text-slate-600">
+                                                <span>Biaya Pendaftaran (Form)</span>
+                                                <span className="font-mono tabular-nums">{formatRupiah(grandStats.totalBiayaPendaftaran)}</span>
+                                            </div>
+                                            <div className={`flex justify-between gap-2 ${financeSourceMode === 'form' ? 'text-slate-400 line-through' : 'text-slate-600'}`}>
+                                                <span>Master Biaya Aplikasi</span>
+                                                <span className="font-mono tabular-nums">
+                                                    {financeSourceMode === 'form' ? 'Dilewati' : formatRupiah(grandStats.totalMasterBiaya)}
+                                                </span>
+                                            </div>
+                                            <div className={`flex justify-between gap-2 ${financeSourceMode === 'master' ? 'text-slate-400 line-through' : 'text-indigo-800 font-semibold'}`}>
+                                                <span>Isian Biaya Form PSB</span>
+                                                <span className="font-mono tabular-nums">
+                                                    {financeSourceMode === 'master' ? 'Tidak aktif' : formatRupiah(grandStats.totalFormCustomBiaya)}
+                                                </span>
+                                            </div>
+                                            {grandStats.totalManualBiaya > 0 && (
+                                                <div className="flex justify-between gap-2 text-slate-600">
+                                                    <span>Komponen Biaya Manual</span>
+                                                    <span className="font-mono tabular-nums">{formatRupiah(grandStats.totalManualBiaya)}</span>
+                                                </div>
+                                            )}
+                                            {grandStats.totalTagihanFallback > 0 && (
+                                                <div className="flex justify-between gap-2 text-amber-800">
+                                                    <span>Fallback Tagihan Tercatat (App)</span>
+                                                    <span className="font-mono tabular-nums">{formatRupiah(grandStats.totalTagihanFallback)}</span>
+                                                </div>
+                                            )}
+                                            <div className="flex justify-between gap-2 pt-1 border-t border-slate-200 font-bold text-teal-900">
+                                                <span>Total Kewajiban</span>
+                                                <span className="font-mono tabular-nums">{formatRupiah(grandStats.totalBiayaMasuk)}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* SATU PANEL TERPADU: Pengelompokan Isian Kustom Form Otomatis per Jenjang */}
+                                    <div className="bg-white p-3.5 rounded-xl border border-indigo-200 space-y-3">
+                                        <div className="space-y-1">
+                                            <h4 className="font-bold text-indigo-950 flex items-center gap-1.5">
+                                                <i className="bi bi-diagram-3-fill text-indigo-600"></i>
+                                                <span>Isian Biaya Form PSB (Otomatis per Jenjang)</span>
+                                            </h4>
+                                            <p className="text-[10px] text-slate-600 leading-snug">
+                                                Meskipun pertanyaan form sama antar jenjang, jawaban opsi &amp; jumlah pendaftar otomatis dikelompokkan berdasarkan masing-masing jenjang. Centang <strong>Hitung</strong> agar langsung masuk ke Rekap Keuangan, atau isi tarif Rp jika opsi jawaban belum memuat nominal.
+                                            </p>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={handleAutoDetectFormFeeMapping}
+                                                    className="px-2.5 py-1 rounded-md bg-indigo-700 hover:bg-indigo-800 text-white font-semibold text-[10px] cursor-pointer"
+                                                >
+                                                    Pilih Otomatis
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleClearFormFeeMapping}
+                                                    className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[10px] cursor-pointer"
+                                                >
+                                                    Kosongkan
+                                                </button>
+                                            </div>
+                                            {formCatalog.customFields.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowAllPerJenjangFields(prev => !prev)}
+                                                    className="text-[10px] font-semibold text-indigo-700 hover:underline cursor-pointer"
+                                                >
+                                                    {showAllPerJenjangFields ? 'Khusus Kandidat Biaya' : `Lihat Semua (${formCatalog.customFields.length})`}
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {formCatalog.customFields.length === 0 ? (
+                                            <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                                                Belum ada field kustom terdeteksi pada Pengaturan Form PSB atau data pendaftar.
+                                            </p>
+                                        ) : (
+                                            <div className="space-y-3">
+                                                {settings.jenjang.map(j => {
+                                                    const jenjangApplicants = scopedRows.filter(p => toNumericJenjangId(p.jenjangId) === j.id);
+                                                    const mappedIds = selectedCustomFeeFieldIdsByJenjang[j.id] || [];
+                                                    const matchedFields = formCatalog.customFields.filter(cf => {
+                                                        const belongsToJenjang =
+                                                            cf.jenjangIds.length === 0 ||
+                                                            cf.jenjangIds.includes(j.id) ||
+                                                            (cf.countByJenjang[j.id] || 0) > 0;
+                                                        if (!belongsToJenjang) return false;
+                                                        if (showAllPerJenjangFields) return true;
+                                                        return (
+                                                            cf.canBeFeeNominal ||
+                                                            cf.isFinancial ||
+                                                            mappedIds.includes(cf.fieldId) ||
+                                                            selectedCustomFeeFieldIds.includes(cf.fieldId)
+                                                        );
+                                                    });
+
+                                                    return (
+                                                        <div key={j.id} className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                                                            <div className="px-3 py-2 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between gap-2">
+                                                                <div className="min-w-0">
+                                                                    <span className="font-bold text-slate-900 text-xs">{j.nama}</span>
+                                                                    <span className="text-[10px] text-slate-600 ml-1.5">
+                                                                        ({jenjangApplicants.length} pendaftar)
+                                                                    </span>
+                                                                </div>
+                                                                <span className={`text-[10px] font-bold shrink-0 ${mappedIds.length > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                                                    {mappedIds.length > 0 ? `${mappedIds.length} aktif` : 'Belum dipilih'}
+                                                                </span>
+                                                            </div>
+
+                                                            <div className="p-2 space-y-2">
+                                                                {matchedFields.length === 0 ? (
+                                                                    <p className="text-[10px] text-slate-500 italic px-1 py-0.5">
+                                                                        Tidak ada pertanyaan kandidat biaya untuk jenjang ini. Klik &ldquo;Lihat Semua&rdquo; bila perlu memilih manual.
+                                                                    </p>
+                                                                ) : (
+                                                                    matchedFields.map(cf => {
+                                                                        const isMapped =
+                                                                            mappedIds.includes(cf.fieldId) ||
+                                                                            selectedCustomFeeFieldIds.includes(cf.fieldId);
+                                                                        const colChecked = activeColumns.includes(cf.columnId);
+                                                                        const jenjangCount = cf.countByJenjang[j.id] || 0;
+                                                                        const jenjangOptions = cf.optionBreakdownByJenjang[j.id] || [];
+
+                                                                        return (
+                                                                            <div
+                                                                                key={`${j.id}-${cf.fieldId}`}
+                                                                                className={`rounded-lg border p-2.5 space-y-2 transition-colors ${
+                                                                                    isMapped
+                                                                                        ? 'bg-emerald-50/70 border-emerald-400'
+                                                                                        : 'bg-white border-slate-200'
+                                                                                }`}
+                                                                            >
+                                                                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                                                                    <label className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer">
+                                                                                        <input
+                                                                                            type="checkbox"
+                                                                                            checked={isMapped}
+                                                                                            onChange={() => {
+                                                                                                if (selectedCustomFeeFieldIds.includes(cf.fieldId) && !mappedIds.includes(cf.fieldId)) {
+                                                                                                    handleToggleUnassignedCustomFeeField(cf.fieldId);
+                                                                                                } else {
+                                                                                                    handleToggleJenjangCustomFeeField(j.id, cf.fieldId);
+                                                                                                }
+                                                                                            }}
+                                                                                            className="w-4 h-4 rounded text-emerald-600 mt-0.5 shrink-0"
+                                                                                        />
+                                                                                        <div className="min-w-0 flex-1">
+                                                                                            <div className="font-semibold text-[11px] text-slate-900 leading-snug break-words">
+                                                                                                {cf.label}
+                                                                                            </div>
+                                                                                            <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                                                                                {jenjangCount > 0 ? `${jenjangCount} terisi di ${j.nama}` : `${cf.sampleCount} total terisi`}
+                                                                                                {cf.fieldType === 'file' ? ' · Upload' : ''}
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    </label>
+
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => handleToggleColumn(cf.columnId)}
+                                                                                        className={`px-2 py-1 rounded border text-[10px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                                                                                            colChecked
+                                                                                                ? 'bg-teal-700 text-white border-teal-800'
+                                                                                                : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                                                                                        }`}
+                                                                                        title="Tampilkan sebagai kolom terpisah di tabel (opsional)"
+                                                                                    >
+                                                                                        {colChecked ? '✓ Kolom' : '+ Kolom'}
+                                                                                    </button>
+                                                                                </div>
+
+                                                                                {/* Rincian Opsi Jawaban Spesifik Jenjang Ini */}
+                                                                                {jenjangOptions.length > 0 ? (
+                                                                                    <div className="pl-6 space-y-1">
+                                                                                        {jenjangOptions.slice(0, 8).map(opt => {
+                                                                                            const oKey = buildCustomFeeOptionOverrideKey(j.id, cf.fieldId, opt.value);
+                                                                                            const resolved = resolveEffectiveCustomOptionNominal(
+                                                                                                opt.value,
+                                                                                                cf.fieldId,
+                                                                                                j.id,
+                                                                                                customFeeOptionOverrides
+                                                                                            );
+                                                                                            const isEditing = editingOverrideKey === oKey || (isMapped && resolved.nominal === 0 && cf.fieldType !== 'file');
+                                                                                            return (
+                                                                                                <div
+                                                                                                    key={oKey}
+                                                                                                    className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded bg-white border border-slate-200/90 text-[10px]"
+                                                                                                >
+                                                                                                    <div className="min-w-0 flex-1">
+                                                                                                        <span className="font-medium text-slate-800 break-words">{opt.value}</span>
+                                                                                                        <span className="text-slate-500 ml-1 tabular-nums">({opt.count} org)</span>
+                                                                                                    </div>
+                                                                                                    {isEditing ? (
+                                                                                                        <div className="flex items-center gap-1 shrink-0">
+                                                                                                            <span className="text-slate-500">Rp</span>
+                                                                                                            <input
+                                                                                                                type="number"
+                                                                                                                min={0}
+                                                                                                                step={50000}
+                                                                                                                value={
+                                                                                                                    Object.prototype.hasOwnProperty.call(customFeeOptionOverrides, oKey)
+                                                                                                                        ? customFeeOptionOverrides[oKey]
+                                                                                                                        : resolved.parsedNominal > 0
+                                                                                                                            ? resolved.parsedNominal
+                                                                                                                            : ''
+                                                                                                                }
+                                                                                                                placeholder="Tarif"
+                                                                                                                onChange={e =>
+                                                                                                                    handleSetOptionNominalOverride(j.id, cf.fieldId, opt.value, e.target.value)
+                                                                                                                }
+                                                                                                                className="w-24 bg-white border border-emerald-400 rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-slate-900"
+                                                                                                            />
+                                                                                                            {resolved.isOverridden && (
+                                                                                                                <button
+                                                                                                                    type="button"
+                                                                                                                    onClick={() => handleClearOptionNominalOverride(j.id, cf.fieldId, opt.value)}
+                                                                                                                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                                                                                                    title="Reset ke nominal otomatis"
+                                                                                                                >
+                                                                                                                    ×
+                                                                                                                </button>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    ) : (
+                                                                                                        <div className="flex items-center gap-1.5 shrink-0">
+                                                                                                            <span className={`font-mono tabular-nums font-bold ${resolved.nominal > 0 ? 'text-emerald-800' : 'text-slate-400'}`}>
+                                                                                                                {resolved.nominal > 0 ? formatRupiah(resolved.nominal) : 'Rp 0'}
+                                                                                                            </span>
+                                                                                                            {isMapped && (
+                                                                                                                <button
+                                                                                                                    type="button"
+                                                                                                                    onClick={() => setEditingOverrideKey(oKey)}
+                                                                                                                    className="text-[9px] text-indigo-700 hover:underline cursor-pointer"
+                                                                                                                >
+                                                                                                                    ubah
+                                                                                                                </button>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    )}
+                                                                                                </div>
+                                                                                            );
+                                                                                        })}
+                                                                                        {jenjangOptions.length > 8 && (
+                                                                                            <div className="text-[9px] text-slate-500 italic px-1">
+                                                                                                +{jenjangOptions.length - 8} jawaban unik lainnya di {j.nama}
+                                                                                            </div>
+                                                                                        )}
+                                                                                    </div>
+                                                                                ) : (
+                                                                                    cf.sampleValues.length > 0 && (
+                                                                                        <div className="pl-6 text-[10px] text-slate-500 italic break-words">
+                                                                                            Belum ada jawaban di {j.nama}. (Contoh di jenjang lain: {cf.sampleValues.join(' / ')})
+                                                                                        </div>
+                                                                                    )
+                                                                                )}
+                                                                            </div>
+                                                                        );
+                                                                    })
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+
+                                        {/* Standard Financial Context Fields Active in Form */}
+                                        <div className="space-y-1.5 pt-2 border-t border-slate-200">
+                                            <span className="block text-[11px] font-bold text-slate-700">
+                                                Kolom Keuangan Bawaan Form PSB (Opsional)
+                                            </span>
+                                            <div className="grid grid-cols-1 gap-1">
+                                                {formCatalog.standardFinanceFields.map(sf => {
+                                                    const checked = activeColumns.includes(sf.colId);
+                                                    return (
+                                                        <label
+                                                            key={sf.colId}
+                                                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                                                                checked
+                                                                    ? 'bg-teal-50/70 border-teal-300 text-teal-950 font-semibold'
+                                                                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                                            }`}
+                                                        >
+                                                            <span className="flex items-center gap-2 min-w-0">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={checked}
+                                                                    onChange={() => handleToggleColumn(sf.colId)}
+                                                                    className="w-3.5 h-3.5 rounded text-teal-600 shrink-0"
+                                                                />
+                                                                <span className="truncate text-[11px]">{sf.label}</span>
+                                                            </span>
+                                                            {sf.isActiveInForm && (
+                                                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold shrink-0">
+                                                                    Aktif di Form
+                                                                </span>
+                                                            )}
+                                                        </label>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
                                     </div>
 
                                     {/* Biaya Pendaftaran */}
@@ -1449,150 +2143,13 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                         )}
                                     </div>
 
-                                    {/* Checklist Data & Isian Form PSB (Otomatis dari Form / Template) */}
-                                    <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-3">
-                                        <div className="flex items-start justify-between gap-2">
-                                            <div>
-                                                <h4 className="font-bold text-slate-800">Checklist Data &amp; Isian Form PSB (Otomatis)</h4>
-                                                <p className="text-[10px] text-slate-500 leading-snug mt-0.5">
-                                                    Otomatis membaca field kustom &amp; isian keuangan dari formulir PSB. Centang kolom untuk ditampilkan di tabel/Excel, atau centang <strong>+ Hitung Nominal</strong> agar masuk ke Total Kewajiban.
-                                                </p>
-                                            </div>
-                                        </div>
-
-                                        {/* Custom Form Fields */}
-                                        {formCatalog.customFields.length > 0 ? (() => {
-                                            const financialFields = formCatalog.customFields.filter(cf => cf.isFinancial || cf.canBeFeeNominal);
-                                            const hasNonFinancial = financialFields.length < formCatalog.customFields.length;
-                                            const displayedFields =
-                                                showAllFormCustomFields || financialFields.length === 0
-                                                    ? formCatalog.customFields
-                                                    : financialFields;
-
-                                            return (
-                                                <div className="space-y-1.5">
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <span className="text-[11px] font-bold text-indigo-900">
-                                                            Isian Kustom Form ({displayedFields.length}/{formCatalog.customFields.length})
-                                                        </span>
-                                                        {hasNonFinancial && financialFields.length > 0 && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setShowAllFormCustomFields(prev => !prev)}
-                                                                className="text-[10px] font-semibold text-indigo-700 hover:underline cursor-pointer"
-                                                            >
-                                                                {showAllFormCustomFields
-                                                                    ? 'Khusus Keuangan Saja'
-                                                                    : `Lihat Semua (${formCatalog.customFields.length})`}
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                    <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
-                                                        {displayedFields.map(cf => {
-                                                            const colChecked = activeColumns.includes(cf.columnId);
-                                                            const feeChecked = selectedCustomFeeFieldIds.includes(cf.fieldId);
-                                                            return (
-                                                                <div
-                                                                    key={cf.fieldId}
-                                                                    className={`px-2.5 py-2 space-y-1.5 transition-colors ${
-                                                                        colChecked || feeChecked ? 'bg-indigo-50/50' : 'hover:bg-slate-50'
-                                                                    }`}
-                                                                >
-                                                                    <div className="flex items-start justify-between gap-2">
-                                                                        <label className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer">
-                                                                            <input
-                                                                                type="checkbox"
-                                                                                checked={colChecked}
-                                                                                onChange={() => handleToggleColumn(cf.columnId)}
-                                                                                className="w-4 h-4 rounded text-teal-600 mt-0.5 shrink-0"
-                                                                            />
-                                                                            <div className="min-w-0">
-                                                                                <div className="font-semibold text-slate-800 leading-snug break-words">
-                                                                                    {cf.label}
-                                                                                </div>
-                                                                                <div className="flex flex-wrap items-center gap-1 mt-0.5 text-[10px] text-slate-500">
-                                                                                    <span className="px-1.5 py-0.2 bg-slate-100 rounded border border-slate-200 text-slate-600">
-                                                                                        {cf.sourceLabel}
-                                                                                    </span>
-                                                                                    <span>· {cf.sampleCount} terisi</span>
-                                                                                    {cf.fieldType === 'file' && (
-                                                                                        <span className="px-1 bg-amber-50 text-amber-800 border border-amber-200 rounded">Upload</span>
-                                                                                    )}
-                                                                                </div>
-                                                                            </div>
-                                                                        </label>
-                                                                        {(cf.canBeFeeNominal || cf.nonZeroNominalCount > 0) && (
-                                                                            <label
-                                                                                className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-bold shrink-0 cursor-pointer transition-colors ${
-                                                                                    feeChecked
-                                                                                        ? 'bg-emerald-600 text-white border-emerald-700'
-                                                                                        : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
-                                                                                }`}
-                                                                                title="Tambahkan nominal dari isian form ini ke Total Kewajiban"
-                                                                            >
-                                                                                <input
-                                                                                    type="checkbox"
-                                                                                    checked={feeChecked}
-                                                                                    onChange={() => handleToggleCustomFeeField(cf.fieldId)}
-                                                                                    className="sr-only"
-                                                                                />
-                                                                                <i className={`bi ${feeChecked ? 'bi-check-square-fill' : 'bi-plus-circle'}`}></i>
-                                                                                <span>Hitung Nominal</span>
-                                                                            </label>
-                                                                        )}
-                                                                    </div>
-                                                                </div>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                </div>
-                                            );
-                                        })() : (
-                                            <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2">
-                                                Belum ada field kustom pada Pengaturan Form PSB. Jika Anda menambahkan pertanyaan kustom di Builder Form PSB, opsinya akan otomatis muncul di sini.
-                                            </p>
-                                        )}
-
-                                        {/* Standard Financial Context Fields Active in Form */}
-                                        <div className="space-y-1.5 pt-1 border-t border-slate-100">
-                                            <span className="block text-[11px] font-bold text-slate-700">
-                                                Data Keuangan Bawaan Form PSB
-                                            </span>
-                                            <div className="grid grid-cols-1 gap-1">
-                                                {formCatalog.standardFinanceFields.map(sf => {
-                                                    const checked = activeColumns.includes(sf.colId);
-                                                    return (
-                                                        <label
-                                                            key={sf.colId}
-                                                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                                                                checked
-                                                                    ? 'bg-teal-50/70 border-teal-300 text-teal-950 font-semibold'
-                                                                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                                                            }`}
-                                                        >
-                                                            <span className="flex items-center gap-2 min-w-0">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={checked}
-                                                                    onChange={() => handleToggleColumn(sf.colId)}
-                                                                    className="w-3.5 h-3.5 rounded text-teal-600 shrink-0"
-                                                                />
-                                                                <span className="truncate text-[11px]">{sf.label}</span>
-                                                            </span>
-                                                            {sf.isActiveInForm && (
-                                                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold shrink-0">
-                                                                    Aktif di Form
-                                                                </span>
-                                                            )}
-                                                        </label>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
-                                    </div>
-
                                     {/* Master Biaya dari Pengaturan Pondok */}
-                                    <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2.5">
+                                    <div className={`bg-white p-3.5 rounded-xl border border-slate-200 space-y-2.5 ${financeSourceMode === 'form' ? 'opacity-65' : ''}`}>
+                                        {financeSourceMode === 'form' && (
+                                            <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[10px] text-amber-900 font-medium">
+                                                Tidak dihitung karena mode <strong>Isian Form PSB (Per Jenjang)</strong> sedang aktif. Ubah ke <strong>Gabungan</strong> atau <strong>Master Biaya Aplikasi</strong> untuk menyertakan komponen ini.
+                                            </div>
+                                        )}
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <h4 className="font-bold text-slate-800">Komponen dari Master Biaya ({settings.biaya?.length || 0})</h4>
                                             {(settings.biaya?.length || 0) > 0 && (
@@ -2037,6 +2594,42 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                 ))}
                                             </div>
                                         )}
+                                    </div>
+                                )}
+
+                                {/* REKAPITULASI PILIHAN BIAYA FORM PER JENJANG */}
+                                {showFeeRecapSummary && perJenjangFeeRecap.length > 0 && (
+                                    <div className="mb-3 border border-indigo-200 rounded-lg bg-indigo-50/40 overflow-hidden break-inside-avoid">
+                                        <div className="px-2.5 py-1.5 bg-indigo-100/80 border-b border-indigo-200 flex items-center justify-between gap-2 text-[10px] font-bold text-indigo-950">
+                                            <span>REKAPITULASI OPSI BIAYA FORM PSB PER JENJANG</span>
+                                            <span className="font-mono tabular-nums text-indigo-900">
+                                                Sumber: {FINANCE_SOURCE_LABELS[financeSourceMode]}
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2">
+                                            {perJenjangFeeRecap.map(grp => (
+                                                <div key={grp.jenjangKey} className="bg-white border border-slate-200 rounded overflow-hidden">
+                                                    <div className="px-2 py-1 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 text-[9.5px] font-bold text-slate-900">
+                                                        <span>{grp.jenjangName} ({grp.totalApplicants} org)</span>
+                                                        <span className="font-mono tabular-nums text-teal-900">{formatRupiah(grp.groupSubtotal)}</span>
+                                                    </div>
+                                                    <div className="divide-y divide-slate-100">
+                                                        {grp.rows.map((r, rIdx) => (
+                                                            <div key={`${grp.jenjangKey}-${rIdx}`} className="px-2 py-1 flex items-start justify-between gap-2 text-[9px] leading-snug">
+                                                                <div className="min-w-0 flex-1 text-slate-700">
+                                                                    <span className="font-semibold text-slate-900">{r.fieldLabel}:</span>{' '}
+                                                                    <span>{r.optionText}</span>{' '}
+                                                                    <span className="text-slate-500 tabular-nums">({r.count}×)</span>
+                                                                </div>
+                                                                <span className="font-mono tabular-nums font-semibold text-slate-900 shrink-0">
+                                                                    {r.subtotal > 0 ? formatRupiah(r.subtotal) : 'Rp 0'}
+                                                                </span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
                                     </div>
                                 )}
 

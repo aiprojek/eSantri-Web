@@ -23,6 +23,7 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
   const watchJenjangId = watch('jenjangId');
   const watchKelasId = watch('kelasId');
   const watchStatus = watch('status');
+  const isWaitingListStatus = watchStatus === 'Diterima';
 
   // --- Start Tanggal Lahir Logic ---
   register('tanggalLahir', {
@@ -177,14 +178,25 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
         </FormSection>
         <FormSection title="Data Akademik & Kependudukan">
           <div className="lg:col-span-2">
-              <label className="block mb-1 text-sm font-medium text-gray-700">NIS</label>
+              <label className="block mb-1 text-sm font-medium text-gray-700">
+                  NIS {isWaitingListStatus && <span className="text-xs font-normal text-amber-700">(Opsional untuk Daftar Tunggu)</span>}
+              </label>
               <div className="flex">
                   <input 
                       type="text" 
                       {...register('nis', { 
-                          required: 'NIS wajib diisi.',
-                          validate: value => !santriList.some(s => s.nis.trim().toLowerCase() === value.trim().toLowerCase() && s.id !== getValues('id')) || 'NIS ini sudah digunakan.'
+                          validate: value => {
+                              const cleaned = (value || '').trim().toLowerCase();
+                              if (!cleaned) {
+                                  return isWaitingListStatus ? true : 'NIS wajib diisi.';
+                              }
+                              const duplicate = santriList.some(
+                                  s => (s.nis || '').trim().toLowerCase() === cleaned && s.id !== getValues('id')
+                              );
+                              return !duplicate || 'NIS ini sudah digunakan.';
+                          }
                       })}
+                      placeholder={isWaitingListStatus ? 'Boleh dikosongkan / klik tombol di kanan' : ''}
                       className={`rounded-l-lg bg-gray-50 border text-gray-900 text-sm focus:ring-teal-500 focus:border-teal-500 block w-full p-2.5 ${errors.nis ? 'border-red-500' : 'border-gray-300'}`} 
                   />
                   <button onClick={onGenerateNis} type="button" title="Buat NIS Otomatis" className="bg-teal-600 hover:bg-teal-700 text-white p-2.5 rounded-r-lg"><i className="bi bi-arrow-clockwise"></i></button>
@@ -227,7 +239,13 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
             <div className="lg:col-span-2">
               <label className="block mb-1 text-sm font-medium text-gray-700">Status Santri</label>
               <select {...register('status', {
-                  onChange: e => { if (e.target.value === 'Aktif') setValue('tanggalStatus', undefined) }
+                  onChange: e => {
+                      const nextStatus = e.target.value;
+                      if (nextStatus === 'Aktif') setValue('tanggalStatus', undefined);
+                      setTimeout(() => {
+                          void trigger(['nis', 'kelasId', 'rombelId', 'tanggalStatus']);
+                      }, 0);
+                  }
               })} className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg w-full p-2.5">
                   <option value="Aktif">Aktif</option>
                   <option value="Diterima">Diterima (Daftar Tunggu)</option>
@@ -238,11 +256,16 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
           </div>
             {watchStatus !== 'Aktif' && (
               <div className="lg:col-span-2">
-                  <label className="block mb-1 text-sm font-medium text-gray-700">Tanggal Status</label>
+                  <label className="block mb-1 text-sm font-medium text-gray-700">
+                      Tanggal Status {isWaitingListStatus && <span className="text-xs font-normal text-gray-500">(Opsional)</span>}
+                  </label>
                   <Controller
                       name="tanggalStatus"
                       control={control}
-                      rules={{ required: 'Tanggal status wajib diisi untuk status selain Aktif.' }}
+                      rules={{
+                          validate: value =>
+                              isWaitingListStatus || Boolean(value) || 'Tanggal status wajib diisi untuk status selain Aktif.'
+                      }}
                       render={({ field }) => (
                           <DateInput
                               value={field.value ? String(field.value).split('T')[0] : ''}
@@ -299,7 +322,7 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
                   <select 
                       {...register('kelasId', {
                           valueAsNumber: true,
-                          validate: value => (value && value > 0) || 'Kelas wajib dipilih'
+                          validate: value => isWaitingListStatus || Boolean(value && value > 0) || 'Kelas wajib dipilih'
                       })}
                       onChange={(e) => {
                           const newKelasId = parseInt(e.target.value, 10);
@@ -336,7 +359,7 @@ export const TabDataDiri: React.FC<TabDataDiriProps> = ({ formMethods, onGenerat
                   <select 
                       {...register('rombelId', {
                           valueAsNumber: true,
-                          validate: value => (value && value > 0) || 'Rombel wajib dipilih'
+                          validate: value => isWaitingListStatus || Boolean(value && value > 0) || 'Rombel wajib dipilih'
                       })}
                       disabled={!watchKelasId}
                       className={`bg-gray-50 border text-gray-900 text-sm rounded-lg w-full p-2.5 disabled:bg-gray-200 ${errors.rombelId ? 'border-red-500' : 'border-gray-300'}`}

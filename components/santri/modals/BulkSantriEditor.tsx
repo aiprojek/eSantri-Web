@@ -910,12 +910,13 @@ export const BulkSantriEditor: React.FC<BulkSantriEditorProps> = ({ isOpen, onCl
             if (!tanggalMasuk) rowErrors.tanggalMasuk = 'Tanggal masuk wajib diisi.';
             if (tanggalMasuk && !displayDateRegex.test(tanggalMasuk)) rowErrors.tanggalMasuk = 'Format tanggal masuk harus dd/mm/yyyy.';
             if (!santriStatusOptions.includes(status)) rowErrors.status = 'Status santri tidak valid.';
+            const isWaitingList = status === 'Diterima';
             if (!jenjangId) rowErrors.jenjangId = 'Jenjang wajib dipilih.';
-            if (!kelasId) rowErrors.kelasId = 'Kelas wajib dipilih.';
-            if (!rombelId) rowErrors.rombelId = 'Rombel wajib dipilih.';
+            if (!isWaitingList && !kelasId) rowErrors.kelasId = 'Kelas wajib dipilih.';
+            if (!isWaitingList && !rombelId) rowErrors.rombelId = 'Rombel wajib dipilih.';
 
             if (validationProfile === 'strict') {
-                if (!nis) rowErrors.nis = 'NIS wajib diisi (Strict).';
+                if (!isWaitingList && !nis) rowErrors.nis = 'NIS wajib diisi (Strict).';
                 if (!nik) rowErrors.nik = 'NIK wajib diisi (Strict).';
                 if (!tanggalLahir) rowErrors.tanggalLahir = 'Tanggal lahir wajib diisi (Strict).';
             }

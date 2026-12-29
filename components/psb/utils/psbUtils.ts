@@ -509,6 +509,7 @@ export const healPendaftarRecordWithDetails = (
         nik: 'nik',
         tempatlahir: 'tempatLahir',
         tanggallahir: 'tanggalLahir',
+        tgllahir: 'tanggalLahir',
         jeniskelamin: 'jenisKelamin',
         agama: 'agama',
         kewarganegaraan: 'kewarganegaraan',
@@ -662,23 +663,31 @@ export const healPendaftarRecordWithDetails = (
         return undefined;
     };
 
+    const removableTopAliases = new Set([
+        'noHp', 'noHpAyah', 'noHpIbu', 'noHpWali', 'teleponWali', 'tglLahir', 'tanggal_lahir'
+    ]);
     // Promote any top-level alias keys (e.g. hubunganWali, Pekerjaan Ayah, etc.) onto canonical Pendaftar props
     for (const topKey of Object.keys(healed)) {
         if (topKey === 'customData' || topKey === 'alamat') continue;
         const topVal = healed[topKey];
-        if (topVal === undefined || topVal === null || topVal === '') continue;
         const normTop = topKey.toLowerCase().replace(/^custom_/, '').replace(/[^a-z0-9]/g, '');
         const targetProp = aliasMap[normTop];
         if (targetProp && targetProp !== topKey && targetProp !== 'alamatRumah') {
-            const currentVal = healed[targetProp];
-            const isEmptyCurrent = currentVal === undefined || currentVal === null || currentVal === '' || currentVal === 0;
-            if (isEmptyCurrent) {
-                if (numericFields.has(targetProp)) {
-                    const num = parseNumeric(topVal);
-                    if (num !== undefined) healed[targetProp] = num;
-                } else {
-                    healed[targetProp] = String(topVal).trim();
+            if (topVal !== undefined && topVal !== null && topVal !== '') {
+                const currentVal = healed[targetProp];
+                const isEmptyCurrent = currentVal === undefined || currentVal === null || currentVal === '' || currentVal === 0;
+                if (isEmptyCurrent) {
+                    if (numericFields.has(targetProp)) {
+                        const num = parseNumeric(topVal);
+                        if (num !== undefined) healed[targetProp] = num;
+                    } else {
+                        healed[targetProp] = String(topVal).trim();
+                    }
+                    changed = true;
                 }
+            }
+            if (removableTopAliases.has(topKey)) {
+                delete healed[topKey];
                 changed = true;
             }
         }
@@ -1278,6 +1287,135 @@ export const generatePsbAcceptanceMessage = (
         nominalDaftarUlang: nominalStr,
         batasWaktu: batasStr,
         rekeningPembayaran: rekeningStr,
+        catatan: catatanClean,
+        catatanBlock,
+        kontakPonpes,
+    };
+
+    const rendered = cleanBody
+        .replace(/\{(\w+)\}/g, (match, key) =>
+            Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
+        )
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+
+    return appendPsbWaFooter(rendered);
+};
+
+export const DECISION_WA_PLACEHOLDERS = [
+    '{namaPonpes}',
+    '{namaPonpesUpper}',
+    '{tahunAjaran}',
+    '{noReg}',
+    '{namaLengkap}',
+    '{jenjang}',
+    '{jalur}',
+    '{namaWali}',
+    '{statusLabel}',
+    '{catatan}',
+    '{catatanBlock}',
+    '{kontakPonpes}',
+] as const;
+
+export const DEFAULT_PSB_CADANGAN_WA_TEMPLATE = `*PENGUMUMAN HASIL SELEKSI PENERIMAAN SANTRI BARU*
+*{namaPonpesUpper}*
+Tahun Ajaran {tahunAjaran}
+
+Assalamu'alaikum Warahmatullahi Wabarakatuh,
+Yth. Bapak/Ibu Wali dari:
+*{namaLengkap}*
+
+Terima kasih atas kepercayaan dan partisipasi ananda dalam seleksi Penerimaan Santri Baru di *{namaPonpes}*. Berdasarkan hasil evaluasi panitia, ananda dinyatakan masuk dalam:
+
+⏳ *DAFTAR CADANGAN*
+• No. Registrasi: *{noReg}*
+• Jenjang: *{jenjang}*
+• Jalur: *{jalur}*
+• Tahun Ajaran Masuk: *{tahunAjaran}*
+
+{catatanBlock}Ananda berada dalam daftar tunggu/cadangan apabila terdapat kuota tambahan dari peserta yang tidak melakukan daftar ulang. Mohon kesediaannya untuk memantau informasi selanjutnya atau menghubungi panitia PSB bila ada pertanyaan.
+
+Wassalamu'alaikum Warahmatullahi Wabarakatuh.
+_Panitia Penerimaan Santri Baru (PSB)_
+*{namaPonpes}*
+{kontakPonpes}`;
+
+export const DEFAULT_PSB_DITOLAK_WA_TEMPLATE = `*PENGUMUMAN HASIL SELEKSI PENERIMAAN SANTRI BARU*
+*{namaPonpesUpper}*
+Tahun Ajaran {tahunAjaran}
+
+Assalamu'alaikum Warahmatullahi Wabarakatuh,
+Yth. Bapak/Ibu Wali dari:
+*{namaLengkap}*
+
+Terima kasih atas kepercayaan dan partisipasi ananda dalam mengikuti rangkaian seleksi Penerimaan Santri Baru di *{namaPonpes}*. Setelah melalui pertimbangan hasil seleksi dan ketersediaan kuota, dengan berat hati kami sampaikan bahwa untuk tahun ajaran ini ananda:
+
+*BELUM DAPAT DITERIMA*
+• No. Registrasi: *{noReg}*
+• Jenjang: *{jenjang}*
+• Jalur: *{jalur}*
+• Tahun Ajaran: *{tahunAjaran}*
+
+{catatanBlock}Keputusan ini bukan berarti menutup kesempatan ananda untuk terus belajar dan berprestasi. Semoga Allah SWT senantiasa memudahkan langkah dan pendidikan terbaik bagi ananda di tempat yang penuh keberkahan.
+
+Wassalamu'alaikum Warahmatullahi Wabarakatuh.
+_Panitia Penerimaan Santri Baru (PSB)_
+*{namaPonpes}*
+{kontakPonpes}`;
+
+export const generatePsbDecisionMessage = (
+    pendaftar: Pendaftar,
+    settings: PondokSettings,
+    status: 'Cadangan' | 'Ditolak',
+    options?: {
+        catatan?: string;
+        tahunAjaran?: string;
+        customTemplate?: string;
+    }
+): string => {
+    const jenjang = settings.jenjang.find(j => j.id === pendaftar.jenjangId)?.nama || '-';
+    const noReg = getPsbRegistrationNumber(pendaftar, jenjang);
+    const namaPonpes = settings.namaPonpes || 'Pondok Pesantren';
+    const tahunAjaran = String(
+        options?.tahunAjaran ||
+            pendaftar.tahunAjaran ||
+            settings.psbConfig?.tahunAjaranAktif ||
+            new Date().getFullYear()
+    );
+    const jalur = pendaftar.jalurPendaftaran || 'Reguler';
+    const namaWali = pendaftar.namaWali || pendaftar.namaAyah || pendaftar.namaIbu || '-';
+    const statusLabel = status === 'Cadangan' ? 'CADANGAN' : 'BELUM DAPAT DITERIMA';
+    const catatanClean = (options?.catatan || '').trim();
+    const catatanBlock = catatanClean ? `_Catatan Panitia:_ ${catatanClean}\n\n` : '';
+    const kontakPonpes = settings.telepon ? `📞 Kontak: ${settings.telepon}` : '';
+
+    const defaultTemplate =
+        status === 'Cadangan'
+            ? DEFAULT_PSB_CADANGAN_WA_TEMPLATE
+            : DEFAULT_PSB_DITOLAK_WA_TEMPLATE;
+    const savedTemplate =
+        status === 'Cadangan'
+            ? settings.psbConfig?.cadanganWaTemplateDefault
+            : settings.psbConfig?.ditolakWaTemplateDefault;
+
+    const rawTemplate =
+        typeof options?.customTemplate === 'string' && options.customTemplate.trim().length > 0
+            ? options.customTemplate
+            : typeof savedTemplate === 'string' && savedTemplate.trim().length > 0
+              ? savedTemplate
+              : defaultTemplate;
+
+    const cleanBody = stripPsbWaFooter(rawTemplate);
+    const vars: Record<string, string> = {
+        namaPonpes,
+        namaPonpesUpper: namaPonpes.toUpperCase(),
+        tahunAjaran,
+        noReg,
+        namaLengkap: pendaftar.namaLengkap || '-',
+        jenjang,
+        jalur,
+        namaWali,
+        statusLabel,
         catatan: catatanClean,
         catatanBlock,
         kontakPonpes,

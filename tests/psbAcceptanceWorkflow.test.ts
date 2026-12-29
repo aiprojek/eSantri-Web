@@ -9,8 +9,17 @@ import {
 import { generateNis } from '../utils/nisGenerator';
 import {
     DEFAULT_PSB_ACCEPTANCE_WA_TEMPLATE,
+    DEFAULT_PSB_CADANGAN_WA_TEMPLATE,
+    DEFAULT_PSB_DITOLAK_WA_TEMPLATE,
     generatePsbAcceptanceMessage,
+    generatePsbDecisionMessage,
+    getPendaftarPhone,
+    healPendaftarRecordWithDetails,
 } from '../components/psb/utils/psbUtils';
+import {
+    getPendaftarDisplayPhone,
+    getPendaftarWaPhone,
+} from '../components/psb/utils/psbWrittenTestUtils';
 import { PSB_WA_FOOTER_CREDIT } from '../components/psb/utils/psbExamCardUtils';
 
 const baseSettings = {
@@ -199,5 +208,83 @@ describe('PSB acceptance academic year, NIS & WA template workflow', () => {
         const fromDefault = generatePsbAcceptanceMessage(samplePendaftar, savedTplSettings);
         expect(fromDefault).toContain('Pengumuman Khusus: Ahmad Fauzan (PSB-2027-001) - 2027/2028');
         expect(DEFAULT_PSB_ACCEPTANCE_WA_TEMPLATE).toContain('{statusPenempatan}');
+    });
+
+    it('renders editable Cadangan and Ditolak WA templates with placeholders, notes, and single footer', () => {
+        const cadanganMsg = generatePsbDecisionMessage(samplePendaftar, baseSettings, 'Cadangan', {
+            catatan: 'Pengumuman kuota tambahan tanggal 20 Januari 2027.',
+            tahunAjaran: '2027/2028',
+        });
+        expect(cadanganMsg).toContain('DAFTAR CADANGAN');
+        expect(cadanganMsg).toContain('Ahmad Fauzan');
+        expect(cadanganMsg).toContain('PSB-2027-001');
+        expect(cadanganMsg).toContain('Pengumuman kuota tambahan tanggal 20 Januari 2027.');
+        expect(cadanganMsg.split(PSB_WA_FOOTER_CREDIT).length - 1).toBe(1);
+        expect(DEFAULT_PSB_CADANGAN_WA_TEMPLATE).toContain('{catatanBlock}');
+
+        const ditolakMsg = generatePsbDecisionMessage(samplePendaftar, baseSettings, 'Ditolak', {
+            catatan: 'Silakan daftar kembali pada gelombang 2.',
+        });
+        expect(ditolakMsg).toContain('BELUM DAPAT DITERIMA');
+        expect(ditolakMsg).toContain('Silakan daftar kembali pada gelombang 2.');
+        expect(ditolakMsg.split(PSB_WA_FOOTER_CREDIT).length - 1).toBe(1);
+        expect(DEFAULT_PSB_DITOLAK_WA_TEMPLATE).toContain('{catatanBlock}');
+
+        const savedSettings = {
+            ...baseSettings,
+            psbConfig: {
+                ...baseSettings.psbConfig,
+                cadanganWaTemplateDefault: 'Info Cadangan: {namaLengkap} ({statusLabel})',
+                ditolakWaTemplateDefault: 'Info Ditolak: {namaLengkap} ({statusLabel}) {constructor}',
+            },
+        } as unknown as PondokSettings;
+
+        expect(generatePsbDecisionMessage(samplePendaftar, savedSettings, 'Cadangan')).toContain(
+            'Info Cadangan: Ahmad Fauzan (CADANGAN)'
+        );
+        expect(generatePsbDecisionMessage(samplePendaftar, savedSettings, 'Ditolak')).toContain(
+            'Info Ditolak: Ahmad Fauzan (BELUM DAPAT DITERIMA) {constructor}'
+        );
+    });
+
+    it('keeps edited canonical phone and tanggalLahir ahead of stale server aliases', () => {
+        const editedWithStaleAliases = {
+            ...samplePendaftar,
+            tanggalLahir: '2014-06-15',
+            tglLahir: '2014-05-11',
+            telepon: '082222222222',
+            noHp: '081111111111',
+            teleponAyah: '082222222222',
+            nomorHpWali: '082222222222',
+            teleponWali: '081111111111',
+            noHpWali: '081111111111',
+            customData: JSON.stringify({
+                noHp: '081111111111',
+                teleponWali: '081111111111',
+                tanggalLahir: '2014-05-11',
+                tglLahir: '2014-05-11',
+                catatanLain: 'Tetap disimpan',
+            }),
+        } as unknown as Pendaftar;
+
+        expect(getPendaftarPhone(editedWithStaleAliases)).toBe('082222222222');
+        expect(getPendaftarWaPhone(editedWithStaleAliases)).toBe('6282222222222');
+        expect(getPendaftarDisplayPhone(editedWithStaleAliases)).toBe('082222222222');
+
+        const { healed, cleanedCustomObj, changed } = healPendaftarRecordWithDetails(
+            editedWithStaleAliases,
+            baseSettings
+        );
+        expect(changed).toBe(true);
+        expect(healed.tanggalLahir).toBe('2014-06-15');
+        expect(healed.telepon).toBe('082222222222');
+        expect(healed.nomorHpWali).toBe('082222222222');
+        expect((healed as any).noHp).toBeUndefined();
+        expect((healed as any).teleponWali).toBeUndefined();
+        expect((healed as any).noHpWali).toBeUndefined();
+        expect((healed as any).tglLahir).toBeUndefined();
+        expect(cleanedCustomObj.noHp).toBeUndefined();
+        expect(cleanedCustomObj.tanggalLahir).toBeUndefined();
+        expect(cleanedCustomObj.catatanLain).toBe('Tetap disimpan');
     });
 });

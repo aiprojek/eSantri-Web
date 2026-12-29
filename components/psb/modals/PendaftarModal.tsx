@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Pendaftar, PondokSettings, PsbBerkasFisik, PsbNilaiUjian, PendaftarStatus, SantriBerkas } from '../../../types';
 import { db } from '../../../db';
@@ -153,6 +153,12 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
     const [pullProgress, setPullProgress] = useState<SaveAttachmentsProgress | null>(null);
     const [pullSummary, setPullSummary] = useState<SaveAttachmentsSummary | null>(null);
     const [pendingLocalUploads, setPendingLocalUploads] = useState<Record<string, { file: File; fieldLabel: string }>>({});
+    const initialPhonesRef = useRef<{
+        telepon: string;
+        teleponAyah: string;
+        teleponIbu: string;
+        nomorHpWali: string;
+    }>({ telepon: '', teleponAyah: '', teleponIbu: '', nomorHpWali: '' });
 
     const localBerkasList = useLiveQuery(async (): Promise<SantriBerkas[]> => {
         if (!isOpen || !canManageBerkas || !pendaftarData?.id) return [];
@@ -177,18 +183,29 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                 const { healed, cleanedCustomObj } = healPendaftarRecordWithDetails(pendaftarData, settings);
                 // Flatten address object for form state
                 const { alamat, ...rest } = healed;
+                const initTelepon = normalizePhoneLocal(healed.telepon || (healed as any).noHp || '');
+                const initTeleponAyah = normalizePhoneLocal(healed.teleponAyah || '');
+                const initTeleponIbu = normalizePhoneLocal(healed.teleponIbu || '');
+                const initNomorHpWali = normalizePhoneLocal(healed.nomorHpWali || '');
+                initialPhonesRef.current = {
+                    telepon: initTelepon,
+                    teleponAyah: initTeleponAyah,
+                    teleponIbu: initTeleponIbu,
+                    nomorHpWali: initNomorHpWali,
+                };
                 setFormData({
                     ...rest,
                     nomorRegistrasi: healed.nomorRegistrasi || '',
                     namaHijrah: healed.namaHijrah || '',
+                    tanggalLahir: extractLocalIsoDate(healed.tanggalLahir),
                     agama: healed.agama || 'Islam',
                     golonganDarah: healed.golonganDarah || '',
                     citaCita: healed.citaCita || '',
                     hobi: Array.isArray(healed.hobi) ? healed.hobi.join(', ') : (healed.hobi || ''),
-                    telepon: normalizePhoneLocal(healed.telepon || (healed as any).noHp || ''),
-                    teleponAyah: normalizePhoneLocal(healed.teleponAyah || ''),
-                    teleponIbu: normalizePhoneLocal(healed.teleponIbu || ''),
-                    nomorHpWali: normalizePhoneLocal(healed.nomorHpWali || ''),
+                    telepon: initTelepon,
+                    teleponAyah: initTeleponAyah,
+                    teleponIbu: initTeleponIbu,
+                    nomorHpWali: initNomorHpWali,
                     jarakKePondok: healed.jarakKePondok || '',
                     tinggiBadan: healed.tinggiBadan ?? '',
                     beratBadan: healed.beratBadan ?? '',
@@ -250,6 +267,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                 });
                 setParsedCustomData(cleanedCustomObj);
             } else {
+                initialPhonesRef.current = { telepon: '', teleponAyah: '', teleponIbu: '', nomorHpWali: '' };
                 setFormData({
                     nomorRegistrasi: '',
                     namaLengkap: '',
@@ -661,14 +679,55 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             catatanBerkas: formData.berkasFisik?.catatanBerkas || ''
         };
 
+        const nextTelepon = normalizePhoneLocal(formData.telepon);
+        const nextTeleponAyah = normalizePhoneLocal(formData.teleponAyah);
+        const nextTeleponIbu = normalizePhoneLocal(formData.teleponIbu);
+        let nextNomorHpWali = normalizePhoneLocal(formData.nomorHpWali);
+
+        const initPhones = initialPhonesRef.current;
+        const waliUntouched = nextNomorHpWali === initPhones.nomorHpWali;
+        if (waliUntouched && initPhones.nomorHpWali) {
+            if (initPhones.nomorHpWali === initPhones.teleponAyah && nextTeleponAyah !== initPhones.teleponAyah) {
+                nextNomorHpWali = nextTeleponAyah || nextTeleponIbu || nextTelepon;
+            } else if (initPhones.nomorHpWali === initPhones.teleponIbu && nextTeleponIbu !== initPhones.teleponIbu) {
+                nextNomorHpWali = nextTeleponIbu || nextTeleponAyah || nextTelepon;
+            } else if (initPhones.nomorHpWali === initPhones.telepon && nextTelepon !== initPhones.telepon) {
+                nextNomorHpWali = nextTelepon || nextTeleponAyah || nextTeleponIbu;
+            }
+        }
+
+        // Bersihkan alias lama telepon & tanggal lahir di customData agar tidak membayangi nilai hasil edit
+        const cleanedCustomForSave: Record<string, any> = { ...parsedCustomData };
+        const staleCustomKeys = new Set([
+            'telepon', 'nohp', 'nohpsantri', 'teleponayah', 'nohpayah', 'waayah',
+            'teleponibu', 'nohpibu', 'waibu', 'nomorhpwali', 'nohpwali', 'teleponwali',
+            'teleponwa', 'nohpwhatsapp', 'nomorwhatsapp', 'tanggallahir', 'tgllahir',
+            'tanggallahirayah', 'tanggallahiribu'
+        ]);
+        for (const ck of Object.keys(cleanedCustomForSave)) {
+            const normCk = ck.toLowerCase().replace(/^custom_/, '').replace(/[^a-z0-9]/g, '');
+            if (staleCustomKeys.has(normCk)) {
+                delete cleanedCustomForSave[ck];
+            }
+        }
+
         const dataToSave = {
             ...formData,
             tahunAjaran: formData.tahunAjaran || settings.psbConfig?.tahunAjaranAktif || getPsbAcademicYearOptions(settings).activeYear,
             nomorRegistrasi,
-            telepon: normalizePhoneLocal(formData.telepon),
-            teleponAyah: normalizePhoneLocal(formData.teleponAyah),
-            teleponIbu: normalizePhoneLocal(formData.teleponIbu),
-            nomorHpWali: normalizePhoneLocal(formData.nomorHpWali),
+            tanggalLahir: extractLocalIsoDate(formData.tanggalLahir),
+            tanggalLahirAyah: extractLocalIsoDate(formData.tanggalLahirAyah),
+            tanggalLahirIbu: extractLocalIsoDate(formData.tanggalLahirIbu),
+            telepon: nextTelepon,
+            teleponAyah: nextTeleponAyah,
+            teleponIbu: nextTeleponIbu,
+            nomorHpWali: nextNomorHpWali,
+            // Hapus alias lama di root objek agar tidak membayangi field kanonis
+            noHp: undefined,
+            noHpAyah: undefined,
+            noHpIbu: undefined,
+            noHpWali: undefined,
+            teleponWali: undefined,
             berkasFisik: parsedBerkas,
             nilaiUjian: hasAnyNilai ? parsedNilai : undefined,
             // Reconstruct nested Alamat object
@@ -686,8 +745,8 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             tinggiBadan: formData.tinggiBadan !== '' && formData.tinggiBadan !== undefined ? Number(formData.tinggiBadan) : undefined,
             beratBadan: formData.beratBadan !== '' && formData.beratBadan !== undefined ? Number(formData.beratBadan) : undefined,
             targetJuz: formData.targetJuz !== '' && formData.targetJuz !== undefined ? Number(formData.targetJuz) : undefined,
-            // Ensure customData matches the current parsed state
-            customData: JSON.stringify(parsedCustomData)
+            // Ensure customData matches the current cleaned state
+            customData: JSON.stringify(cleanedCustomForSave)
         } as Pendaftar;
 
         setIsSaving(true);

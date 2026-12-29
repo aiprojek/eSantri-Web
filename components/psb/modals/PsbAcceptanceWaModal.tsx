@@ -10,17 +10,71 @@ export interface PsbAcceptanceWaQueueItem {
     sent: boolean;
 }
 
+export type PsbWaModalTone = 'emerald' | 'amber' | 'rose';
+
 interface PsbAcceptanceWaModalProps {
     queue: PsbAcceptanceWaQueueItem[] | null;
     onClose: () => void;
     onToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+    title?: string;
+    subtitle?: string;
+    tone?: PsbWaModalTone;
 }
+
+const TONE_STYLES: Record<
+    PsbWaModalTone,
+    {
+        header: string;
+        subtitleText: string;
+        closeBtn: string;
+        activeChip: string;
+        sentChip: string;
+        badge: string;
+        textareaFocus: string;
+        actionBtn: string;
+    }
+> = {
+    emerald: {
+        header: 'bg-emerald-700',
+        subtitleText: 'text-emerald-100',
+        closeBtn: 'text-emerald-100 hover:text-white hover:bg-emerald-600',
+        activeChip: 'bg-emerald-600 text-white border-emerald-600',
+        sentChip: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+        badge: 'bg-emerald-100 text-emerald-800',
+        textareaFocus: 'focus:ring-emerald-500',
+        actionBtn: 'bg-emerald-600 hover:bg-emerald-700',
+    },
+    amber: {
+        header: 'bg-amber-600',
+        subtitleText: 'text-amber-100',
+        closeBtn: 'text-amber-100 hover:text-white hover:bg-amber-500',
+        activeChip: 'bg-amber-600 text-white border-amber-600',
+        sentChip: 'bg-amber-50 text-amber-800 border-amber-300',
+        badge: 'bg-amber-100 text-amber-800',
+        textareaFocus: 'focus:ring-amber-500',
+        actionBtn: 'bg-emerald-600 hover:bg-emerald-700',
+    },
+    rose: {
+        header: 'bg-rose-700',
+        subtitleText: 'text-rose-100',
+        closeBtn: 'text-rose-100 hover:text-white hover:bg-rose-600',
+        activeChip: 'bg-rose-600 text-white border-rose-600',
+        sentChip: 'bg-rose-50 text-rose-800 border-rose-300',
+        badge: 'bg-rose-100 text-rose-800',
+        textareaFocus: 'focus:ring-rose-500',
+        actionBtn: 'bg-emerald-600 hover:bg-emerald-700',
+    },
+};
 
 export const PsbAcceptanceWaModal: React.FC<PsbAcceptanceWaModalProps> = ({
     queue,
     onClose,
     onToast,
+    title = 'Santri Berhasil Diterima — Siap Kirim WhatsApp',
+    subtitle = 'Aplikasi tidak membuka WhatsApp otomatis. Periksa/edit pesan lalu klik kirim secara manual.',
+    tone = 'emerald',
 }) => {
+    const toneStyle = TONE_STYLES[tone] || TONE_STYLES.emerald;
     const [items, setItems] = useState<PsbAcceptanceWaQueueItem[]>([]);
     const [activeIdx, setActiveIdx] = useState<number>(0);
 
@@ -64,24 +118,24 @@ export const PsbAcceptanceWaModal: React.FC<PsbAcceptanceWaModalProps> = ({
     return (
         <div className="fixed inset-0 bg-black/60 z-[90] flex justify-center items-center p-3 sm:p-4 overflow-y-auto">
             <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col overflow-hidden my-auto border border-gray-100">
-                <div className="p-4 sm:p-5 border-b bg-emerald-700 text-white flex justify-between items-center">
+                <div className={`p-4 sm:p-5 border-b ${toneStyle.header} text-white flex justify-between items-center`}>
                     <div className="flex items-center gap-2.5">
                         <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center text-xl shrink-0">
                             <i className="bi bi-whatsapp"></i>
                         </div>
                         <div>
                             <h3 className="text-base font-bold">
-                                Santri Berhasil Diterima — Siap Kirim WhatsApp
+                                {title}
                             </h3>
-                            <p className="text-xs text-emerald-100">
-                                Aplikasi tidak membuka WhatsApp otomatis. Periksa/edit pesan lalu klik kirim secara manual.
+                            <p className={`text-xs ${toneStyle.subtitleText}`}>
+                                {subtitle}
                             </p>
                         </div>
                     </div>
                     <button
                         type="button"
                         onClick={onClose}
-                        className="p-1.5 rounded-lg text-emerald-100 hover:text-white hover:bg-emerald-600 transition-colors"
+                        className={`p-1.5 rounded-lg transition-colors ${toneStyle.closeBtn}`}
                     >
                         <i className="bi bi-x-lg text-lg"></i>
                     </button>
@@ -101,9 +155,9 @@ export const PsbAcceptanceWaModal: React.FC<PsbAcceptanceWaModalProps> = ({
                                         onClick={() => setActiveIdx(idx)}
                                         className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition ${
                                             idx === activeIdx
-                                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                                ? toneStyle.activeChip
                                                 : entry.sent
-                                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                                  ? toneStyle.sentChip
                                                   : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                                         }`}
                                     >
@@ -125,7 +179,7 @@ export const PsbAcceptanceWaModal: React.FC<PsbAcceptanceWaModalProps> = ({
                                 </span>
                             </div>
                         </div>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                        <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${toneStyle.badge}`}>
                             {currentItem.statusLabel}
                         </span>
                     </div>
@@ -145,7 +199,7 @@ export const PsbAcceptanceWaModal: React.FC<PsbAcceptanceWaModalProps> = ({
                                     )
                                 );
                             }}
-                            className="w-full border border-slate-300 rounded-xl p-3 text-xs font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                            className={`w-full border border-slate-300 rounded-xl p-3 text-xs font-mono text-slate-900 focus:ring-2 outline-none ${toneStyle.textareaFocus}`}
                         />
                     </div>
                 </div>

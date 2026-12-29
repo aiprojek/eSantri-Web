@@ -31,7 +31,8 @@ import { isWrittenTestSubmissionRow } from './utils/psbWrittenTestUtils';
 import { LoadingFallback } from '../common/LoadingFallback';
 import { PsbExamCardModal } from './modals/PsbExamCardModal';
 import { PsbAcceptanceModal, PsbAcceptanceWaOption, PsbAttachmentOption, PsbBillingOption, PsbPlacementOption } from './modals/PsbAcceptanceModal';
-import { PsbAcceptanceWaModal, PsbAcceptanceWaQueueItem } from './modals/PsbAcceptanceWaModal';
+import { PsbAcceptanceWaModal, PsbAcceptanceWaQueueItem, PsbWaModalTone } from './modals/PsbAcceptanceWaModal';
+import { PsbDecisionWaOption, PsbStatusDecisionModal } from './modals/PsbStatusDecisionModal';
 import { PsbPrintFormModal } from './modals/PsbPrintFormModal';
 import { PsbGasConfigModal } from './modals/PsbGasConfigModal';
 import { PsbAnnouncementModal } from './modals/PsbAnnouncementModal';
@@ -59,6 +60,7 @@ import {
     getPsbRegistrationNumber,
     calculatePsbAverageScore,
     generatePsbAcceptanceMessage,
+    generatePsbDecisionMessage,
     openWhatsappChat,
     healPendaftarRecord,
     healPendaftarRecordWithDetails,
@@ -76,6 +78,7 @@ import {
     withPsbCloudSubmissionId,
     parsePsbCustomDataSafe,
     getTodayIsoDateLocal,
+    extractLocalIsoDate,
     formatIndonesianDateSafe,
     PSB_ALL_STANDARD_FIELD_KEYS
 } from './utils/psbUtils';
@@ -122,6 +125,16 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
     const [bulkExamCardList, setBulkExamCardList] = useState<Pendaftar[] | null>(null);
     const [bulkAcceptanceList, setBulkAcceptanceList] = useState<Pendaftar[] | null>(null);
     const [acceptanceWaQueue, setAcceptanceWaQueue] = useState<PsbAcceptanceWaQueueItem[] | null>(null);
+    const [acceptanceWaMeta, setAcceptanceWaMeta] = useState<{
+        title: string;
+        subtitle: string;
+        tone: PsbWaModalTone;
+    } | null>(null);
+    const [decisionModalState, setDecisionModalState] = useState<{
+        status: 'Cadangan' | 'Ditolak';
+        items: Pendaftar[];
+        isBulk: boolean;
+    } | null>(null);
     const [selectedIds, setSelectedIds] = useState<number[]>([]);
     const [bulkStatusTarget, setBulkStatusTarget] = useState<PendaftarStatus | '__delete__' | ''>('');
     const [isBulkEditorOpen, setIsBulkEditorOpen] = useState(false);
@@ -801,7 +814,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     lastModified: Date.now(),
                 };
 
-                const healedCandidate = healPendaftarRecordWithDetails({ ...item, ...rawPendaftar }, settings).healed;
+                const healedCandidate = healPendaftarRecordWithDetails(rawPendaftar, settings).healed;
                 const existingPendaftar = findMatchingPendaftarInPool(workingExistingPool, healedCandidate, activePsbTa);
 
                 if (existingPendaftar) {
@@ -1212,7 +1225,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             nisn: pendaftar.nisn,
             nik: pendaftar.nik,
             tempatLahir: pendaftar.tempatLahir,
-            tanggalLahir: pendaftar.tanggalLahir,
+            tanggalLahir: extractLocalIsoDate(pendaftar.tanggalLahir) || pendaftar.tanggalLahir,
             jenisKelamin: pendaftar.jenisKelamin,
             kewarganegaraan: (pendaftar.kewarganegaraan as 'WNI' | 'WNA' | 'Keturunan') || 'WNI',
             agama: pendaftarAny.agama || customData.agama || 'Islam',
@@ -1230,9 +1243,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 kodePos: pendaftar.alamat?.kodePos || pendaftarAny.kodePos || ''
             },
 
-            // Contact
-            telepon: pendaftarAny.telepon || pendaftarAny.noHp || customData.telepon || customData.noHp || pendaftar.teleponAyah || pendaftar.teleponIbu || '',
-            noHp: pendaftarAny.noHp || pendaftarAny.telepon || customData.noHp || '',
+            // Contact (prioritize canonical edited fields; never let stale customData/alias override)
+            telepon: normalizePhoneLocal(pendaftar.telepon) || normalizePhoneLocal(pendaftar.teleponAyah) || normalizePhoneLocal(pendaftar.teleponIbu) || normalizePhoneLocal(pendaftar.nomorHpWali) || '',
+            noHp: normalizePhoneLocal(pendaftar.telepon) || '',
 
             // Physical & Health
             tinggiBadan: pendaftarAny.tinggiBadan ? Number(pendaftarAny.tinggiBadan) : (customData.tinggiBadan ? Number(customData.tinggiBadan) : undefined),
@@ -1250,9 +1263,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             pekerjaanAyah: pendaftar.pekerjaanAyah,
             pendidikanAyah: pendaftar.pendidikanAyah,
             penghasilanAyah: pendaftar.penghasilanAyah,
-            teleponAyah: pendaftar.teleponAyah,
+            teleponAyah: normalizePhoneLocal(pendaftar.teleponAyah),
             tempatLahirAyah: pendaftarAny.tempatLahirAyah || customData.tempatLahirAyah || undefined,
-            tanggalLahirAyah: pendaftarAny.tanggalLahirAyah || customData.tanggalLahirAyah || undefined,
+            tanggalLahirAyah: extractLocalIsoDate(pendaftarAny.tanggalLahirAyah || customData.tanggalLahirAyah) || undefined,
 
             namaIbu: pendaftar.namaIbu,
             nikIbu: pendaftar.nikIbu,
@@ -1260,13 +1273,13 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             pekerjaanIbu: pendaftar.pekerjaanIbu,
             pendidikanIbu: pendaftar.pendidikanIbu,
             penghasilanIbu: pendaftar.penghasilanIbu,
-            teleponIbu: pendaftar.teleponIbu,
+            teleponIbu: normalizePhoneLocal(pendaftar.teleponIbu),
             tempatLahirIbu: pendaftarAny.tempatLahirIbu || customData.tempatLahirIbu || undefined,
-            tanggalLahirIbu: pendaftarAny.tanggalLahirIbu || customData.tanggalLahirIbu || undefined,
+            tanggalLahirIbu: extractLocalIsoDate(pendaftarAny.tanggalLahirIbu || customData.tanggalLahirIbu) || undefined,
 
             namaWali: pendaftar.namaWali,
             nikWali: pendaftarAny.nikWali || customData.nikWali || undefined,
-            teleponWali: pendaftar.nomorHpWali,
+            teleponWali: normalizePhoneLocal(pendaftar.nomorHpWali || pendaftar.teleponAyah || pendaftar.teleponIbu || pendaftar.telepon || ''),
             statusWali: pendaftar.statusWali || customData.hubunganWali || customData.statusWali,
             statusHidupWali: pendaftar.statusHidupWali,
             pekerjaanWali: pendaftar.pekerjaanWali || customData.pekerjaanWali || undefined,
@@ -1278,6 +1291,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             kelasId: targetKelasId,
             rombelId: targetRombelId,
             status: isWaitingList ? 'Diterima' : 'Aktif',
+            tanggalStatus: isWaitingList ? getTodayIsoDateLocal() : undefined,
             tanggalMasuk: getTodayIsoDateLocal(),
             tahunAjaranMasuk: targetTahunAjaran || undefined,
             sekolahAsal: pendaftar.asalSekolah,
@@ -1339,8 +1353,21 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         behaviorOption?: { ignoreIdentifierConflict?: boolean }
     ): Promise<'migrated' | 'duplicate' | 'needs_confirmation' | void> => {
         if (!canWrite) return;
-        const rawList = Array.isArray(pendaftarOrList) ? pendaftarOrList : [pendaftarOrList];
-        if (rawList.length === 0) return;
+        const inputList = Array.isArray(pendaftarOrList) ? pendaftarOrList : [pendaftarOrList];
+        if (inputList.length === 0) return;
+
+        // Selalu baca ulang data pendaftar terbaru dari Dexie agar hasil edit lokal (HP, tgl lahir, dll.) tidak tertimpa state lama
+        const rawList: Pendaftar[] = await Promise.all(
+            inputList.map(async (item) => {
+                if (item?.id) {
+                    const fresh = await db.pendaftar.get(item.id);
+                    if (fresh && !fresh.deleted) {
+                        return healPendaftarRecord(fresh, settings);
+                    }
+                }
+                return healPendaftarRecord(item, settings);
+            })
+        );
 
         const clearSantriViewFilters = () => {
             setSantriFilters({
@@ -1711,6 +1738,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         sent: false,
                     };
                 });
+                setAcceptanceWaMeta(null);
                 setAcceptanceWaQueue(waQueue);
             }
 
@@ -1882,6 +1910,14 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             setAcceptancePendaftar(pendaftar);
             return;
         }
+        if (newStatus === 'Cadangan' || newStatus === 'Ditolak') {
+            setDecisionModalState({
+                status: newStatus,
+                items: [pendaftar],
+                isBulk: false,
+            });
+            return;
+        }
 
         try {
             const now = Date.now();
@@ -1928,6 +1964,14 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             setBulkAcceptanceList(selectedPendaftarObjects);
             return;
         }
+        if (targetStatus === 'Cadangan' || targetStatus === 'Ditolak') {
+            setDecisionModalState({
+                status: targetStatus,
+                items: selectedPendaftarObjects,
+                isBulk: true,
+            });
+            return;
+        }
 
         try {
             const now = Date.now();
@@ -1970,6 +2014,94 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             setBulkStatusTarget('');
         } catch (e: any) {
             showAlert('Gagal Ubah Status Massal', e.message || 'Terjadi kesalahan.');
+        }
+    };
+
+    const handleDecisionStatusConfirmed = async (
+        targetStatus: 'Cadangan' | 'Ditolak',
+        targetItems: Pendaftar[],
+        waOption: PsbDecisionWaOption
+    ) => {
+        if (!canWrite || targetItems.length === 0) return;
+        const now = Date.now();
+        const statusIso = new Date(now).toISOString();
+        const updatedRecords: Pendaftar[] = [];
+
+        await db.transaction('rw', db.pendaftar, async () => {
+            for (const p of targetItems) {
+                const rawKey = p.id as unknown;
+                const numericCandidate = Number(rawKey);
+                const existing =
+                    (await db.pendaftar.get(rawKey as any)) ||
+                    (Number.isFinite(numericCandidate) && numericCandidate > 0
+                        ? await db.pendaftar.get(Math.floor(numericCandidate))
+                        : undefined);
+                const base = existing || p;
+                const resolvedId =
+                    Number.isFinite(Number(base.id)) && Number(base.id) > 0
+                        ? Math.floor(Number(base.id))
+                        : deriveDeterministicPsbId(base, activePsbTa);
+                if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                    await db.pendaftar.delete(rawKey as any);
+                }
+                updatedRecords.push(
+                    sanitizePendaftar({
+                        ...base,
+                        id: resolvedId,
+                        tahunAjaran: base.tahunAjaran || activePsbTa,
+                        status: targetStatus,
+                        tanggalStatus: base.status !== targetStatus ? statusIso : base.tanggalStatus,
+                        deleted: false,
+                        lastModified: now,
+                    })
+                );
+            }
+            if (updatedRecords.length > 0) {
+                await db.pendaftar.bulkPut(updatedRecords);
+            }
+            await reconcileDuplicatePendaftarInDb(db, activePsbTa);
+        });
+
+        onUpdateList();
+        setBulkStatusTarget('');
+        showToast(
+            updatedRecords.length === 1
+                ? `Status ${updatedRecords[0].namaLengkap} diubah menjadi "${targetStatus}".`
+                : `Status ${updatedRecords.length} pendaftar berhasil diubah menjadi "${targetStatus}".`,
+            'success'
+        );
+
+        if (waOption?.enabled && updatedRecords.length > 0) {
+            const statusLabel = targetStatus === 'Cadangan' ? 'Daftar Cadangan' : 'Belum Dapat Diterima';
+            const waQueue: PsbAcceptanceWaQueueItem[] = updatedRecords.map((p) => {
+                let message = '';
+                try {
+                    message = generatePsbDecisionMessage(p, settings, targetStatus, {
+                        catatan: waOption.catatan,
+                        tahunAjaran: p.tahunAjaran || activePsbTa,
+                        customTemplate: waOption.template,
+                    });
+                } catch {
+                    message = `Assalamu'alaikum. Informasi hasil seleksi PSB untuk ${p.namaLengkap}: status ${statusLabel}.`;
+                }
+                return {
+                    pendaftar: p,
+                    phone: getPendaftarPhone(p),
+                    message,
+                    statusLabel,
+                    sent: false,
+                };
+            });
+            setAcceptanceWaMeta({
+                title:
+                    targetStatus === 'Cadangan'
+                        ? 'Status Cadangan Tersimpan — Siap Kirim WhatsApp'
+                        : 'Status Ditolak Tersimpan — Siap Kirim WhatsApp',
+                subtitle:
+                    'Aplikasi tidak membuka WhatsApp otomatis. Periksa/edit pesan lalu klik kirim secara manual.',
+                tone: targetStatus === 'Cadangan' ? 'amber' : 'rose',
+            });
+            setAcceptanceWaQueue(waQueue);
         }
     };
 
@@ -3115,10 +3247,31 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 />
             )}
 
+            {decisionModalState && (
+                <PsbStatusDecisionModal
+                    isOpen={!!decisionModalState}
+                    status={decisionModalState.status}
+                    items={decisionModalState.items}
+                    isBulk={decisionModalState.isBulk}
+                    settings={settings}
+                    onClose={() => {
+                        setDecisionModalState(null);
+                        setBulkStatusTarget('');
+                    }}
+                    onConfirmed={handleDecisionStatusConfirmed}
+                />
+            )}
+
             <PsbAcceptanceWaModal
                 queue={acceptanceWaQueue}
-                onClose={() => setAcceptanceWaQueue(null)}
+                onClose={() => {
+                    setAcceptanceWaQueue(null);
+                    setAcceptanceWaMeta(null);
+                }}
                 onToast={showToast}
+                title={acceptanceWaMeta?.title}
+                subtitle={acceptanceWaMeta?.subtitle}
+                tone={acceptanceWaMeta?.tone}
             />
 
             {(printFormPendaftar || (bulkPrintFormList && bulkPrintFormList.length > 0)) && (

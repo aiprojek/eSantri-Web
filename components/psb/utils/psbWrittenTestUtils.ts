@@ -2279,7 +2279,7 @@ export function formatIsoDateToDmy(val?: string | null): string {
 }
 
 export function getPendaftarWaPhone(p: Partial<Pendaftar>): string {
-    const candidates = [p.nomorHpWali, p.teleponWali, p.teleponAyah, p.teleponIbu, (p as any).telepon];
+    const candidates = [p.nomorHpWali, p.teleponAyah, p.teleponIbu, (p as any).telepon, p.teleponWali];
     for (const c of candidates) {
         const cleaned = cleanPhoneNumber(c);
         if (cleaned) return cleaned;
@@ -2288,7 +2288,7 @@ export function getPendaftarWaPhone(p: Partial<Pendaftar>): string {
 }
 
 export function getPendaftarDisplayPhone(p: Partial<Pendaftar>): string {
-    const rawCandidates = [p.nomorHpWali, p.teleponWali, p.teleponAyah, p.teleponIbu, (p as any).telepon];
+    const rawCandidates = [p.nomorHpWali, p.teleponAyah, p.teleponIbu, (p as any).telepon, p.teleponWali];
     for (const c of rawCandidates) {
         const str = String(c || '').trim();
         if (str && cleanPhoneNumber(str)) return str;

@@ -5,6 +5,7 @@ import { Santri, RiwayatStatus, Prestasi, Pelanggaran } from '../../types';
 import { useAppContext } from '../../AppContext';
 import { useSantriContext } from '../../contexts/SantriContext';
 import { generateNis } from '../../utils/nisGenerator';
+import { extractLocalIsoDate } from '../psb/utils/psbExamCardUtils';
 import { PrestasiModal } from './modals/PrestasiModal';
 import { PelanggaranModal } from './modals/PelanggaranModal';
 import { MutasiModal } from './modals/MutasiModal';
@@ -50,7 +51,14 @@ export const SantriModal: React.FC<SantriModalProps> = ({
   useEffect(() => {
     if (isOpen) {
         if (santriData) {
-            reset(santriData);
+            reset({
+                ...santriData,
+                nis: santriData.nis || '',
+                tanggalLahir: extractLocalIsoDate(santriData.tanggalLahir) || '',
+                tanggalLahirAyah: santriData.tanggalLahirAyah ? (extractLocalIsoDate(santriData.tanggalLahirAyah) || santriData.tanggalLahirAyah) : santriData.tanggalLahirAyah,
+                tanggalLahirIbu: santriData.tanggalLahirIbu ? (extractLocalIsoDate(santriData.tanggalLahirIbu) || santriData.tanggalLahirIbu) : santriData.tanggalLahirIbu,
+                tanggalStatus: santriData.tanggalStatus ? (extractLocalIsoDate(santriData.tanggalStatus) || santriData.tanggalStatus) : santriData.tanggalStatus,
+            });
             originalStatusRef.current = santriData.status;
         } else {
             // Reset form dengan nilai default untuk data baru

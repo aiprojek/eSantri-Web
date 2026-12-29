@@ -658,6 +658,8 @@ export interface PsbConfig {
     examCardTanggalUjianDefault?: string;
     examCardRuangUjianDefault?: string;
     acceptanceWaTemplateDefault?: string;
+    cadanganWaTemplateDefault?: string;
+    ditolakWaTemplateDefault?: string;
     archives?: PsbArchiveRecord[];
     writtenTestConfig?: PsbWrittenTestConfig;
 }

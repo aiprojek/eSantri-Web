@@ -6,7 +6,7 @@ import { EmptyState } from '../common/EmptyState';
 import { PsbDashboardReportModal } from './modals/PsbDashboardReportModal';
 import { PsbArchiveHistoryModal } from './modals/PsbArchiveHistoryModal';
 import { getPsbArchives, calculateMultiYearComparison, YearComparisonStat } from './utils/psbArchiveService';
-import { extractLocalIsoDate, getTodayIsoDateLocal, matchesPsbTahunAjaran } from './utils/psbUtils';
+import { extractLocalIsoDate, getTodayIsoDateLocal, matchesPsbTahunAjaran, parsePsbGelombangNumber, resolvePendaftarGelombang } from './utils/psbUtils';
 import {
     ResponsiveContainer,
     AreaChart,
@@ -27,9 +27,32 @@ interface PsbDashboardProps {
 
 export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, config, settings, onSaveConfig }) => {
     const curYearLabel = config.tahunAjaranAktif || `${new Date().getFullYear()}/${new Date().getFullYear() + 1}`;
-    const activePendaftarList = useMemo(() => {
+    const [selectedGelombang, setSelectedGelombang] = useState<string>('all');
+
+    const yearPendaftarList = useMemo(() => {
         return pendaftarList.filter(p => matchesPsbTahunAjaran(p, curYearLabel, curYearLabel));
     }, [pendaftarList, curYearLabel]);
+
+    const gelombangOptions = useMemo(() => {
+        const set = new Set<number>([1, 2]);
+        if (config.activeGelombang) {
+            set.add(parsePsbGelombangNumber(config.activeGelombang, 1));
+        }
+        (config.templates || []).forEach(t => {
+            if (t.gelombang) set.add(parsePsbGelombangNumber(t.gelombang, 1));
+        });
+        yearPendaftarList.forEach(p => {
+            set.add(resolvePendaftarGelombang(p, config.activeGelombang || 1));
+        });
+        return Array.from(set).sort((a, b) => a - b);
+    }, [yearPendaftarList, config]);
+
+    const activePendaftarList = useMemo(() => {
+        if (selectedGelombang === 'all') return yearPendaftarList;
+        return yearPendaftarList.filter(
+            p => String(resolvePendaftarGelombang(p, config.activeGelombang || 1)) === selectedGelombang
+        );
+    }, [yearPendaftarList, selectedGelombang, config.activeGelombang]);
 
     const totalPendaftar = activePendaftarList.length;
     const [isReportModalOpen, setIsReportModalOpen] = useState(false);
@@ -42,9 +65,11 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
     }, [config, archiveRefreshKey]);
 
     // Hitung komparasi antar tahun
-    const { yearsComparison, trendChartData, totalGrowthRate } = useMemo(() => {
+    const { yearsComparison, trendChartData: rawTrendChartData } = useMemo(() => {
         return calculateMultiYearComparison(pendaftarList, config, settings, archives);
     }, [pendaftarList, config, settings, archives]);
+
+    const isWaveFiltered = selectedGelombang !== 'all';
 
     // Data tahun pembanding utama (tahun sebelum tahun aktif)
     const prevYearStat = useMemo<YearComparisonStat | null>(() => {
@@ -64,6 +89,45 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
         if (!selectedCompareYear) return prevYearStat;
         return yearsComparison.find(y => y.year === selectedCompareYear) || prevYearStat;
     }, [selectedCompareYear, yearsComparison, prevYearStat]);
+
+    const totalGrowthRate = useMemo(() => {
+        if (isWaveFiltered || !activeCompareStat || activeCompareStat.totalPendaftar <= 0) {
+            return null;
+        }
+        return Math.round(
+            ((totalPendaftar - activeCompareStat.totalPendaftar) / activeCompareStat.totalPendaftar) * 100
+        );
+    }, [isWaveFiltered, activeCompareStat, totalPendaftar]);
+
+    const trendChartData = useMemo(() => {
+        const compareYear = activeCompareStat?.year;
+        const shouldRecomputeCompare = Boolean(compareYear && compareYear !== prevYearStat?.year);
+        if (!isWaveFiltered && !shouldRecomputeCompare) return rawTrendChartData;
+
+        const compareList = shouldRecomputeCompare
+            ? pendaftarList.filter(p => matchesPsbTahunAjaran(p, compareYear!, curYearLabel))
+            : [];
+
+        return rawTrendChartData.map((row, idx) => ({
+            ...row,
+            tahunIni: isWaveFiltered
+                ? activePendaftarList.filter(p => {
+                      const iso = extractLocalIsoDate(p.tanggalDaftar);
+                      if (!iso || iso.length < 7) return false;
+                      const monthNum = parseInt(iso.slice(5, 7), 10);
+                      return Number.isFinite(monthNum) && monthNum - 1 === idx;
+                  }).length
+                : row.tahunIni,
+            tahunLalu: shouldRecomputeCompare
+                ? compareList.filter(p => {
+                      const iso = extractLocalIsoDate(p.tanggalDaftar);
+                      if (!iso || iso.length < 7) return false;
+                      const monthNum = parseInt(iso.slice(5, 7), 10);
+                      return Number.isFinite(monthNum) && monthNum - 1 === idx;
+                  }).length
+                : row.tahunLalu,
+        }));
+    }, [isWaveFiltered, rawTrendChartData, activePendaftarList, activeCompareStat?.year, prevYearStat?.year, pendaftarList, curYearLabel]);
 
     // Status seleksi
     const statusStats = useMemo(() => {
@@ -85,7 +149,8 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
 
     // Distribusi Jenjang
     const statsByJenjang = useMemo(() => {
-        return settings.jenjang.map(j => {
+        const knownJenjangIds = new Set(settings.jenjang.map(j => j.id));
+        const mapped = settings.jenjang.map(j => {
             const pendaftarInJenjang = activePendaftarList.filter(p => p.jenjangId === j.id);
             const l = pendaftarInJenjang.filter(p => p.jenisKelamin === 'Laki-laki').length;
             const p = pendaftarInJenjang.filter(p => p.jenisKelamin === 'Perempuan').length;
@@ -94,7 +159,7 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
             // Cari data jenjang di tahun pembanding
             const prevJenjang = activeCompareStat?.perJenjang.find(pj => pj.name.toLowerCase() === j.nama.toLowerCase());
             const prevCount = prevJenjang ? prevJenjang.count : 0;
-            const growth = prevCount > 0 ? Math.round(((total - prevCount) / prevCount) * 100) : null;
+            const growth = !isWaveFiltered && prevCount > 0 ? Math.round(((total - prevCount) / prevCount) * 100) : null;
 
             return { 
                 id: j.id, 
@@ -108,7 +173,31 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                 percentP: total > 0 ? (p / total) * 100 : 0
             };
         });
-    }, [settings.jenjang, activePendaftarList, activeCompareStat]);
+
+        const unmatched = activePendaftarList.filter(p => !knownJenjangIds.has(p.jenjangId));
+        if (unmatched.length > 0) {
+            const l = unmatched.filter(p => p.jenisKelamin === 'Laki-laki').length;
+            const p = unmatched.filter(p => p.jenisKelamin === 'Perempuan').length;
+            const total = unmatched.length;
+            const otherLabel = 'Lainnya / Jenjang Terhapus';
+            const prevJenjang = activeCompareStat?.perJenjang.find(pj => pj.name.toLowerCase() === otherLabel.toLowerCase());
+            const prevCount = prevJenjang ? prevJenjang.count : 0;
+            const growth = !isWaveFiltered && prevCount > 0 ? Math.round(((total - prevCount) / prevCount) * 100) : null;
+            mapped.push({
+                id: -1,
+                name: otherLabel,
+                total,
+                l,
+                p,
+                prevCount,
+                growth,
+                percentL: total > 0 ? (l / total) * 100 : 0,
+                percentP: total > 0 ? (p / total) * 100 : 0
+            });
+        }
+
+        return mapped;
+    }, [settings.jenjang, activePendaftarList, activeCompareStat, isWaveFiltered]);
 
     // Tren Harian 7 Hari Terakhir
     const dailyTrend = useMemo(() => {
@@ -131,7 +220,7 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
     // Persentase Penerimaan
     const acceptanceRate = totalPendaftar > 0 ? Math.round((statusStats.Diterima / totalPendaftar) * 100) : 0;
     const prevAcceptanceRate = activeCompareStat?.persenDiterima || 0;
-    const rateDiff = acceptanceRate - prevAcceptanceRate;
+    const rateDiff = !isWaveFiltered ? acceptanceRate - prevAcceptanceRate : null;
 
     // Capaian Kuota
     const targetKuota = config.targetKuota || 0;
@@ -142,15 +231,31 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
             {/* Header Section disesuaikan dengan menu lain */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-2 no-print">
                 <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
                             <i className="bi bi-clock-history"></i> Komparasi Aktif: {curYearLabel} vs {activeCompareStat?.year || 'Tahun Lalu'}
                         </span>
+                        {selectedGelombang !== 'all' && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <i className="bi bi-layers-fill"></i> Gelombang {selectedGelombang}
+                            </span>
+                        )}
                     </div>
                     <h2 className="text-xl font-black tracking-tight text-app-text mt-1">Dashboard & Tren Pendaftaran PSB</h2>
                     <p className="text-sm app-text-muted">Pantau laju pertumbuhan pendaftar, komparasi antar-tahun ajaran, dan status seleksi santri.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <select
+                        value={selectedGelombang}
+                        onChange={(e) => setSelectedGelombang(e.target.value)}
+                        className="px-3 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 outline-none focus:border-teal-500 shadow-2xs"
+                        title="Filter statistik dashboard berdasarkan gelombang pendaftaran"
+                    >
+                        <option value="all">Semua Gelombang</option>
+                        {gelombangOptions.map(w => (
+                            <option key={w} value={String(w)}>Gelombang {w}</option>
+                        ))}
+                    </select>
                     <button
                         type="button"
                         onClick={() => setIsArchiveModalOpen(true)}
@@ -178,7 +283,10 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
             {/* Print Header for Native Printing */}
             <div className="hidden print:block mb-8">
                 <PrintHeader settings={settings} title="LAPORAN DASHBOARD PENERIMAAN SANTRI BARU" />
-                <p className="text-center text-sm">Dicetak pada: {new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })}</p>
+                <p className="text-center text-sm font-semibold">
+                    Tahun Ajaran {curYearLabel} — {isWaveFiltered ? `Gelombang ${selectedGelombang}` : 'Semua Gelombang'}
+                </p>
+                <p className="text-center text-xs text-slate-600">Dicetak pada: {new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })}</p>
             </div>
 
             {/* Grid 4 Kartu Metrik Utama & Komparasi Pertumbuhan */}
@@ -197,7 +305,11 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                             <span className="text-xs font-semibold app-text-muted">Santri</span>
                         </div>
                         <div className="flex items-center gap-1.5 mt-2 text-xs">
-                            {totalGrowthRate !== null ? (
+                            {isWaveFiltered ? (
+                                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-bold text-[10px] bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+                                    Gel. {selectedGelombang}
+                                </span>
+                            ) : totalGrowthRate !== null ? (
                                 <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-bold text-[10px] ${
                                     totalGrowthRate >= 0
                                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
@@ -210,7 +322,9 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                                 <span className="text-[11px] text-slate-400">Tahun Pertama</span>
                             )}
                             <span className="text-[11px] app-text-muted truncate">
-                                vs {activeCompareStat ? `${activeCompareStat.totalPendaftar} (TA ${activeCompareStat.year})` : 'Data lalu'}
+                                {isWaveFiltered
+                                    ? (activeCompareStat ? `Total TA ${activeCompareStat.year}: ${activeCompareStat.totalPendaftar}` : 'Filter 1 gelombang')
+                                    : `vs ${activeCompareStat ? `${activeCompareStat.totalPendaftar} (TA ${activeCompareStat.year})` : 'Data lalu'}`}
                             </span>
                         </div>
                     </div>
@@ -250,16 +364,24 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                             <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300">({acceptanceRate}%)</span>
                         </div>
                         <div className="flex items-center gap-1.5 mt-2 text-xs">
-                            <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                                rateDiff >= 0
-                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30'
-                                    : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30'
-                            }`}>
-                                <i className={`bi ${rateDiff >= 0 ? 'bi-arrow-up-right' : 'bi-arrow-down-right'}`}></i>
-                                {rateDiff >= 0 ? `+${rateDiff}%` : `${rateDiff}%`}
-                            </span>
+                            {rateDiff !== null ? (
+                                <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                                    rateDiff >= 0
+                                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30'
+                                        : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30'
+                                }`}>
+                                    <i className={`bi ${rateDiff >= 0 ? 'bi-arrow-up-right' : 'bi-arrow-down-right'}`}></i>
+                                    {rateDiff >= 0 ? `+${rateDiff}%` : `${rateDiff}%`}
+                                </span>
+                            ) : (
+                                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-bold text-[10px] bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+                                    Gel. {selectedGelombang}
+                                </span>
+                            )}
                             <span className="text-[11px] app-text-muted truncate">
-                                vs {activeCompareStat?.persenDiterima || 0}% lolos lalu
+                                {isWaveFiltered
+                                    ? `Total TA ${activeCompareStat?.year || 'lalu'}: ${activeCompareStat?.persenDiterima || 0}%`
+                                    : `vs ${activeCompareStat?.persenDiterima || 0}% lolos lalu`}
                             </span>
                         </div>
                     </div>
@@ -268,7 +390,9 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                 {/* 4. Target Kuota / Kapasitas Pondok */}
                 <div className="app-panel-elevated rounded-panel p-5 border-l-4 border-l-amber-500 flex flex-col justify-between">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold uppercase tracking-wider app-text-muted">Target Kuota Penerimaan</span>
+                        <span className="text-xs font-semibold uppercase tracking-wider app-text-muted">
+                            {isWaveFiltered ? 'Target Kuota Tahunan' : 'Target Kuota Penerimaan'}
+                        </span>
                         <div className="w-10 h-10 rounded-2xl bg-amber-50 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex items-center justify-center">
                             <i className="bi bi-bullseye text-lg"></i>
                         </div>
@@ -299,7 +423,7 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
             {/* Section Grafik Komparasi Tren Pendaftaran Antar-Tahun */}
             <SectionCard
                 title="Lacak Tren & Komparasi Laju Pendaftaran Antar-Tahun"
-                description={`Grafik perbandingan volume pendaftar per periode antara Tahun Sekarang (${curYearLabel}) dan Tahun Pembanding.`}
+                description={`Grafik perbandingan volume pendaftar per periode antara Tahun Sekarang (${curYearLabel}${isWaveFiltered ? `, Gelombang ${selectedGelombang}` : ''}) dan Tahun Pembanding${isWaveFiltered ? ' (Total 1 Tahun Ajaran)' : ''}.`}
                 actions={
                     <div className="flex items-center gap-2">
                         <span className="text-xs font-bold text-slate-500">Bandingkan Dengan:</span>
@@ -357,7 +481,9 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                                 }}
                                 formatter={(value: any, name: any) => [
                                     `${value} Santri`,
-                                    name === 'tahunIni' ? `Tahun Ini (${curYearLabel})` : `Tahun Pembanding (${activeCompareStat?.year || 'Lalu'})`
+                                    name === 'tahunIni'
+                                        ? `Tahun Ini (${curYearLabel}${isWaveFiltered ? ` • Gel. ${selectedGelombang}` : ''})`
+                                        : `Total TA Pembanding (${activeCompareStat?.year || 'Lalu'})`
                                 ]}
                             />
                             <Legend
@@ -365,7 +491,9 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                                 align="right"
                                 iconType="circle"
                                 wrapperStyle={{ paddingBottom: '16px', fontSize: '12px' }}
-                                formatter={(value) => (value === 'tahunIni' ? `Tahun Sekarang (${curYearLabel})` : `Tahun Pembanding (${activeCompareStat?.year || 'Lalu'})`)}
+                                formatter={(value) => (value === 'tahunIni'
+                                    ? `Tahun Sekarang (${curYearLabel}${isWaveFiltered ? ` • Gel. ${selectedGelombang}` : ''})`
+                                    : `Total TA Pembanding (${activeCompareStat?.year || 'Lalu'})`)}
                             />
                             <Area
                                 type="monotone"
@@ -393,15 +521,19 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                     <div className="flex items-center gap-4">
                         <div className="flex items-center gap-1.5">
                             <span className="w-3 h-3 rounded-full bg-teal-600"></span>
-                            <span className="font-semibold text-app-text">Tahun Sekarang ({curYearLabel})</span>
+                            <span className="font-semibold text-app-text">
+                                Tahun Sekarang ({curYearLabel}{isWaveFiltered ? ` • Gel. ${selectedGelombang}` : ''})
+                            </span>
                         </div>
                         <div className="flex items-center gap-1.5">
                             <span className="w-3 h-3 rounded-full bg-indigo-500 border border-dashed border-indigo-600"></span>
-                            <span>Tahun Pembanding ({activeCompareStat?.year || 'Lalu'})</span>
+                            <span>Total TA Pembanding ({activeCompareStat?.year || 'Lalu'})</span>
                         </div>
                     </div>
                     <span className="italic text-[11px]">
-                        * Data tahun pembanding bersumber dari Arsip PSB atau snapshot historis pondok.
+                        {isWaveFiltered
+                            ? `* Mode filter Gelombang ${selectedGelombang}: persentase pertumbuhan disembunyikan agar tidak bias terhadap total 1 TA pembanding.`
+                            : '* Data tahun pembanding bersumber dari Arsip PSB atau snapshot historis pondok.'}
                     </span>
                 </div>
             </SectionCard>
@@ -432,7 +564,7 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
                                             )}
                                         </div>
                                         <span className="text-xs app-text-muted">
-                                            Tahun Lalu: {jenjang.prevCount} Santri
+                                            {isWaveFiltered ? `Total TA ${activeCompareStat?.year || 'Lalu'}` : 'Tahun Lalu'}: {jenjang.prevCount} Santri
                                         </span>
                                     </div>
                                     <div className="text-right">
@@ -593,7 +725,8 @@ export const PsbDashboard: React.FC<PsbDashboardProps> = ({ pendaftarList, confi
             <PsbDashboardReportModal
                 isOpen={isReportModalOpen}
                 onClose={() => setIsReportModalOpen(false)}
-                pendaftarList={activePendaftarList}
+                pendaftarList={yearPendaftarList}
+                initialGelombangFilter={selectedGelombang}
                 settings={settings}
                 config={config}
                 onSaveConfig={onSaveConfig}

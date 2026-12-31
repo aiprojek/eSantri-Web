@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { PsbArchiveRecord, PondokSettings, PsbConfig } from '../../../types';
 import { getPsbArchives, savePsbArchive, deletePsbArchive } from '../utils/psbArchiveService';
+import { getTodayIsoDateLocal, parsePsbGelombangNumber } from '../utils/psbUtils';
 import { useAppContext } from '../../../AppContext';
 
 interface PsbArchiveHistoryModalProps {
@@ -31,6 +32,7 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
     // Form manual snapshot state
     const curYear = new Date().getFullYear();
     const [manualYear, setManualYear] = useState(`${curYear - 1}/${curYear}`);
+    const [manualGelombang, setManualGelombang] = useState('Semua Gelombang');
     const [manualType, setManualType] = useState<'laporan-rekapitulasi' | 'pengumuman-sk'>('laporan-rekapitulasi');
     const [manualNomorSurat, setManualNomorSurat] = useState(`084/SK-PSB/PST/VII/${curYear - 1}`);
     const [manualTotal, setManualTotal] = useState<number>(140);
@@ -53,9 +55,11 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
     const filteredArchives = useMemo(() => {
         return archives.filter(item => {
             const matchType = selectedType === 'all' || item.type === selectedType;
-            const matchSearch = item.tahunAjaran.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (item.nomorSurat && item.nomorSurat.toLowerCase().includes(searchTerm.toLowerCase())) ||
-                (item.catatan && item.catatan.toLowerCase().includes(searchTerm.toLowerCase()));
+            const q = searchTerm.toLowerCase();
+            const matchSearch = item.tahunAjaran.toLowerCase().includes(q) ||
+                (item.gelombang && item.gelombang.toLowerCase().includes(q)) ||
+                (item.nomorSurat && item.nomorSurat.toLowerCase().includes(q)) ||
+                (item.catatan && item.catatan.toLowerCase().includes(q));
             return matchType && matchSearch;
         });
     }, [archives, selectedType, searchTerm]);
@@ -65,13 +69,17 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
             'Hapus Arsip PSB?',
             `Yakin ingin menghapus arsip ${label}? Tindakan ini tidak dapat dibatalkan.`,
             async () => {
-                const updated = await deletePsbArchive(id, config, onSaveConfig);
-                setArchives(updated);
-                if (selectedArchive?.id === id) {
-                    setSelectedArchive(null);
+                try {
+                    const updated = await deletePsbArchive(id, config, onSaveConfig);
+                    setArchives(updated);
+                    if (selectedArchive?.id === id) {
+                        setSelectedArchive(null);
+                    }
+                    if (onArchivesUpdated) onArchivesUpdated();
+                    showToast('Arsip berhasil dihapus.', 'info');
+                } catch (err: any) {
+                    showToast(err?.message || 'Gagal menghapus arsip PSB.', 'error');
                 }
-                if (onArchivesUpdated) onArchivesUpdated();
-                showToast('Arsip berhasil dihapus.', 'info');
             },
             { confirmColor: 'red', confirmText: 'Hapus Arsip' }
         );
@@ -84,39 +92,43 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
             return;
         }
 
-        const id = `psb-arch-manual-${manualYear.replace(/[^a-zA-Z0-9]/g, '-')}-${Date.now().toString().slice(-4)}`;
-        const sampleJenjangSummary = settings.jenjang.map((j) => {
-            const count = Math.round(manualTotal / (settings.jenjang.length || 1));
-            return {
-                id: j.id,
-                name: j.nama,
-                count: count,
-                l: Math.round(count * 0.52),
-                p: Math.round(count * 0.48)
-            };
-        });
+        const total = Math.max(0, Number(manualTotal) || 0);
+        const diterima = Math.max(0, Number(manualDiterima) || 0);
+        const cadangan = Math.max(0, Number(manualCadangan) || 0);
+        const ditolak = Math.max(0, Number(manualDitolak) || 0);
+        if (diterima + cadangan + ditolak > total) {
+            showToast('Jumlah Diterima + Cadangan + Ditolak tidak boleh melebihi Total Pendaftar.', 'error');
+            return;
+        }
+
+        const id = `psb-arch-manual-${manualYear.replace(/[^a-zA-Z0-9]/g, '-')}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
         const newRecord: PsbArchiveRecord = {
             id,
             type: manualType,
             tahunAjaran: manualYear.trim(),
+            gelombang: manualGelombang.trim() || 'Semua Gelombang',
             nomorSurat: manualNomorSurat.trim() || undefined,
-            tanggalArsip: new Date().toISOString().split('T')[0],
-            totalPendaftar: Number(manualTotal) || 0,
-            diterima: Number(manualDiterima) || 0,
-            cadangan: Number(manualCadangan) || 0,
-            ditolak: Number(manualDitolak) || 0,
-            summaryByJenjang: sampleJenjangSummary,
+            tanggalArsip: getTodayIsoDateLocal(),
+            totalPendaftar: total,
+            diterima,
+            cadangan,
+            ditolak,
+            summaryByJenjang: [],
             catatan: manualCatatan.trim() || 'Arsip data historis manual.',
             adminName: config.namaAdminPsb || 'Panitia PSB',
             pimpinanName: config.namaPimpinanPsb || 'Pimpinan Pondok'
         };
 
-        const updated = await savePsbArchive(newRecord, config, onSaveConfig);
-        setArchives(updated);
-        setIsAddManualOpen(false);
-        if (onArchivesUpdated) onArchivesUpdated();
-        showToast('Snapshot arsip historis berhasil ditambahkan.', 'success');
+        try {
+            const updated = await savePsbArchive(newRecord, config, onSaveConfig);
+            setArchives(updated);
+            setIsAddManualOpen(false);
+            if (onArchivesUpdated) onArchivesUpdated();
+            showToast('Snapshot arsip historis berhasil ditambahkan.', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan snapshot arsip historis.', 'error');
+        }
     };
 
     if (!isOpen) return null;
@@ -226,7 +238,7 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {filteredArchives.map((item) => {
                                 const isPengumuman = item.type === 'pengumuman-sk';
-                                const matchSuratAgenda = item.nomorSurat ? arsipSuratList.some(a => a.nomorSurat === item.nomorSurat) : false;
+                                const matchSuratAgenda = item.nomorSurat ? arsipSuratList.some(a => !a.deleted && a.nomorSurat === item.nomorSurat) : false;
 
                                 return (
                                     <div
@@ -256,8 +268,13 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
                                                 </span>
                                             </div>
 
-                                            <h4 className="text-base font-black text-slate-900 dark:text-white">
-                                                Tahun Ajaran {item.tahunAjaran}
+                                            <h4 className="text-base font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                                                <span>Tahun Ajaran {item.tahunAjaran}</span>
+                                                {item.gelombang && (
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                                        {item.gelombang}
+                                                    </span>
+                                                )}
                                             </h4>
 
                                             {item.nomorSurat && (
@@ -327,7 +344,7 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
                                             </div>
                                             <div className="flex items-center gap-1.5">
                                                 <button
-                                                    onClick={() => handleDelete(item.id, `TA ${item.tahunAjaran}`)}
+                                                    onClick={() => handleDelete(item.id, `TA ${item.tahunAjaran}${item.gelombang ? ` (${item.gelombang})` : ''}`)}
                                                     className="px-2 py-1 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg font-semibold text-[11px] transition"
                                                     title="Hapus Arsip"
                                                 >
@@ -375,16 +392,36 @@ export const PsbArchiveHistoryModal: React.FC<PsbArchiveHistoryModalProps> = ({
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
                                 Masukkan ringkasan pendaftaran santri baru tahun-tahun sebelumnya untuk dijadikan tolok ukur pertumbuhan di Dashboard PSB.
                             </p>
-                            <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Tahun Ajaran Pembanding *</label>
-                                <input
-                                    type="text"
-                                    value={manualYear}
-                                    onChange={e => setManualYear(e.target.value)}
-                                    placeholder="Contoh: 2024/2025"
-                                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 outline-none font-bold"
-                                    required
-                                />
+                            <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Tahun Ajaran Pembanding *</label>
+                                    <input
+                                        type="text"
+                                        value={manualYear}
+                                        onChange={e => setManualYear(e.target.value)}
+                                        placeholder="Contoh: 2024/2025"
+                                        className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 outline-none font-bold"
+                                        required
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Gelombang</label>
+                                    <select
+                                        value={manualGelombang}
+                                        onChange={e => setManualGelombang(e.target.value)}
+                                        className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1.5 outline-none font-semibold"
+                                    >
+                                        <option value="Semua Gelombang">Semua Gelombang</option>
+                                        {Array.from(
+                                            { length: Math.max(5, parsePsbGelombangNumber(config.activeGelombang, 1)) },
+                                            (_, idx) => idx + 1
+                                        ).map((wave) => (
+                                            <option key={wave} value={`Gelombang ${wave}`}>
+                                                Gelombang {wave}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
                             </div>
                             <div className="grid grid-cols-2 gap-2">
                                 <div>

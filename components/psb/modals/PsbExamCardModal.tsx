@@ -6,8 +6,11 @@ import {
     generatePsbExamScheduleMessage,
     getPendaftarPhone,
     getPsbRegistrationNumber,
+    getTodayIsoDateLocal,
     healPendaftarRecord,
     openWhatsappChat,
+    resolvePendaftarGelombang,
+    resolvePendaftarTahunAjaran,
 } from '../utils/psbUtils';
 import {
     DEFAULT_PSB_EXAM_CARD_RULES,
@@ -80,6 +83,8 @@ const PsbExamCardContent: React.FC<
     const isBw = colorMode === 'bw';
     const jenjang = settings.jenjang.find(j => j.id === pendaftar.jenjangId)?.nama || '-';
     const noReg = pendaftar.nomorRegistrasi || getPsbRegistrationNumber(pendaftar, jenjang);
+    const waveNum = resolvePendaftarGelombang(pendaftar, settings.psbConfig?.activeGelombang || 1);
+    const taLabel = resolvePendaftarTahunAjaran(pendaftar) || settings.psbConfig?.tahunAjaranAktif || String(new Date().getFullYear());
     const waliPhone = getPendaftarPhone(pendaftar);
     const kopIdentityItems = getKopIdentityLines(settings);
     const kopContactItems = getKopContactItems(settings);
@@ -152,7 +157,7 @@ const PsbExamCardContent: React.FC<
                     </h3>
                 </div>
                 <p className="text-[11px] text-gray-600 mt-1">
-                    Penerimaan Santri Baru (PSB) Tahun Ajaran {settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()}
+                    Penerimaan Santri Baru (PSB) Tahun Ajaran {taLabel} • Gelombang {waveNum}
                 </p>
             </div>
 
@@ -215,7 +220,7 @@ const PsbExamCardContent: React.FC<
                             >
                                 {jenjang}
                             </span>
-                            {pendaftar.jalurPendaftaran || 'Reguler'}
+                            {pendaftar.jalurPendaftaran || 'Reguler'} • Gel. {waveNum}
                         </span>
                     </div>
                     <div className="grid grid-cols-3 gap-1">
@@ -608,8 +613,15 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
         [verifikasiItems]
     );
 
+    const wasOpenRef = useRef(false);
+
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            return;
+        }
+        if (wasOpenRef.current) return;
+        wasOpenRef.current = true;
         setPaperSize(defaults.paperSize);
         setScaleMode(defaults.scaleMode);
         setColorMode(defaults.colorMode);
@@ -622,10 +634,19 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
         setVerifikasiTitle(defaults.verifikasiTitle);
         setVerifikasiItems(defaults.verifikasiItems.map(item => ({ ...item })));
         setWaTemplate(defaults.waTemplate);
-        setTanggalUjian(defaults.tanggalUjian);
-        setRuangUjian(defaults.ruangUjian);
+        const first = items[0];
+        setTanggalUjian(
+            !defaults.hasSavedTanggalUjian && first?.nilaiUjian?.tanggalUjian
+                ? first.nilaiUjian.tanggalUjian.split('T')[0]
+                : defaults.tanggalUjian
+        );
+        setRuangUjian(
+            !defaults.hasSavedRuangUjian && first?.nilaiUjian?.ruangUjian
+                ? first.nilaiUjian.ruangUjian
+                : defaults.ruangUjian
+        );
         setPrintTimestamp(new Date());
-    }, [isOpen, defaults]);
+    }, [isOpen, defaults, items]);
 
     useEffect(() => {
         if (isOpen) {
@@ -636,25 +657,43 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
         }
     }, [isOpen]);
 
-    useEffect(() => {
-        if (!isOpen || items.length === 0) return;
-
-        let cancelled = false;
-        const generateAllQrCodes = async () => {
-            const newMap: Record<number, string> = {};
-            for (const p of items) {
-                const jenjang = settings.jenjang.find(j => j.id === p.jenjangId)?.nama || '-';
-                const noReg = p.nomorRegistrasi || getPsbRegistrationNumber(p, jenjang);
-                const qrPayload = JSON.stringify({
+    const qrPayloads = useMemo(() => {
+        if (items.length === 0) return [];
+        const activeWave = settings.psbConfig?.activeGelombang || 1;
+        const activeTa = settings.psbConfig?.tahunAjaranAktif || '';
+        return items.map(p => {
+            const jenjang = settings.jenjang.find(j => j.id === p.jenjangId)?.nama || '-';
+            const noReg = p.nomorRegistrasi || getPsbRegistrationNumber(p, jenjang);
+            return {
+                id: p.id,
+                payload: JSON.stringify({
                     noReg,
                     nama: p.namaLengkap,
                     jenjang,
                     jalur: p.jalurPendaftaran || 'Reguler',
+                    gelombang: resolvePendaftarGelombang(p, activeWave),
+                    tahunAjaran: resolvePendaftarTahunAjaran(p) || activeTa,
                     ponpes: settings.namaPonpes,
-                });
+                }),
+            };
+        });
+    }, [items, settings.jenjang, settings.namaPonpes, settings.psbConfig?.activeGelombang, settings.psbConfig?.tahunAjaranAktif]);
+
+    const qrPayloadsKey = useMemo(
+        () => qrPayloads.map(entry => `${entry.id}:${entry.payload}`).join('|'),
+        [qrPayloads]
+    );
+
+    useEffect(() => {
+        if (!isOpen || qrPayloads.length === 0) return;
+
+        let cancelled = false;
+        const generateAllQrCodes = async () => {
+            const newMap: Record<number, string> = {};
+            for (const entry of qrPayloads) {
                 try {
-                    const url = await QRCode.toDataURL(qrPayload, { width: 140, margin: 1 });
-                    newMap[p.id] = url;
+                    const url = await QRCode.toDataURL(entry.payload, { width: 140, margin: 1 });
+                    newMap[entry.id] = url;
                 } catch (err) {
                     console.error('Failed to generate QR code', err);
                 }
@@ -666,18 +705,10 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
 
         generateAllQrCodes();
 
-        const first = items[0];
-        if (!defaults.hasSavedTanggalUjian && first.nilaiUjian?.tanggalUjian) {
-            setTanggalUjian(first.nilaiUjian.tanggalUjian.split('T')[0]);
-        }
-        if (!defaults.hasSavedRuangUjian && first.nilaiUjian?.ruangUjian) {
-            setRuangUjian(first.nilaiUjian.ruangUjian);
-        }
-
         return () => {
             cancelled = true;
         };
-    }, [isOpen, items, settings, defaults]);
+    }, [isOpen, qrPayloadsKey]);
 
     if (!isOpen || items.length === 0) return null;
 
@@ -737,7 +768,7 @@ export const PsbExamCardModal: React.FC<PsbExamCardModalProps> = ({
         if (isBulk) {
             printToPdfNative(
                 'psb-exam-card',
-                `Kartu_Ujian_PSB_Massal_${items.length}_Peserta_${new Date().toISOString().slice(0, 10)}`,
+                `Kartu_Ujian_PSB_Massal_${items.length}_Peserta_${getTodayIsoDateLocal()}`,
                 printOptions
             );
         } else {

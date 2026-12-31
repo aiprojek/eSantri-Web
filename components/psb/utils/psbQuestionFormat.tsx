@@ -103,7 +103,9 @@ export function formatWrittenTestTextToSafeHtml(raw?: string, inline = false): s
         let out = escapeHtml(working);
         out = out
             .replace(/&lt;u&gt;([\s\S]+?)&lt;\/u&gt;/gi, '<u>$1</u>')
-            .replace(/\*\*([^\n]+?)\*\*/g, '<strong>$1</strong>')
+            .replace(/\*\*\*([^*\n]+?)\*\*\*/g, '<strong><em>$1</em></strong>')
+            .replace(/\*\*((?:(?!\*\*).)*?(?<!\*)\*[^*\n]+?\*)\*\*/g, '<strong>$1</strong>')
+            .replace(/\*\*((?:(?!\*\*).)+?)\*\*/g, '<strong>$1</strong>')
             .replace(/==([^\n]+?)==/g, '<mark class="wt-fmt-mark">$1</mark>')
             .replace(/~~([^\n]+?)~~/g, '<s>$1</s>')
             .replace(/\^([^\s^\n]+)\^/g, '<sup>$1</sup>')
@@ -325,7 +327,7 @@ function renderInlineNodes(
         const candidates: Array<{
             index: number;
             length: number;
-            kind: 'code' | 'math' | 'underline' | 'bold' | 'highlight' | 'strike' | 'sup' | 'sub' | 'italic';
+            kind: 'code' | 'math' | 'underline' | 'boldItalic' | 'bold' | 'highlight' | 'strike' | 'sup' | 'sub' | 'italic';
             inner: string;
         }> = [];
 
@@ -344,7 +346,19 @@ function renderInlineNodes(
             candidates.push({ index: underlineMatch.index, length: underlineMatch[0].length, kind: 'underline', inner: underlineMatch[1] });
         }
 
-        const boldMatch = remaining.match(/\*\*([^\n]+?)\*\*/);
+        const boldItalicMatch = remaining.match(/\*\*\*([^*\n]+?)\*\*\*/);
+        if (boldItalicMatch && boldItalicMatch.index !== undefined) {
+            candidates.push({ index: boldItalicMatch.index, length: boldItalicMatch[0].length, kind: 'boldItalic', inner: boldItalicMatch[1] });
+        }
+
+        const boldNestedItalicMatch = remaining.match(/\*\*((?:(?!\*\*).)*?(?<!\*)\*[^*\n]+?\*)\*\*/);
+        const boldPlainMatch = remaining.match(/\*\*((?:(?!\*\*).)+?)\*\*/);
+        const boldMatch =
+            boldNestedItalicMatch && boldPlainMatch
+                ? (boldPlainMatch.index ?? 0) < (boldNestedItalicMatch.index ?? 0)
+                    ? boldPlainMatch
+                    : boldNestedItalicMatch
+                : boldNestedItalicMatch || boldPlainMatch;
         if (boldMatch && boldMatch.index !== undefined) {
             candidates.push({ index: boldMatch.index, length: boldMatch[0].length, kind: 'bold', inner: boldMatch[1] });
         }
@@ -370,7 +384,15 @@ function renderInlineNodes(
             candidates.push({ index: subMatch.index + leadLen, length: subMatch[0].length - leadLen, kind: 'sub', inner: subMatch[2] });
         }
 
-        const italicMatch = remaining.match(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/);
+        const italicNestedBoldMatch = remaining.match(/(^|[^*\w])\*(?!\*)((?:(?!\*\*).)*?\*\*[^*\n]+?\*\*(?:(?!\*).)*?)\*/);
+        const italicPlainMatch = remaining.match(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/);
+        const italicMatch =
+            italicNestedBoldMatch && italicPlainMatch
+                ? (italicPlainMatch.index ?? 0) + italicPlainMatch[1].length <
+                  (italicNestedBoldMatch.index ?? 0) + italicNestedBoldMatch[1].length
+                    ? italicPlainMatch
+                    : italicNestedBoldMatch
+                : italicNestedBoldMatch || italicPlainMatch;
         if (italicMatch && italicMatch.index !== undefined) {
             const leadLen = italicMatch[1].length;
             candidates.push({ index: italicMatch.index + leadLen, length: italicMatch[0].length - leadLen, kind: 'italic', inner: italicMatch[2] });
@@ -412,6 +434,14 @@ function renderInlineNodes(
                 <u key={key} className="underline underline-offset-2 decoration-[1.5px]">
                     {renderInlineNodes(best.inner, key, parentDir, depth + 1)}
                 </u>
+            );
+        } else if (best.kind === 'boldItalic') {
+            nodes.push(
+                <strong key={key} className="font-extrabold">
+                    <em className="italic">
+                        {renderInlineNodes(best.inner, key, parentDir, depth + 1)}
+                    </em>
+                </strong>
             );
         } else if (best.kind === 'bold') {
             nodes.push(

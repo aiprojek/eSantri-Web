@@ -1062,4 +1062,38 @@ describe('psbPendaftarPrintUtils', () => {
         expect(auto.byJenjang[1]).toEqual(['ibt_spp']);
         expect(auto.byJenjang[2]).toEqual(['tsn_seragam']);
     });
+
+    it('groups pendaftar numerically by Gelombang and Gelombang+Jenjang with consistent column output', () => {
+        const settings = createMockSettings();
+        const pW1Mts = createMockPendaftar({ id: 801, jenjangId: 1, gelombang: 1 });
+        const pW2Ma = createMockPendaftar({ id: 802, jenjangId: 2, gelombang: 2 });
+        const pW2Mts = createMockPendaftar({
+            id: 803,
+            jenjangId: 1,
+            gelombang: undefined,
+            customData: JSON.stringify({ gelombang: 'Gelombang 2' }),
+        });
+        const pW10Mts = createMockPendaftar({ id: 804, jenjangId: 1, gelombang: 10 });
+
+        const financeConfig: PsbFinanceConfig = {
+            includeBiayaPendaftaran: false,
+            selectedBiayaIds: [101],
+            customFees: [],
+            catatanKeuangan: '',
+        };
+        const fin = computePendaftarFinanceSummary(pW2Mts, settings, financeConfig, new Map());
+        expect(getPendaftarColumnValue(pW2Mts, 0, 'gelombang', settings, fin, financeConfig)).toBe('Gel. 2');
+
+        const waveGroups = groupPendaftarList([pW10Mts, pW2Ma, pW1Mts, pW2Mts], 'gelombang', settings);
+        expect(waveGroups.map(g => g.title)).toEqual(['Gelombang 1', 'Gelombang 2', 'Gelombang 10']);
+        expect(waveGroups[1].items.map(i => i.id)).toEqual([802, 803]);
+
+        const waveJenjangGroups = groupPendaftarList([pW2Ma, pW10Mts, pW2Mts, pW1Mts], 'gelombang_jenjang', settings);
+        expect(waveJenjangGroups.map(g => g.title)).toEqual([
+            'Gelombang 1 — Jenjang: MTs',
+            'Gelombang 2 — Jenjang: MTs',
+            'Gelombang 2 — Jenjang: MA',
+            'Gelombang 10 — Jenjang: MTs',
+        ]);
+    });
 });

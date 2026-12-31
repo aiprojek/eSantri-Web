@@ -5,7 +5,7 @@ import { db } from '../../../db';
 import { useAppContext } from '../../../AppContext';
 import { loadFirebasePsbUploadRuntime } from '../../../utils/lazyFirebaseRuntimes';
 import { isFirebaseClientConfigReady } from '../../../firebaseStorage';
-import { getPsbRegistrationNumber, calculatePsbAverageScore, healPendaftarRecordWithDetails, normalizePhoneLocal, resolveCustomFieldLabel, getAllConfiguredCustomFields, PSB_PENDIDIKAN_OPTIONS, PSB_PENGHASILAN_OPTIONS, PSB_PEKERJAAN_OPTIONS, withCurrentOption, getPsbAcademicYearOptions, extractLocalIsoDate } from '../utils/psbUtils';
+import { getPsbRegistrationNumber, calculatePsbAverageScore, healPendaftarRecordWithDetails, normalizePhoneLocal, resolveCustomFieldLabel, getAllConfiguredCustomFields, PSB_PENDIDIKAN_OPTIONS, PSB_PENGHASILAN_OPTIONS, PSB_PEKERJAAN_OPTIONS, withCurrentOption, getPsbAcademicYearOptions, extractLocalIsoDate, parsePsbGelombangNumber } from '../utils/psbUtils';
 import { SAFE_IMG, SAFE_DOC, createSafeBlobPreviewUrl, isSafeHttpUrl, openPreview } from '../../../utils/safePreview';
 import { openExternalLinkSafe } from '../../../services/waService';
 import {
@@ -32,8 +32,11 @@ import { DateInput } from '../../common/DateInput';
 interface PendaftarModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onSave: (data: Omit<Pendaftar, 'id'>) => Promise<number | void>;
-    onUpdate: (data: Pendaftar) => Promise<void>;
+    onSave: (
+        data: Omit<Pendaftar, 'id'>,
+        options?: { onDuplicateResolved?: (targetId: number) => Promise<void> }
+    ) => Promise<number | 'deferred' | void>;
+    onUpdate: (data: Pendaftar) => Promise<'deferred' | void>;
     pendaftarData: Pendaftar | null;
     settings: PondokSettings;
 }
@@ -43,6 +46,8 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
     const canManageBerkas = canAccessSantriBerkas(currentUser);
     const backendSupport = useMemo(() => isAttachmentBackendOfflineSupported(settings), [settings]);
     const [activeTab, setActiveTab] = useState<'dataDiri' | 'alamat' | 'ortu' | 'sekolah' | 'seleksi' | 'tambahan'>('dataDiri');
+    const wasOpenRef = useRef<boolean>(false);
+    const lastPendaftarIdRef = useRef<number | null>(null);
     
     // State to hold parsed custom data
     const [parsedCustomData, setParsedCustomData] = useState<Record<string, any>>({});
@@ -178,7 +183,18 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
     }, [canManageBerkas, pendaftarData, parsedCustomData, formData.fotoUrl, settings]);
 
     useEffect(() => {
-        if (isOpen) {
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            lastPendaftarIdRef.current = null;
+            return;
+        }
+        const currentId = pendaftarData?.id ?? null;
+        const shouldInit = !wasOpenRef.current || lastPendaftarIdRef.current !== currentId;
+        wasOpenRef.current = true;
+        lastPendaftarIdRef.current = currentId;
+        if (!shouldInit) return;
+
+        {
             if (pendaftarData) {
                 const { healed, cleanedCustomObj } = healPendaftarRecordWithDetails(pendaftarData, settings);
                 // Flatten address object for form state
@@ -714,6 +730,7 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
         const dataToSave = {
             ...formData,
             tahunAjaran: formData.tahunAjaran || settings.psbConfig?.tahunAjaranAktif || getPsbAcademicYearOptions(settings).activeYear,
+            gelombang: parsePsbGelombangNumber(formData.gelombang, settings.psbConfig?.activeGelombang || 1),
             nomorRegistrasi,
             tanggalLahir: extractLocalIsoDate(formData.tanggalLahir),
             tanggalLahirAyah: extractLocalIsoDate(formData.tanggalLahirAyah),
@@ -749,46 +766,63 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
             customData: JSON.stringify(cleanedCustomForSave)
         } as Pendaftar;
 
+        const uploadPendingFilesToId = async (targetId: number) => {
+            const pendingEntries = Object.entries(pendingLocalUploads);
+            if (pendingEntries.length === 0) return;
+            const failedLabels: string[] = [];
+            for (const [fieldKey, pending] of pendingEntries) {
+                try {
+                    await saveUploadedPendaftarBerkas({
+                        pendaftarId: targetId,
+                        fieldId: fieldKey,
+                        fieldLabel: pending.fieldLabel,
+                        file: pending.file,
+                        settings,
+                        currentUser,
+                    });
+                } catch (upErr: any) {
+                    console.error('Gagal menyimpan berkas pendaftar baru:', pending.fieldLabel, upErr);
+                    failedLabels.push(`${pending.fieldLabel} (${upErr?.message || 'error'})`);
+                }
+            }
+            if (failedLabels.length > 0) {
+                showAlert(
+                    'Data Tersimpan, Sebagian Berkas Gagal',
+                    `Data pendaftar sudah tersimpan, namun berkas berikut gagal disimpan ke perangkat: ${failedLabels.join(', ')}. Silakan buka kembali Edit Pendaftar untuk mengunggah ulang.`
+                );
+            } else {
+                showToast(`${pendingEntries.length} berkas berhasil disimpan ke perangkat.`, 'success');
+            }
+            setPendingLocalUploads({});
+        };
+
         setIsSaving(true);
         try {
             if (pendaftarData?.id) {
-                await onUpdate(dataToSave);
+                const updateRes = await onUpdate(dataToSave);
+                if (updateRes === 'deferred') {
+                    return;
+                }
             } else {
-                const newId = await onSave(dataToSave);
+                const saveRes = await onSave(dataToSave, {
+                    onDuplicateResolved: async (targetId: number) => {
+                        await uploadPendingFilesToId(targetId);
+                    },
+                });
+                if (saveRes === 'deferred') {
+                    return;
+                }
                 const pendingEntries = Object.entries(pendingLocalUploads);
                 if (pendingEntries.length > 0) {
-                    if (typeof newId === 'number' && newId > 0) {
-                        const failedLabels: string[] = [];
-                        for (const [fieldKey, pending] of pendingEntries) {
-                            try {
-                                await saveUploadedPendaftarBerkas({
-                                    pendaftarId: newId,
-                                    fieldId: fieldKey,
-                                    fieldLabel: pending.fieldLabel,
-                                    file: pending.file,
-                                    settings,
-                                    currentUser,
-                                });
-                            } catch (upErr: any) {
-                                console.error('Gagal menyimpan berkas pendaftar baru:', pending.fieldLabel, upErr);
-                                failedLabels.push(`${pending.fieldLabel} (${upErr?.message || 'error'})`);
-                            }
-                        }
-                        if (failedLabels.length > 0) {
-                            showAlert(
-                                'Data Tersimpan, Sebagian Berkas Gagal',
-                                `Data pendaftar sudah tersimpan, namun berkas berikut gagal disimpan ke perangkat: ${failedLabels.join(', ')}. Silakan buka kembali Edit Pendaftar untuk mengunggah ulang.`
-                            );
-                        } else {
-                            showToast(`${pendingEntries.length} berkas berhasil disimpan ke perangkat.`, 'success');
-                        }
+                    if (typeof saveRes === 'number' && saveRes > 0) {
+                        await uploadPendingFilesToId(saveRes);
                     } else {
                         showAlert(
                             'Data Tersimpan, Berkas Belum Tersimpan',
                             'ID pendaftar baru tidak dikembalikan. Silakan buka kembali Edit Pendaftar untuk mengunggah berkas lampiran.'
                         );
+                        setPendingLocalUploads({});
                     }
-                    setPendingLocalUploads({});
                 }
             }
             onClose();
@@ -938,6 +972,14 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                 </div>
 
                 <div className="flex-grow overflow-y-auto p-6 bg-white">
+                    {Boolean(pendaftarData?.santriId) && (
+                        <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                            <i className="bi bi-info-circle-fill text-amber-600 mt-0.5 shrink-0"></i>
+                            <span>
+                                Data pendaftar ini sudah terhubung dengan <strong>Data Santri</strong>. Perubahan biodata (nama, NIK, NISN, tanggal lahir, dll.) di sini hanya memperbarui arsip PSB dan tidak otomatis mengubah Data Santri.
+                            </span>
+                        </div>
+                    )}
                     {/* --- TAB 1: IDENTITAS DIRI --- */}
                     {activeTab === 'dataDiri' && (
                         <div className="space-y-6">
@@ -1271,6 +1313,23 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                     </select>
                                 </div>
                                 <div>
+                                    <label className="block mb-1 text-sm font-medium text-gray-700">Gelombang Pendaftaran</label>
+                                    <select
+                                        value={parsePsbGelombangNumber(formData.gelombang, settings.psbConfig?.activeGelombang || 1)}
+                                        onChange={e => handleChange('gelombang', parsePsbGelombangNumber(e.target.value, 1))}
+                                        className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm font-semibold text-teal-900"
+                                    >
+                                        {[1, 2, 3, 4, 5].map(w => (
+                                            <option key={w} value={w}>Gelombang {w}</option>
+                                        ))}
+                                        {parsePsbGelombangNumber(formData.gelombang, 1) > 5 && (
+                                            <option value={parsePsbGelombangNumber(formData.gelombang, 1)}>
+                                                Gelombang {parsePsbGelombangNumber(formData.gelombang, 1)}
+                                            </option>
+                                        )}
+                                    </select>
+                                </div>
+                                <div>
                                     <label className="block mb-1 text-sm font-medium text-gray-700">Sekolah Asal</label>
                                     <input type="text" value={formData.asalSekolah || ''} onChange={e => handleChange('asalSekolah', e.target.value)} className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 text-sm" placeholder="Nama Sekolah Sebelumnya" />
                                 </div>
@@ -1421,10 +1480,10 @@ export const PendaftarModal: React.FC<PendaftarModalProps> = ({ isOpen, onClose,
                                     <span className="text-xs font-bold text-amber-900 bg-amber-100 px-2.5 py-0.5 rounded-full">
                                         Rata-rata:{' '}
                                         {calculatePsbAverageScore({
-                                            bacaQuran: formData.nilaiUjian?.bacaQuran ? Number(formData.nilaiUjian.bacaQuran) : undefined,
-                                            tahfizh: formData.nilaiUjian?.tahfizh ? Number(formData.nilaiUjian.tahfizh) : undefined,
-                                            akademik: formData.nilaiUjian?.akademik ? Number(formData.nilaiUjian.akademik) : undefined,
-                                            wawancara: formData.nilaiUjian?.wawancara ? Number(formData.nilaiUjian.wawancara) : undefined
+                                            bacaQuran: formData.nilaiUjian?.bacaQuran !== '' && formData.nilaiUjian?.bacaQuran !== undefined && formData.nilaiUjian?.bacaQuran !== null && !Number.isNaN(Number(formData.nilaiUjian.bacaQuran)) ? Number(formData.nilaiUjian.bacaQuran) : undefined,
+                                            tahfizh: formData.nilaiUjian?.tahfizh !== '' && formData.nilaiUjian?.tahfizh !== undefined && formData.nilaiUjian?.tahfizh !== null && !Number.isNaN(Number(formData.nilaiUjian.tahfizh)) ? Number(formData.nilaiUjian.tahfizh) : undefined,
+                                            akademik: formData.nilaiUjian?.akademik !== '' && formData.nilaiUjian?.akademik !== undefined && formData.nilaiUjian?.akademik !== null && !Number.isNaN(Number(formData.nilaiUjian.akademik)) ? Number(formData.nilaiUjian.akademik) : undefined,
+                                            wawancara: formData.nilaiUjian?.wawancara !== '' && formData.nilaiUjian?.wawancara !== undefined && formData.nilaiUjian?.wawancara !== null && !Number.isNaN(Number(formData.nilaiUjian.wawancara)) ? Number(formData.nilaiUjian.wawancara) : undefined
                                         }) || 0}
                                     </span>
                                 </div>

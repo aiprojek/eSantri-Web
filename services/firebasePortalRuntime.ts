@@ -141,7 +141,7 @@ export const submitPortalPsbRegistration = async ({
         tanggalMasuk: new Date().toISOString(),
         status: 'Baru',
         jalurPendaftaran: (cleanFields.jalurPendaftaran as string) || 'Reguler',
-        gelombang: config.activeGelombang || 1,
+        gelombang: Number(String(cleanFields.gelombang || '').replace(/[^0-9]/g, '')) || config.activeGelombang || 1,
         ...(cleanFields.jenjangId !== undefined ? { jenjangId: Number(cleanFields.jenjangId) || undefined } : {}),
         berkasFisik: {
             kk: false,

@@ -106,6 +106,7 @@ export const sanitizePsbTemplateForPublic = (tpl: PsbFormTemplate): Omit<PsbForm
         id: tpl.id,
         name: tpl.name,
         tahunAjaranAktif: tpl.tahunAjaranAktif,
+        gelombang: tpl.gelombang,
         targetJenjangId: tpl.targetJenjangId,
         designStyle: tpl.designStyle,
         activeFields: tpl.activeFields,

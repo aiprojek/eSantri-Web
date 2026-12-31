@@ -9,7 +9,7 @@ import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { loadXLSX } from '../../../utils/lazyClientLibs';
 import { buildStandardExportFileName } from '../../../utils/exportFileName';
 import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
-import { getPsbRegistrationNumber, getTodayIsoDateLocal } from '../utils/psbUtils';
+import { getPsbRegistrationNumber, getTodayIsoDateLocal, parsePsbGelombangNumber, resolvePendaftarGelombang } from '../utils/psbUtils';
 import {
     CURRENCY_SUMMARY_COLUMNS,
     DEFAULT_PSB_PRINT_COLUMNS,
@@ -37,6 +37,7 @@ import {
     getPsbTableDensityStyle,
     groupPendaftarList,
     resolveEffectiveCustomOptionNominal,
+    sanitizeExcelCellValue,
     toNumericJenjangId,
 } from '../utils/psbPendaftarPrintUtils';
 
@@ -49,10 +50,11 @@ interface PsbPendaftarListPrintModalProps {
     filteredPendaftarList: Pendaftar[];
     selectedPendaftarList: Pendaftar[];
     initialScopeMode?: PsbPrintScopeMode;
+    initialGelombangFilter?: string;
     activeTahunAjaranLabel: string;
     settings: PondokSettings;
     config: PsbConfig;
-    onSaveConfig?: (newConfig: PsbConfig) => void;
+    onSaveConfig?: (newConfig: PsbConfig) => Promise<void> | void;
 }
 
 const STORAGE_CUSTOM_FEES_KEY = 'psb_print_custom_fees_v1';
@@ -86,6 +88,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     filteredPendaftarList,
     selectedPendaftarList,
     initialScopeMode = 'filtered',
+    initialGelombangFilter = '',
     activeTahunAjaranLabel,
     settings,
     config,
@@ -100,6 +103,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
 
     // Data Scope & In-Modal Refinement
     const [scopeMode, setScopeMode] = useState<PsbPrintScopeMode>(initialScopeMode);
+    const [modalGelombangFilter, setModalGelombangFilter] = useState<string>(initialGelombangFilter || '');
     const [modalJenjangFilter, setModalJenjangFilter] = useState<string>('');
     const [modalStatusFilter, setModalStatusFilter] = useState<string>('');
     const [modalKotaFilter, setModalKotaFilter] = useState<string>('');
@@ -140,8 +144,20 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     const [colSearch, setColSearch] = useState<string>('');
     const [colCategory, setColCategory] = useState<'all' | PsbPrintColumnCategory>('all');
 
+    const hasAnyRegistrationFee = useMemo(() => {
+        if (Number(config.biayaPendaftaran || 0) > 0) return true;
+        return (config.templates || []).some(
+            (t) => typeof t.biayaPendaftaran === 'number' && Number.isFinite(t.biayaPendaftaran) && t.biayaPendaftaran > 0
+        );
+    }, [config.biayaPendaftaran, config.templates]);
+
     // Finance Handover Config State
-    const [includeBiayaPendaftaran, setIncludeBiayaPendaftaran] = useState<boolean>(() => Number(config.biayaPendaftaran || 0) > 0);
+    const [includeBiayaPendaftaran, setIncludeBiayaPendaftaran] = useState<boolean>(() => {
+        if (Number(config.biayaPendaftaran || 0) > 0) return true;
+        return (config.templates || []).some(
+            (t) => typeof t.biayaPendaftaran === 'number' && Number.isFinite(t.biayaPendaftaran) && t.biayaPendaftaran > 0
+        );
+    });
     const [biayaPendaftaranOverride, setBiayaPendaftaranOverride] = useState<number>(() => Number(config.biayaPendaftaran || 0));
     const [selectedBiayaIds, setSelectedBiayaIds] = useState<number[]>(() => getDefaultEnrollmentBiayaIds(settings.biaya || []));
     const [customFees, setCustomFees] = useState<PsbCustomFeeItem[]>(() => {
@@ -259,8 +275,12 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         if (!wasOpenRef.current) {
             wasOpenRef.current = true;
             setScopeMode(initialScopeMode === 'selected' && selectedPendaftarList.length > 0 ? 'selected' : initialScopeMode);
+            setModalGelombangFilter(initialGelombangFilter || '');
+            setModalJenjangFilter('');
+            setModalStatusFilter('');
+            setModalKotaFilter('');
             setBiayaPendaftaranOverride(Number(config.biayaPendaftaran || 0));
-            setIncludeBiayaPendaftaran(Number(config.biayaPendaftaran || 0) > 0);
+            setIncludeBiayaPendaftaran(hasAnyRegistrationFee);
             if (!catatanKeuangan && config.infoRekening) {
                 setCatatanKeuangan(config.infoRekening);
             }
@@ -282,8 +302,10 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
     }, [
         isOpen,
         initialScopeMode,
+        initialGelombangFilter,
         selectedPendaftarList.length,
         config.biayaPendaftaran,
+        hasAnyRegistrationFee,
         config.infoRekening,
         catatanKeuangan,
         defaultSig1Title,
@@ -456,6 +478,18 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         };
     }, [isOpen, mobileView, orientationMode, paperSize, measurePreviewGeometry]);
 
+    const gelombangOptions = useMemo(() => {
+        const set = new Set<number>([1, 2]);
+        if (config.activeGelombang) set.add(parsePsbGelombangNumber(config.activeGelombang, 1));
+        (config.templates || []).forEach(t => {
+            if (t.gelombang) set.add(parsePsbGelombangNumber(t.gelombang, 1));
+        });
+        allPendaftarList.forEach(p => {
+            set.add(resolvePendaftarGelombang(p, config.activeGelombang || 1));
+        });
+        return Array.from(set).sort((a, b) => a - b);
+    }, [config.activeGelombang, config.templates, allPendaftarList]);
+
     // Determine base rows before kota filter so dropdown counts stay accurate
     const preKotaRows = useMemo(() => {
         let base: Pendaftar[];
@@ -469,12 +503,24 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             base = [...filteredPendaftarList];
         }
 
+        const fallbackWave = config.activeGelombang || 1;
         return base.filter(p => {
+            if (modalGelombangFilter && String(resolvePendaftarGelombang(p, fallbackWave)) !== modalGelombangFilter) return false;
             if (modalJenjangFilter && String(p.jenjangId || '') !== modalJenjangFilter) return false;
             if (modalStatusFilter && p.status !== modalStatusFilter) return false;
             return true;
         });
-    }, [scopeMode, selectedPendaftarList, acceptedPendaftarList, allPendaftarList, filteredPendaftarList, modalJenjangFilter, modalStatusFilter]);
+    }, [
+        scopeMode,
+        selectedPendaftarList,
+        acceptedPendaftarList,
+        allPendaftarList,
+        filteredPendaftarList,
+        modalGelombangFilter,
+        modalJenjangFilter,
+        modalStatusFilter,
+        config.activeGelombang,
+    ]);
 
     const kotaOptions = useMemo(() => {
         const map = new Map<string, { key: string; label: string; count: number }>();
@@ -904,18 +950,22 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
         setNewCustomFeeNominal('');
     };
 
-    const handleSaveSignatoryDefault = () => {
+    const handleSaveSignatoryDefault = async () => {
         if (!onSaveConfig) {
             showToast('Perubahan tanda tangan diterapkan pada cetak sesi ini.', 'info');
             return;
         }
-        onSaveConfig({
-            ...config,
-            namaAdminPsb: sig1Name,
-            jabatanAdminPsb: sig1Title,
-            kotaSuratPsb: tempatCetak,
-        });
-        showToast('Pengesahan default PSB diperbarui.', 'success');
+        try {
+            await onSaveConfig({
+                ...config,
+                namaAdminPsb: sig1Name,
+                jabatanAdminPsb: sig1Title,
+                kotaSuratPsb: tempatCetak,
+            });
+            showToast('Pengesahan default PSB diperbarui.', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan pengesahan default PSB.', 'error');
+        }
     };
 
     const handlePrint = () => {
@@ -924,9 +974,10 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             return;
         }
         const safeTa = (activeTahunAjaranLabel || 'Aktif').replace(/[\/\\:*?"<>|]/g, '-');
+        const waveSuffix = modalGelombangFilter ? `_Gel_${modalGelombangFilter}` : '';
         printToPdfNative(
             'psb-pendaftar-list-print-sheet',
-            `Daftar_Pendaftar_PSB_${safeTa}_${getTodayIsoDateLocal()}`,
+            `Daftar_Pendaftar_PSB_${safeTa}${waveSuffix}_${getTodayIsoDateLocal()}`,
             {
                 paperSize,
                 orientation: resolvedOrientation,
@@ -946,16 +997,29 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
             const wb = XLSX.utils.book_new();
 
             if (groupingMode !== 'none' && groups.length > 1) {
+                const usedSheetNames = new Set<string>();
                 for (const grp of groups) {
                     const rows = buildPsbExcelRows(grp.items, activeColumns, allColumnDefs, settings, financeConfig, tagihanBySantriId);
                     const ws = XLSX.utils.json_to_sheet(rows);
-                    const safeSheetName = (grp.title || 'Data').replace(/[:\\/?*\[\]]/g, '-').slice(0, 31) || 'Sheet';
+                    const baseName = (grp.title || 'Data')
+                        .replace(/Gelombang\s+(\d+)/i, 'Gel.$1')
+                        .replace(/Jenjang:\s*/i, '')
+                        .replace(/[:\\/?*\[\]]/g, '-')
+                        .trim();
+                    let safeSheetName = (baseName.slice(0, 31) || 'Sheet').trim();
+                    let suffix = 2;
+                    while (usedSheetNames.has(safeSheetName.toLowerCase())) {
+                        const tag = ` (${suffix++})`;
+                        safeSheetName = `${baseName.slice(0, Math.max(1, 31 - tag.length)).trim()}${tag}`;
+                    }
+                    usedSheetNames.add(safeSheetName.toLowerCase());
                     XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
                 }
             } else {
                 const rows = buildPsbExcelRows(scopedRows, activeColumns, allColumnDefs, settings, financeConfig, tagihanBySantriId);
                 const ws = XLSX.utils.json_to_sheet(rows);
-                XLSX.utils.book_append_sheet(wb, ws, 'Daftar Pendaftar PSB');
+                const singleSheetName = modalGelombangFilter ? `Pendaftar Gel.${modalGelombangFilter}` : 'Daftar Pendaftar PSB';
+                XLSX.utils.book_append_sheet(wb, ws, singleSheetName);
             }
 
             if (perJenjangFeeRecap.length > 0) {
@@ -963,9 +1027,9 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                 for (const grp of perJenjangFeeRecap) {
                     for (const r of grp.rows) {
                         recapRows.push({
-                            Jenjang: grp.jenjangName,
-                            'Pertanyaan / Komponen Form': r.fieldLabel,
-                            'Opsi / Jawaban': r.optionText,
+                            Jenjang: sanitizeExcelCellValue(grp.jenjangName),
+                            'Pertanyaan / Komponen Form': sanitizeExcelCellValue(r.fieldLabel),
+                            'Opsi / Jawaban': sanitizeExcelCellValue(r.optionText),
                             'Jumlah Pendaftar': r.count,
                             'Tarif Satuan (Rp)': r.unitNominal,
                             'Subtotal (Rp)': r.subtotal,
@@ -973,8 +1037,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                         });
                     }
                     recapRows.push({
-                        Jenjang: grp.jenjangName,
-                        'Pertanyaan / Komponen Form': `SUBTOTAL ${grp.jenjangName}`,
+                        Jenjang: sanitizeExcelCellValue(grp.jenjangName),
+                        'Pertanyaan / Komponen Form': sanitizeExcelCellValue(`SUBTOTAL ${grp.jenjangName}`),
                         'Opsi / Jawaban': '',
                         'Jumlah Pendaftar': grp.totalApplicants,
                         'Tarif Satuan (Rp)': '',
@@ -986,7 +1050,10 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                 XLSX.utils.book_append_sheet(wb, recapWs, 'Rekap Biaya per Jenjang');
             }
 
-            const fileName = `${buildStandardExportFileName('psb-daftar-keuangan', [activeTahunAjaranLabel, settings.namaPonpes])}.xlsx`;
+            const fileName = `${buildStandardExportFileName(
+                'psb-daftar-keuangan',
+                [activeTahunAjaranLabel, modalGelombangFilter ? `Gel-${modalGelombangFilter}` : '', settings.namaPonpes].filter(Boolean)
+            )}.xlsx`;
             XLSX.writeFile(wb, fileName);
             showToast(`Berhasil mengekspor ${scopedRows.length} data pendaftar ke Excel.`, 'success');
         } catch (err) {
@@ -1343,7 +1410,20 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                         </div>
 
                                         {/* Filter Tambahan di Modal */}
-                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                                        <div className="grid grid-cols-2 gap-2 pt-1">
+                                            <div className="min-w-0">
+                                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Gelombang</label>
+                                                <select
+                                                    value={modalGelombangFilter}
+                                                    onChange={e => setModalGelombangFilter(e.target.value)}
+                                                    className="w-full min-w-0 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] text-slate-800"
+                                                >
+                                                    <option value="">Semua Gelombang</option>
+                                                    {gelombangOptions.map(w => (
+                                                        <option key={w} value={String(w)}>Gelombang {w}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
                                             <div className="min-w-0">
                                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Jenjang</label>
                                                 <select
@@ -1373,7 +1453,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                     <option value="Ditolak">Ditolak</option>
                                                 </select>
                                             </div>
-                                            <div className="col-span-2 sm:col-span-1 min-w-0">
+                                            <div className="min-w-0">
                                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Urutan</label>
                                                 <select
                                                     value={sortBy}
@@ -1387,7 +1467,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                     <option value="kota">Kota / Kab</option>
                                                 </select>
                                             </div>
-                                            <div className="col-span-2 sm:col-span-3 min-w-0">
+                                            <div className="col-span-2 min-w-0">
                                                 <div className="flex items-center justify-between mb-1">
                                                     <label className="block text-[11px] font-semibold text-slate-600">Kota / Kabupaten</label>
                                                     {modalKotaFilter && (
@@ -1429,6 +1509,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                 className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800"
                                             >
                                                 <option value="jenjang">Per Jenjang (Pisah Tabel + Subtotal per Jenjang)</option>
+                                                <option value="gelombang">Per Gelombang (Pisah Tabel + Subtotal per Gelombang)</option>
+                                                <option value="gelombang_jenjang">Per Gelombang + Jenjang (Pisah Tabel per Gelombang &amp; Jenjang)</option>
                                                 <option value="jenjang_jenisKelamin">Per Jenjang + Jenis Kelamin (2 Tabel: Laki-laki &amp; Perempuan)</option>
                                                 <option value="kota">Per Kota / Kabupaten (Rekap &amp; Subtotal per Kota)</option>
                                                 <option value="jalur">Per Jalur Pendaftaran</option>
@@ -2290,7 +2372,7 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                                         <div className="flex flex-wrap gap-1 pl-5">
                                                             {formCatalog.templateFees.map(tf => (
                                                                 <span key={tf.templateId} className="text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium">
-                                                                    {tf.jenjangName}: {formatRupiah(tf.biayaPendaftaran)}
+                                                                    {tf.jenjangName}{tf.gelombang ? ` (Gel. ${tf.gelombang})` : ''}: {formatRupiah(tf.biayaPendaftaran)}
                                                                 </span>
                                                             ))}
                                                         </div>
@@ -2695,6 +2777,8 @@ export const PsbPendaftarListPrintModal: React.FC<PsbPendaftarListPrintModalProp
                                     )}
                                     <div className="text-[10px] text-slate-600 mt-1 flex flex-wrap justify-center items-center gap-2">
                                         <span>Tahun Ajaran: <strong className="text-slate-900">{activeTahunAjaranLabel || config.tahunAjaranAktif || '-'}</strong></span>
+                                        <span aria-hidden="true">·</span>
+                                        <span>Gelombang: <strong className="text-slate-900">{modalGelombangFilter ? `Gelombang ${modalGelombangFilter}` : 'Semua Gelombang'}</strong></span>
                                         <span aria-hidden="true">·</span>
                                         <span>Jenjang: <strong className="text-slate-900">{modalJenjangFilter ? (settings.jenjang.find(j => String(j.id) === modalJenjangFilter)?.nama || 'Filter') : 'Semua Jenjang'}</strong></span>
                                         <span aria-hidden="true">·</span>

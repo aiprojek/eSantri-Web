@@ -86,7 +86,7 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
         let hasAnyManual = false;
         let totalQuestions = 0;
         for (const sub of submissions) {
-            const tpl = templates.find((t) => t.id === sub.testId) || templates[0];
+            const tpl = templates.find((t) => t.id === sub.testId);
             const s = getWrittenTestTemplateKeySummary(tpl);
             totalQuestions += s.totalQuestions;
             if (s.hasAnyAutoKey) hasAnyAutoKey = true;
@@ -117,7 +117,7 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
 
     const hasAnyArabic = useMemo(() => {
         for (const sub of submissions) {
-            const tpl = templates.find((t) => t.id === sub.testId) || templates[0];
+            const tpl = templates.find((t) => t.id === sub.testId);
             if (containsArabicText(sub.testName) || containsArabicText(sub.namaLengkap)) return true;
             for (const q of tpl?.questions || []) {
                 if (containsArabicText(q.prompt) || containsArabicText(q.essayKeyNote)) return true;
@@ -348,7 +348,7 @@ export const PsbWrittenTestSubmissionPrintModal: React.FC<PsbWrittenTestSubmissi
                         className={`w-full ${paperMaxWidthClass} bg-white shadow-xl border border-slate-300 text-slate-900`}
                     >
                         {submissions.map((sub, subIdx) => {
-                            const tpl = templates.find((t) => t.id === sub.testId) || templates[0];
+                            const tpl = templates.find((t) => t.id === sub.testId);
                             const questions = tpl?.questions || [];
                             const useArabicNumbers = shouldUseArabicNumberingForQuestions(questions, numberingMode);
                             const totalMax = questions.reduce((acc, q) => acc + Math.max(0, Number(q.points) || 0), 0);

@@ -5,22 +5,24 @@ import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { exportPsbDashboardReportPdf } from '../../../utils/psbPdfExport';
 import { useAppContext } from '../../../AppContext';
 import { savePsbArchive } from '../utils/psbArchiveService';
-import { extractLocalIsoDate, getTodayIsoDateLocal, matchesPsbTahunAjaran } from '../utils/psbUtils';
+import { extractLocalIsoDate, getTodayIsoDateLocal, matchesPsbTahunAjaran, parsePsbGelombangNumber, resolvePendaftarGelombang } from '../utils/psbUtils';
 import { getKopContactItems, getKopIdentityLines } from '../../common/PrintHeader';
 
 interface PsbDashboardReportModalProps {
     isOpen: boolean;
     onClose: () => void;
     pendaftarList: Pendaftar[];
+    initialGelombangFilter?: string;
     settings: PondokSettings;
     config: PsbConfig;
-    onSaveConfig?: (newConfig: PsbConfig) => void;
+    onSaveConfig?: (newConfig: PsbConfig) => Promise<void> | void;
 }
 
 export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = ({
     isOpen,
     onClose,
     pendaftarList,
+    initialGelombangFilter = 'all',
     settings,
     config,
     onSaveConfig,
@@ -28,16 +30,19 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
     const { showToast } = useAppContext();
     const printRef = useRef<HTMLDivElement>(null);
     const [isArchiving, setIsArchiving] = useState(false);
+    const [selectedGelombang, setSelectedGelombang] = useState<string>(initialGelombangFilter || 'all');
+    const wasOpenRef = useRef<boolean>(false);
 
     // Isolate print styles on document body when modal is mounted
     useEffect(() => {
         if (isOpen) {
+            setSelectedGelombang(initialGelombangFilter || 'all');
             document.body.classList.add('modal-print-open');
             return () => {
                 document.body.classList.remove('modal-print-open');
             };
         }
-    }, [isOpen]);
+    }, [isOpen, initialGelombangFilter]);
 
     // Admin & Pimpinan Signature State
     const [adminName, setAdminName] = useState(() => {
@@ -62,16 +67,22 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
     const [isSavedMessage, setIsSavedMessage] = useState(false);
     const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-    // Sync if config changes
+    // Sync signature defaults only when modal opens so live background updates don't overwrite active edits
     useEffect(() => {
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            return;
+        }
+        if (wasOpenRef.current) return;
+        wasOpenRef.current = true;
         if (config.namaAdminPsb) setAdminName(config.namaAdminPsb);
         if (config.jabatanAdminPsb) setAdminJabatan(config.jabatanAdminPsb);
         if (config.namaPimpinanPsb) setPimpinanName(config.namaPimpinanPsb);
         if (config.jabatanPimpinanPsb) setPimpinanJabatan(config.jabatanPimpinanPsb);
         if (config.kotaSuratPsb) setTempatCetak(config.kotaSuratPsb);
-    }, [config]);
+    }, [isOpen, config.namaAdminPsb, config.jabatanAdminPsb, config.namaPimpinanPsb, config.jabatanPimpinanPsb, config.kotaSuratPsb]);
 
-    const handleSaveDefaultSignature = () => {
+    const handleSaveDefaultSignature = async () => {
         try {
             localStorage.setItem('psb_signature_admin_name', adminName);
             localStorage.setItem('psb_signature_admin_jabatan', adminJabatan);
@@ -79,25 +90,53 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
             // Ignore storage quota
         }
 
-        if (onSaveConfig) {
-            onSaveConfig({
-                ...config,
-                namaAdminPsb: adminName,
-                jabatanAdminPsb: adminJabatan,
-                namaPimpinanPsb: pimpinanName,
-                jabatanPimpinanPsb: pimpinanJabatan,
-                kotaSuratPsb: tempatCetak,
-            });
+        try {
+            if (onSaveConfig) {
+                await onSaveConfig({
+                    ...config,
+                    namaAdminPsb: adminName,
+                    jabatanAdminPsb: adminJabatan,
+                    namaPimpinanPsb: pimpinanName,
+                    jabatanPimpinanPsb: pimpinanJabatan,
+                    kotaSuratPsb: tempatCetak,
+                });
+            }
+            setIsSavedMessage(true);
+            setTimeout(() => setIsSavedMessage(false), 2500);
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan pengaturan tanda tangan default.', 'error');
         }
-
-        setIsSavedMessage(true);
-        setTimeout(() => setIsSavedMessage(false), 2500);
     };
 
     const yearStr = config.tahunAjaranAktif || `${new Date().getFullYear()}/${new Date().getFullYear() + 1}`;
-    const scopedPendaftarList = useMemo(() => {
+    const yearScopedList = useMemo(() => {
         return pendaftarList.filter(p => matchesPsbTahunAjaran(p, yearStr, yearStr));
     }, [pendaftarList, yearStr]);
+
+    const gelombangOptions = useMemo(() => {
+        const set = new Set<number>([1, 2]);
+        if (config.activeGelombang) {
+            set.add(parsePsbGelombangNumber(config.activeGelombang, 1));
+        }
+        (config.templates || []).forEach(t => {
+            if (t.gelombang) set.add(parsePsbGelombangNumber(t.gelombang, 1));
+        });
+        yearScopedList.forEach(p => {
+            set.add(resolvePendaftarGelombang(p, config.activeGelombang || 1));
+        });
+        return Array.from(set).sort((a, b) => a - b);
+    }, [yearScopedList, config]);
+
+    const scopedPendaftarList = useMemo(() => {
+        if (!selectedGelombang || selectedGelombang === 'all') return yearScopedList;
+        return yearScopedList.filter(
+            p => String(resolvePendaftarGelombang(p, config.activeGelombang || 1)) === selectedGelombang
+        );
+    }, [yearScopedList, selectedGelombang, config.activeGelombang]);
+
+    const gelombangDisplayLabel = selectedGelombang && selectedGelombang !== 'all'
+        ? `Gelombang ${selectedGelombang}`
+        : 'Semua Gelombang';
 
     const totalPendaftar = scopedPendaftarList.length;
     const todayStr = getTodayIsoDateLocal();
@@ -105,7 +144,8 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
 
     // Per Jenjang Stats
     const statsByJenjang = useMemo(() => {
-        return settings.jenjang.map(j => {
+        const knownJenjangIds = new Set(settings.jenjang.map(j => j.id));
+        const mapped = settings.jenjang.map(j => {
             const pendaftarInJenjang = scopedPendaftarList.filter(p => p.jenjangId === j.id);
             const l = pendaftarInJenjang.filter(p => p.jenisKelamin === 'Laki-laki').length;
             const p = pendaftarInJenjang.filter(p => p.jenisKelamin === 'Perempuan').length;
@@ -120,6 +160,22 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                 percent: percent.toFixed(1)
             };
         });
+        const unmatched = scopedPendaftarList.filter(p => !knownJenjangIds.has(p.jenjangId));
+        if (unmatched.length > 0) {
+            const l = unmatched.filter(p => p.jenisKelamin === 'Laki-laki').length;
+            const p = unmatched.filter(p => p.jenisKelamin === 'Perempuan').length;
+            const total = unmatched.length;
+            const percent = totalPendaftar > 0 ? (total / totalPendaftar) * 100 : 0;
+            mapped.push({
+                id: -1,
+                name: 'Lainnya / Jenjang Terhapus',
+                total,
+                l,
+                p,
+                percent: percent.toFixed(1)
+            });
+        }
+        return mapped;
     }, [settings.jenjang, scopedPendaftarList, totalPendaftar]);
 
     // Status Counts
@@ -185,6 +241,8 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
         if (isExportingPdf) return;
         setIsExportingPdf(true);
         try {
+            const taStr = (config.tahunAjaranAktif || 'Aktif').replace(/[\/\\:*?"<>|]/g, '-');
+            const waveSuffix = selectedGelombang && selectedGelombang !== 'all' ? `_Gel_${selectedGelombang}` : '';
             await exportPsbDashboardReportPdf({
                 settings,
                 config,
@@ -198,7 +256,9 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                 pimpinanName,
                 pimpinanJabatan,
                 tempatCetak,
-                showSignatures
+                showSignatures,
+                gelombangLabel: gelombangDisplayLabel,
+                fileName: `Laporan_Rekapitulasi_Dashboard_PSB_TA_${taStr}${waveSuffix}_${getTodayIsoDateLocal()}.pdf`
             });
         } catch (error) {
             console.error('Gagal export PDF laporan PSB:', error);
@@ -210,9 +270,10 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
 
     const handlePrint = () => {
         const taStr = (config.tahunAjaranAktif || 'Aktif').replace(/[\/\\:*?"<>|]/g, '-');
+        const waveSuffix = selectedGelombang && selectedGelombang !== 'all' ? `_Gel_${selectedGelombang}` : '';
         printToPdfNative(
             'psb-dashboard-report-sheet',
-            `Laporan_Rekapitulasi_Dashboard_PSB_TA_${taStr}_${getTodayIsoDateLocal()}`,
+            `Laporan_Rekapitulasi_Dashboard_PSB_TA_${taStr}${waveSuffix}_${getTodayIsoDateLocal()}`,
             {
                 paperSize: 'A4',
                 orientation: 'portrait',
@@ -230,14 +291,19 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
     const handleArchiveReport = async () => {
         setIsArchiving(true);
         try {
-            const todayIso = new Date().toISOString().split('T')[0];
-            const archiveId = `psb-rep-${yearStr.replace(/[^a-zA-Z0-9]/g, '-')}-${Date.now().toString().slice(-4)}`;
+            const todayIso = getTodayIsoDateLocal();
+            const dateStamp = todayIso.replace(/-/g, '');
+            const seqStamp = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            const waveSlug = selectedGelombang && selectedGelombang !== 'all' ? `-gel${selectedGelombang}` : '';
+            const archiveId = `psb-rep-${yearStr.replace(/[^a-zA-Z0-9]/g, '-')}${waveSlug}-${dateStamp}-${seqStamp}`;
+            const waveNumLabel = selectedGelombang && selectedGelombang !== 'all' ? `/GEL-${selectedGelombang}` : '';
             
             await savePsbArchive({
                 id: archiveId,
                 type: 'laporan-rekapitulasi',
                 tahunAjaran: yearStr,
-                nomorSurat: `LAP-REKAP/PSB/${yearStr.replace(/[^a-zA-Z0-9]/g, '-')}`,
+                gelombang: gelombangDisplayLabel,
+                nomorSurat: `LAP-REKAP/PSB/${yearStr.replace(/[^a-zA-Z0-9]/g, '-')}${waveNumLabel}/${dateStamp}-${seqStamp}`,
                 tanggalArsip: todayIso,
                 totalPendaftar,
                 diterima: statusStats.Diterima || 0,
@@ -256,9 +322,9 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                 })),
                 adminName,
                 pimpinanName,
-                catatan: `Arsip Laporan Rekapitulasi Eksekutif PSB TA ${yearStr} disimpan pada ${todayFormatted}.`
+                catatan: `Arsip Laporan Rekapitulasi Eksekutif PSB TA ${yearStr} (${gelombangDisplayLabel}) disimpan pada ${todayFormatted}.`
             }, config, onSaveConfig);
-            showToast('Laporan Rekapitulasi PSB berhasil diarsipkan ke riwayat tahunan.', 'success');
+            showToast(`Laporan Rekapitulasi PSB (${gelombangDisplayLabel}) berhasil diarsipkan.`, 'success');
         } catch (e) {
             console.error('Gagal arsip laporan:', e);
             showToast('Gagal mengarsipkan laporan.', 'error');
@@ -346,32 +412,47 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                     </div>
                 </div>
 
-                {/* Sub Toolbar: Zoom & Controls */}
+                {/* Sub Toolbar: Gelombang, Zoom & Controls */}
                 <div className="px-3.5 py-2 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs no-print shrink-0">
-                    <div className="flex items-center gap-1.5 text-slate-600">
-                        <span className="font-semibold text-[11px] text-slate-500">Skala Preview:</span>
-                        <div className="inline-flex rounded-lg bg-white border border-slate-300 p-0.5 shadow-2xs">
-                            <button
-                                type="button"
-                                onClick={() => setZoomLevel('fit')}
-                                className={`px-2 py-0.5 rounded text-[11px] font-semibold transition ${zoomLevel === 'fit' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                    <div className="flex flex-wrap items-center gap-3 text-slate-600">
+                        <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-[11px] text-slate-500">Gelombang:</span>
+                            <select
+                                value={selectedGelombang}
+                                onChange={(e) => setSelectedGelombang(e.target.value)}
+                                className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-bold text-teal-900 shadow-2xs outline-none focus:border-teal-500"
                             >
-                                Muat (85%)
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setZoomLevel('90')}
-                                className={`px-2 py-0.5 rounded text-[11px] font-semibold transition ${zoomLevel === '90' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900'}`}
-                            >
-                                90%
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setZoomLevel('100')}
-                                className={`px-2 py-0.5 rounded text-[11px] font-semibold transition ${zoomLevel === '100' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900'}`}
-                            >
-                                100% (Nyata)
-                            </button>
+                                <option value="all">Semua Gelombang</option>
+                                {gelombangOptions.map(w => (
+                                    <option key={w} value={String(w)}>Gelombang {w}</option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-[11px] text-slate-500">Skala Preview:</span>
+                            <div className="inline-flex rounded-lg bg-white border border-slate-300 p-0.5 shadow-2xs">
+                                <button
+                                    type="button"
+                                    onClick={() => setZoomLevel('fit')}
+                                    className={`px-2 py-0.5 rounded text-[11px] font-semibold transition ${zoomLevel === 'fit' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                                >
+                                    Muat (85%)
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setZoomLevel('90')}
+                                    className={`px-2 py-0.5 rounded text-[11px] font-semibold transition ${zoomLevel === '90' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                                >
+                                    90%
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setZoomLevel('100')}
+                                    className={`px-2 py-0.5 rounded text-[11px] font-semibold transition ${zoomLevel === '100' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                                >
+                                    100% (Nyata)
+                                </button>
+                            </div>
                         </div>
                     </div>
                     <div className="text-[11px] text-slate-500 italic hidden md:block">
@@ -653,7 +734,7 @@ export const PsbDashboardReportModal: React.FC<PsbDashboardReportModalProps> = (
                                     LAPORAN EKSEKUTIF REKAPITULASI PENERIMAAN SANTRI BARU
                                 </h4>
                                 <p className="text-xs text-gray-600 mt-0.5">
-                                    Tahun Ajaran: <strong>{config.tahunAjaranAktif || '2025/2026'}</strong> • Dicetak: {todayFormatted}
+                                    Tahun Ajaran: <strong>{config.tahunAjaranAktif || '2025/2026'}</strong> • Gelombang: <strong>{gelombangDisplayLabel}</strong> • Dicetak: {todayFormatted}
                                 </p>
                             </div>
 

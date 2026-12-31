@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Pendaftar, PondokSettings, PsbConfig } from '../../../types';
-import { calculatePsbAverageScore, getPsbRegistrationNumber, extractPonpesInitials, matchesPsbTahunAjaran, getTodayIsoDateLocal } from '../utils/psbUtils';
+import { calculatePsbAverageScore, escapePsbHtml, getPsbRegistrationNumber, extractPonpesInitials, matchesPsbTahunAjaran, getTodayIsoDateLocal, hasPsbExamScore, parsePsbGelombangNumber, resolvePendaftarGelombang } from '../utils/psbUtils';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { exportPsbAnnouncementPdf } from '../../../utils/psbPdfExport';
 import { useAppContext } from '../../../AppContext';
@@ -17,7 +17,8 @@ interface PsbAnnouncementModalProps {
     pendaftarList: Pendaftar[];
     settings: PondokSettings;
     config: PsbConfig;
-    onSaveConfig?: (newConfig: PsbConfig) => void;
+    initialGelombangFilter?: string;
+    onSaveConfig?: (newConfig: PsbConfig) => Promise<void> | void;
 }
 
 type FilterViewMode = 'semua' | 'diterima' | 'ditolak' | 'cadangan';
@@ -29,13 +30,20 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
     pendaftarList,
     settings,
     config,
+    initialGelombangFilter,
     onSaveConfig,
 }) => {
     const { arsipSuratList = [], showToast } = useAppContext();
     const printAreaRef = useRef<HTMLDivElement>(null);
+    const wasOpenRef = useRef<boolean>(false);
     const [viewMode, setViewMode] = useState<FilterViewMode>('semua');
     const [selectedJenjang, setSelectedJenjang] = useState<string>('');
-    const [selectedGelombang, setSelectedGelombang] = useState<string>('');
+    const [selectedGelombang, setSelectedGelombang] = useState<string>(() => {
+        const raw = (initialGelombangFilter || '').trim();
+        if (!raw || raw.toLowerCase() === 'all' || raw.toLowerCase().includes('semua')) return '';
+        const parsed = parsePsbGelombangNumber(raw, 0);
+        return parsed >= 1 ? `Gelombang ${parsed}` : raw;
+    });
     const [sortOrder, setSortOrder] = useState<SortOrder>('ranking');
     const [autoSyncToSuratKeluar, setAutoSyncToSuratKeluar] = useState(true);
     const [isArchiving, setIsArchiving] = useState(false);
@@ -76,12 +84,19 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
     // Isolate print styles on document body when modal is mounted
     useEffect(() => {
         if (isOpen) {
+            const raw = (initialGelombangFilter || '').trim();
+            if (!raw || raw.toLowerCase() === 'all' || raw.toLowerCase().includes('semua')) {
+                setSelectedGelombang('');
+            } else {
+                const parsed = parsePsbGelombangNumber(raw, 0);
+                setSelectedGelombang(parsed >= 1 ? `Gelombang ${parsed}` : raw);
+            }
             document.body.classList.add('modal-print-open');
             return () => {
                 document.body.classList.remove('modal-print-open');
             };
         }
-    }, [isOpen]);
+    }, [isOpen, initialGelombangFilter]);
 
     // Admin & Pimpinan Signature State
     const [adminName, setAdminName] = useState(() => {
@@ -91,13 +106,13 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
         return config.jabatanAdminPsb || localStorage.getItem('psb_signature_admin_jabatan') || 'Ketua Panitia PSB';
     });
     const [pimpinanName, setPimpinanName] = useState(() => {
-        return config.namaPimpinanPsb || settings.tenagaPengajar?.find(t => t.id === settings.mudirAamId)?.nama || '';
+        return config.namaPimpinanPsb || localStorage.getItem('psb_signature_pimpinan_name') || settings.tenagaPengajar?.find(t => t.id === settings.mudirAamId)?.nama || '';
     });
     const [pimpinanJabatan, setPimpinanJabatan] = useState(() => {
-        return config.jabatanPimpinanPsb || 'Pimpinan Pondok Pesantren';
+        return config.jabatanPimpinanPsb || localStorage.getItem('psb_signature_pimpinan_jabatan') || 'Pimpinan Pondok Pesantren';
     });
     const [tempatCetak, setTempatCetak] = useState(() => {
-        return config.kotaSuratPsb || settings.alamat?.split(',')[0] || 'Posko PSB Pesantren';
+        return config.kotaSuratPsb || localStorage.getItem('psb_signature_tempat_cetak') || settings.alamat?.split(',')[0] || 'Posko PSB Pesantren';
     });
 
     const [showSignatureSettings, setShowSignatureSettings] = useState(false);
@@ -106,36 +121,49 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
     const [isSavedMessage, setIsSavedMessage] = useState(false);
     const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-    // Sync if config changes
+    // Sync signature defaults only when modal opens so background updates don't overwrite active edits
     useEffect(() => {
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            return;
+        }
+        if (wasOpenRef.current) return;
+        wasOpenRef.current = true;
         if (config.namaAdminPsb) setAdminName(config.namaAdminPsb);
         if (config.jabatanAdminPsb) setAdminJabatan(config.jabatanAdminPsb);
         if (config.namaPimpinanPsb) setPimpinanName(config.namaPimpinanPsb);
         if (config.jabatanPimpinanPsb) setPimpinanJabatan(config.jabatanPimpinanPsb);
         if (config.kotaSuratPsb) setTempatCetak(config.kotaSuratPsb);
-    }, [config]);
+    }, [isOpen, config.namaAdminPsb, config.jabatanAdminPsb, config.namaPimpinanPsb, config.jabatanPimpinanPsb, config.kotaSuratPsb]);
 
     // Save as default handler
-    const handleSaveAsDefault = () => {
-        localStorage.setItem('psb_signature_admin_name', adminName);
-        localStorage.setItem('psb_signature_admin_jabatan', adminJabatan);
-        localStorage.setItem('psb_signature_pimpinan_name', pimpinanName);
-        localStorage.setItem('psb_signature_pimpinan_jabatan', pimpinanJabatan);
-        localStorage.setItem('psb_signature_tempat_cetak', tempatCetak);
-
-        if (onSaveConfig) {
-            onSaveConfig({
-                ...config,
-                namaAdminPsb: adminName,
-                jabatanAdminPsb: adminJabatan,
-                namaPimpinanPsb: pimpinanName,
-                jabatanPimpinanPsb: pimpinanJabatan,
-                kotaSuratPsb: tempatCetak,
-            });
+    const handleSaveAsDefault = async () => {
+        try {
+            localStorage.setItem('psb_signature_admin_name', adminName);
+            localStorage.setItem('psb_signature_admin_jabatan', adminJabatan);
+            localStorage.setItem('psb_signature_pimpinan_name', pimpinanName);
+            localStorage.setItem('psb_signature_pimpinan_jabatan', pimpinanJabatan);
+            localStorage.setItem('psb_signature_tempat_cetak', tempatCetak);
+        } catch {
+            // Ignore storage quota / privacy mode errors
         }
 
-        setIsSavedMessage(true);
-        setTimeout(() => setIsSavedMessage(false), 3000);
+        try {
+            if (onSaveConfig) {
+                await onSaveConfig({
+                    ...config,
+                    namaAdminPsb: adminName,
+                    jabatanAdminPsb: adminJabatan,
+                    namaPimpinanPsb: pimpinanName,
+                    jabatanPimpinanPsb: pimpinanJabatan,
+                    kotaSuratPsb: tempatCetak,
+                });
+            }
+            setIsSavedMessage(true);
+            setTimeout(() => setIsSavedMessage(false), 3000);
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan pengaturan tanda tangan default.', 'error');
+        }
     };
 
     // Editable Notes States
@@ -177,17 +205,59 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
     };
 
     const yearLabel = config.tahunAjaranAktif || `${new Date().getFullYear()}/${new Date().getFullYear() + 1}`;
+    const yearScopedList = useMemo(
+        () => pendaftarList.filter(p => matchesPsbTahunAjaran(p, yearLabel, yearLabel)),
+        [pendaftarList, yearLabel]
+    );
+    const gelombangOptions = useMemo(() => {
+        const set = new Set<number>([1, 2]);
+        if (config.activeGelombang) {
+            set.add(parsePsbGelombangNumber(config.activeGelombang, 1));
+        }
+        (config.templates || []).forEach(t => {
+            if (t.gelombang) set.add(parsePsbGelombangNumber(t.gelombang, 1));
+        });
+        yearScopedList.forEach(p => {
+            set.add(resolvePendaftarGelombang(p, config.activeGelombang || 1));
+        });
+        if (selectedGelombang) {
+            const parsed = parsePsbGelombangNumber(selectedGelombang, 0);
+            if (parsed >= 1) set.add(parsed);
+        }
+        return Array.from(set).sort((a, b) => a - b);
+    }, [config.activeGelombang, config.templates, yearScopedList, selectedGelombang]);
+
+    const selectedJenjangName = useMemo(
+        () => (selectedJenjang ? settings.jenjang.find(j => String(j.id) === selectedJenjang)?.nama || '' : ''),
+        [selectedJenjang, settings.jenjang]
+    );
+    const selectedWaveNumber = selectedGelombang ? parsePsbGelombangNumber(selectedGelombang, 0) : 0;
+    const normalizedWaveScopeLabel = selectedWaveNumber >= 1 ? `Gelombang ${selectedWaveNumber}` : (selectedGelombang || '');
+    const skScopeParts = [
+        normalizedWaveScopeLabel ? normalizedWaveScopeLabel.toUpperCase() : '',
+        selectedJenjangName ? `JENJANG ${selectedJenjangName.toUpperCase()}` : '',
+    ].filter(Boolean);
+    const skScopeSuffix = skScopeParts.length > 0 ? ` — ${skScopeParts.join(' • ')}` : '';
+    const introScopeParts = [
+        normalizedWaveScopeLabel,
+        selectedJenjangName ? `Jenjang ${selectedJenjangName}` : '',
+    ].filter(Boolean);
+    const introScopeSuffix = introScopeParts.length > 0 ? ` (${introScopeParts.join(', ')})` : '';
 
     // Filter and sort candidates (scoped to active Tahun Ajaran PSB)
     const processedList = useMemo(() => {
-        let list = pendaftarList.filter(p => matchesPsbTahunAjaran(p, yearLabel, yearLabel));
+        let list = [...yearScopedList];
 
         if (selectedJenjang) {
             list = list.filter(p => String(p.jenjangId) === selectedJenjang);
         }
 
         if (selectedGelombang) {
-            list = list.filter(p => String(p.gelombang || '1') === String(selectedGelombang).replace(/[^0-9]/g, '') || String(p.gelombang) === selectedGelombang);
+            const targetWave = parsePsbGelombangNumber(selectedGelombang, 0);
+            list = list.filter(p => {
+                const pWave = resolvePendaftarGelombang(p, config.activeGelombang || 1);
+                return targetWave >= 1 ? pWave === targetWave : `Gelombang ${pWave}` === selectedGelombang;
+            });
         }
 
         // Sorting
@@ -206,7 +276,7 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
         });
 
         return list;
-    }, [pendaftarList, yearLabel, selectedJenjang, selectedGelombang, sortOrder, settings.jenjang]);
+    }, [yearScopedList, selectedJenjang, selectedGelombang, sortOrder, settings.jenjang, config.activeGelombang]);
 
     const acceptedList = useMemo(() => processedList.filter(p => p.status === 'Diterima'), [processedList]);
     const rejectedList = useMemo(() => processedList.filter(p => p.status === 'Ditolak'), [processedList]);
@@ -342,9 +412,9 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                     await db.arsipSurat.put({
                         id: generateSyncSafeId(),
                         nomorSurat: suratNumber || 'PENGUMUMAN-PSB',
-                        perihal: `SK Hasil Seleksi Penerimaan Santri Baru TA ${yearLabel} (${viewMode.toUpperCase()})`,
+                        perihal: `SK Hasil Seleksi Penerimaan Santri Baru TA ${yearLabel}${introScopeSuffix} (${viewMode.toUpperCase()})`,
                         tujuan: 'Publikasi Posko & Calon Santri',
-                        isiSurat: `<p>Penetapan hasil seleksi calon santri baru TA ${yearLabel}. Total tersaring: ${displayedCandidates.length} orang (Diterima: ${acceptedList.length}, Cadangan: ${waitingList.length}, Ditolak: ${rejectedList.length}).</p>`,
+                        isiSurat: `<p>Penetapan hasil seleksi calon santri baru TA ${escapePsbHtml(yearLabel)}${escapePsbHtml(introScopeSuffix)}. Total tersaring: ${displayedCandidates.length} orang (Diterima: ${acceptedList.length}, Cadangan: ${waitingList.length}, Ditolak: ${rejectedList.length}).</p>`,
                         tanggalBuat: todayIso,
                         templateId: 0,
                         tempatCetak: tempatCetak || 'Pesantren',
@@ -356,9 +426,12 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
             }
 
             // 2. Simpan ke Arsip Historis PSB (serta config agar ikut backup & sync)
-            const archiveId = `psb-sk-${yearLabel.replace(/[^a-zA-Z0-9]/g, '-')}-${viewMode}-${Date.now().toString().slice(-4)}`;
+            const waveSlug = selectedWaveNumber >= 1 ? `-gel${selectedWaveNumber}` : '';
+            const jenjangSlug = selectedJenjang ? `-j${selectedJenjang}` : '';
+            const archiveId = `psb-sk-${yearLabel.replace(/[^a-zA-Z0-9]/g, '-')}${waveSlug}${jenjangSlug}-${viewMode}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            const knownJenjangIds = new Set(settings.jenjang.map(j => j.id));
             const jenjangSummary = settings.jenjang.map(j => {
-                const inJenjang = displayedCandidates.filter(p => p.jenjangId === j.id);
+                const inJenjang = processedList.filter(p => p.jenjangId === j.id);
                 return {
                     id: j.id,
                     name: j.nama,
@@ -367,27 +440,40 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                     p: inJenjang.filter(p => p.jenisKelamin === 'Perempuan').length
                 };
             });
+            const unmatchedInArchive = processedList.filter(p => !knownJenjangIds.has(p.jenjangId));
+            if (unmatchedInArchive.length > 0) {
+                jenjangSummary.push({
+                    id: -1,
+                    name: 'Lainnya / Jenjang Terhapus',
+                    count: unmatchedInArchive.length,
+                    l: unmatchedInArchive.filter(p => p.jenisKelamin === 'Laki-laki').length,
+                    p: unmatchedInArchive.filter(p => p.jenisKelamin === 'Perempuan').length
+                });
+            }
 
-            const nextConfig: PsbConfig = {
-                ...config,
-                nomorSuratPengumumanPsb: suratNumber
-            };
+            const isScopedFilter = Boolean(selectedGelombang || selectedJenjang);
+            const nextConfig: PsbConfig = isScopedFilter
+                ? config
+                : {
+                    ...config,
+                    nomorSuratPengumumanPsb: suratNumber
+                };
 
             await savePsbArchive({
                 id: archiveId,
                 type: 'pengumuman-sk',
                 tahunAjaran: yearLabel,
-                gelombang: selectedGelombang || 'Semua Gelombang',
+                gelombang: normalizedWaveScopeLabel || 'Semua Gelombang',
                 nomorSurat: suratNumber,
                 tanggalArsip: todayIso,
-                totalPendaftar: displayedCandidates.length,
+                totalPendaftar: processedList.length,
                 diterima: acceptedList.length,
                 cadangan: waitingList.length,
                 ditolak: rejectedList.length,
                 summaryByJenjang: jenjangSummary,
                 adminName: adminName,
                 pimpinanName: pimpinanName,
-                catatan: `Dokumen SK Pengumuman Status ${viewMode.toUpperCase()} diterbitkan pada ${todayFormatted}.`
+                catatan: `Dokumen SK Pengumuman Status ${viewMode.toUpperCase()}${introScopeSuffix} (tampil ${displayedCandidates.length} dari ${processedList.length} pendaftar) diterbitkan pada ${todayFormatted}.`
             }, nextConfig, onSaveConfig);
 
             if (showNotification) {
@@ -450,9 +536,11 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
         }
         const cleanDocNum = (suratNumber || 'Pengumuman').replace(/[\/\\:*?"<>|]/g, '-');
         const cleanTa = yearLabel.replace(/[\/\\:*?"<>|]/g, '-');
+        const cleanWaveFile = selectedWaveNumber >= 1 ? `_Gel_${selectedWaveNumber}` : '';
+        const cleanJenjangFile = selectedJenjangName ? `_${selectedJenjangName.replace(/[^a-zA-Z0-9_-]+/g, '_')}` : '';
         printToPdfNative(
             'psb-announcement-sheet',
-            `Pengumuman_Hasil_PSB_${cleanDocNum}_TA_${cleanTa}`,
+            `Pengumuman_Hasil_PSB_${cleanDocNum}_TA_${cleanTa}${cleanWaveFile}${cleanJenjangFile}`,
             {
                 paperSize: 'A4',
                 orientation: 'portrait'
@@ -667,9 +755,9 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                                 className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs"
                             >
                                 <option value="">Semua Gelombang</option>
-                                <option value="Gelombang 1">Gelombang 1</option>
-                                <option value="Gelombang 2">Gelombang 2</option>
-                                <option value="Gelombang 3">Gelombang 3</option>
+                                {gelombangOptions.map(w => (
+                                    <option key={w} value={`Gelombang ${w}`}>Gelombang {w}</option>
+                                ))}
                             </select>
                         </div>
                         <div>
@@ -1096,7 +1184,7 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                                                     Nomor: {suratNumber || '...........................................'}
                                                 </p>
                                                 <p className="text-xs font-semibold text-gray-800 mt-0.5">
-                                                    TENTANG HASIL SELEKSI PENERIMAAN SANTRI BARU TAHUN AJARAN {yearLabel}
+                                                    TENTANG HASIL SELEKSI PENERIMAAN SANTRI BARU TAHUN AJARAN {yearLabel}{skScopeSuffix}
                                                 </p>
                                             </div>
 
@@ -1106,7 +1194,7 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                                                     <em>Bismillaahirrohmaanirrohiim,</em>
                                                 </p>
                                                 <p>
-                                                    Berdasarkan hasil rekapitulasi verifikasi berkas, tes seleksi masuk, observasi baca Al-Qur'an, dan rapat pleno Panitia Penerimaan Santri Baru (PSB) Pondok Pesantren <strong>{settings.namaPonpes || 'Pesantren'}</strong> Tahun Ajaran <strong>{yearLabel}</strong>, dengan ini panitia menetapkan hasil seleksi calon santri baru sebagaimana tercantum pada daftar berikut:
+                                                    Berdasarkan hasil rekapitulasi verifikasi berkas, tes seleksi masuk, observasi baca Al-Qur'an, dan rapat pleno Panitia Penerimaan Santri Baru (PSB) Pondok Pesantren <strong>{settings.namaPonpes || 'Pesantren'}</strong> Tahun Ajaran <strong>{yearLabel}</strong>{introScopeSuffix}, dengan ini panitia menetapkan hasil seleksi calon santri baru sebagaimana tercantum pada daftar berikut:
                                                 </p>
                                             </div>
                                         </>
@@ -1118,7 +1206,7 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                                             <div className="flex items-center gap-2">
                                                 <span className="font-bold text-teal-900 uppercase">{settings.namaPonpes || 'Pesantren'}</span>
                                                 <span className="text-slate-400">•</span>
-                                                <span className="font-semibold text-slate-600">Panitia PSB TA {yearLabel}</span>
+                                                <span className="font-semibold text-slate-600">Panitia PSB TA {yearLabel}{introScopeSuffix}</span>
                                             </div>
                                             <div className="font-mono text-[11px] font-semibold text-slate-600">
                                                 SK No: {suratNumber || '-'} (Lembar Lanjutan {page.pageNum})
@@ -1144,7 +1232,7 @@ export const PsbAnnouncementModal: React.FC<PsbAnnouncementModalProps> = ({
                                                 {page.items.map((santri, itemIdx) => {
                                                     const realIdx = page.startIndex + itemIdx;
                                                     const avgScore = calculatePsbAverageScore(santri.nilaiUjian);
-                                                    const scoreDisplay = avgScore !== null && avgScore > 0 ? avgScore.toFixed(1) : '-';
+                                                    const scoreDisplay = hasPsbExamScore(santri.nilaiUjian) ? avgScore.toFixed(1) : '-';
                                                     
                                                     let statusBadge = 'text-gray-900';
                                                     let rowBg = '';

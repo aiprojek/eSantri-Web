@@ -12,6 +12,20 @@ const normalizeIdToken = (value?: string | null): string =>
         .replace(/[^a-zA-Z0-9]/g, '')
         .toLowerCase();
 
+const normalizeDobForCompare = (value?: string | null): string => {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (isoMatch) {
+        return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+    }
+    const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmyMatch) {
+        return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+    }
+    return raw.slice(0, 10);
+};
+
 const SEQUENTIAL_DUMMY_IDS = [
     '01234567890123456789',
     '12345678901234567890',
@@ -82,7 +96,7 @@ export const checkPendaftarAgainstSantriPool = (
     options?: PsbDuplicateCheckOptions
 ): PsbDuplicateCheckResult => {
     const cleanNama = normalizeText(pendaftar.namaLengkap);
-    const cleanDob = String(pendaftar.tanggalLahir || '').trim().slice(0, 10);
+    const cleanDob = normalizeDobForCompare(pendaftar.tanggalLahir);
     const cleanNik = isSignificantIdentifier(pendaftar.nik, 8) ? normalizeIdToken(pendaftar.nik) : '';
     const cleanNisn = isSignificantIdentifier(pendaftar.nisn, 6) ? normalizeIdToken(pendaftar.nisn) : '';
     const targetTa = normalizeAcademicYearToken(options?.targetTahunAjaran || pendaftar.tahunAjaran);
@@ -129,7 +143,7 @@ export const checkPendaftarAgainstSantriPool = (
         }
 
         const sNama = normalizeText(s.namaLengkap);
-        const sDob = String(s.tanggalLahir || '').trim().slice(0, 10);
+        const sDob = normalizeDobForCompare(s.tanggalLahir);
 
         if (cleanNama && cleanDob && sNama === cleanNama && sDob === cleanDob) {
             const matched = recordStrongMatch(s, 'nama_dob');

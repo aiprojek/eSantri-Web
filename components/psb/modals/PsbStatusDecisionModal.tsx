@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pendaftar, PondokSettings } from '../../../types';
 import { useAppContext } from '../../../AppContext';
 import {
@@ -57,8 +57,18 @@ export const PsbStatusDecisionModal: React.FC<PsbStatusDecisionModalProps> = ({
     const [isSavingWaDefault, setIsSavingWaDefault] = useState<boolean>(false);
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
+    const wasOpenRef = useRef<boolean>(false);
+    const prevStatusRef = useRef<'Cadangan' | 'Ditolak'>(status);
+
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            return;
+        }
+        const shouldReset = !wasOpenRef.current || prevStatusRef.current !== status;
+        wasOpenRef.current = true;
+        prevStatusRef.current = status;
+        if (!shouldReset) return;
         const nextDefault =
             status === 'Cadangan'
                 ? settings.psbConfig?.cadanganWaTemplateDefault || DEFAULT_PSB_CADANGAN_WA_TEMPLATE
@@ -68,7 +78,7 @@ export const PsbStatusDecisionModal: React.FC<PsbStatusDecisionModalProps> = ({
         setWaTemplate(nextDefault);
         setShowWaTemplateEditor(false);
         setIsSubmitting(false);
-    }, [isOpen, status, items, settings.psbConfig?.cadanganWaTemplateDefault, settings.psbConfig?.ditolakWaTemplateDefault]);
+    }, [isOpen, status, settings.psbConfig?.cadanganWaTemplateDefault, settings.psbConfig?.ditolakWaTemplateDefault]);
 
     if (!isOpen || items.length === 0) return null;
 

@@ -16,6 +16,7 @@ import {
     escapePsbHtml,
     applyPsbTemplateToConfig,
     syncActivePsbTemplateInConfig,
+    parsePsbGelombangNumber,
 } from './utils/psbUtils';
 import {
     buildPsbGasScriptV31,
@@ -44,7 +45,7 @@ import {
 interface PsbFormBuilderProps {
     config: PsbConfig;
     settings: PondokSettings;
-    onSave: (c: PsbConfig) => void;
+    onSave: (c: PsbConfig) => Promise<void> | void;
 }
 
 const CLOUD_PROVIDERS: PsbCloudProvider[] = ['gas', 'cloudflare_d1', 'cloudflare_r2', 'supabase'];
@@ -83,6 +84,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
     
     const [templateName, setTemplateName] = useState('');
     const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
+    const [biayaPendaftaranInput, setBiayaPendaftaranInput] = useState<string>('');
     const [newDoc, setNewDoc] = useState('');
     
     // State for submission method & cloud backend
@@ -320,7 +322,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
     );
 
     // Save Logic wrapper to include new fields
-    const handleFinalSave = () => {
+    const handleFinalSave = async () => {
         if (!validateCloudFields()) return;
         if ((submissionMethod === 'whatsapp' || submissionMethod === 'hybrid') && !resolvedAdminWa) {
             showToast('Nomor WhatsApp Admin PSB wajib diisi (minimal 9 digit) untuk metode WhatsApp / Hybrid.', 'error');
@@ -345,18 +347,31 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 ? effectivePinnedFingerprint
                 : localConfig.pinnedE2eeFingerprint,
         };
+        const parsedTemplateBiaya =
+            biayaPendaftaranInput.trim() === ''
+                ? null
+                : Number.isFinite(Number(biayaPendaftaranInput)) && Number(biayaPendaftaranInput) >= 0
+                  ? Math.round(Number(biayaPendaftaranInput))
+                  : undefined;
         const configToSave: PsbConfig = {
             ...draftConfig,
-            templates: syncActivePsbTemplateInConfig(draftConfig, activeTemplateId),
+            templates: syncActivePsbTemplateInConfig(draftConfig, activeTemplateId, parsedTemplateBiaya),
         };
         clearPsbGasProbeCache(googleScriptUrl.trim() || undefined);
         clearPsbWorkerProbeCache(googleScriptUrl.trim() || undefined);
         clearPsbSupabaseProbeCache(googleScriptUrl.trim() || undefined);
-        setLocalConfig(configToSave);
-        onSave(configToSave);
+        try {
+            await onSave(configToSave);
+            setLocalConfig(configToSave);
+            if (!activeTemplateId && biayaPendaftaranInput.trim() !== '') {
+                showToast('Biaya pendaftaran template belum tersimpan karena belum ada template aktif. Klik "Simpan Template" untuk menyimpannya.', 'info');
+            }
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan konfigurasi formulir PSB.', 'error');
+        }
     };
 
-    const handleSaveTemplate = () => {
+    const handleSaveTemplate = async () => {
         if (!templateName.trim()) {
             showToast('Nama formulir/template tidak boleh kosong.', 'error');
             return;
@@ -375,6 +390,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             id: activeTemplateId || 'tpl_' + Date.now(),
             name: templateName.trim(),
             tahunAjaranAktif: localConfig.tahunAjaranAktif,
+            gelombang: parsePsbGelombangNumber(localConfig.activeGelombang, 1),
             targetJenjangId: localConfig.targetJenjangId,
             designStyle: localConfig.designStyle,
             activeFields: localConfig.activeFields,
@@ -396,12 +412,14 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             registrationDeadline: cleanDeadline,
             registrationDeadlineTime: cleanDeadlineTime,
             nomorHpAdmin: cleanWa,
+            ...(biayaPendaftaranInput.trim() !== '' && Number.isFinite(Number(biayaPendaftaranInput)) && Number(biayaPendaftaranInput) >= 0
+                ? { biayaPendaftaran: Math.round(Number(biayaPendaftaranInput)) }
+                : {}),
         };
 
         let updatedTemplates;
         if (isNew) {
             updatedTemplates = [...(localConfig.templates || []), newTemplate];
-            setActiveTemplateId(newTemplate.id);
         } else {
             updatedTemplates = (localConfig.templates || []).map(t => t.id === activeTemplateId ? newTemplate : t);
         }
@@ -414,12 +432,19 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             pinnedE2eeFingerprint: e2eePsbActive ? effectivePinnedFingerprint : localConfig.pinnedE2eeFingerprint,
             templates: updatedTemplates,
         };
-        setLocalConfig(newConfig);
         clearPsbGasProbeCache(googleScriptUrl.trim() || undefined);
         clearPsbWorkerProbeCache(googleScriptUrl.trim() || undefined);
         clearPsbSupabaseProbeCache(googleScriptUrl.trim() || undefined);
-        onSave(newConfig);
-        showToast(isNew ? 'Template baru disimpan.' : 'Perubahan template disimpan.', 'success');
+        try {
+            await onSave(newConfig);
+            setLocalConfig(newConfig);
+            if (isNew) {
+                setActiveTemplateId(newTemplate.id);
+            }
+            showToast(isNew ? 'Template baru disimpan.' : 'Perubahan template disimpan.', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan template formulir PSB.', 'error');
+        }
     };
 
     const handleLoadTemplate = (templateId: string) => {
@@ -450,6 +475,11 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
                 setTemplateName(tpl.name);
                 setActiveTemplateId(tpl.id);
+                setBiayaPendaftaranInput(
+                    typeof tpl.biayaPendaftaran === 'number' && Number.isFinite(tpl.biayaPendaftaran) && tpl.biayaPendaftaran >= 0
+                        ? String(tpl.biayaPendaftaran)
+                        : ''
+                );
                 showToast(`Formulir "${tpl.name}" dimuat.`, 'success');
             }, { confirmColor: 'blue', confirmText: 'Ya, Muat' });
         }
@@ -457,14 +487,19 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
 
     const handleDeleteTemplate = (templateId: string) => {
         const tplName = localConfig.templates?.find(t => t.id === templateId)?.name;
-        showConfirmation('Hapus Formulir?', `Hapus arsip "${tplName}"?`, () => {
+        showConfirmation('Hapus Formulir?', `Hapus arsip "${tplName}"?`, async () => {
             const updatedTemplates = (localConfig.templates || []).filter(t => t.id !== templateId);
             const newConfig = { ...localConfig, templates: updatedTemplates };
-            setLocalConfig(newConfig);
-            onSave(newConfig);
-            if (activeTemplateId === templateId) {
-                setActiveTemplateId(null);
-                setTemplateName('');
+            try {
+                await onSave(newConfig);
+                setLocalConfig(newConfig);
+                if (activeTemplateId === templateId) {
+                    setActiveTemplateId(null);
+                    setTemplateName('');
+                    setBiayaPendaftaranInput('');
+                }
+            } catch (err: any) {
+                showToast(err?.message || 'Gagal menghapus template formulir PSB.', 'error');
             }
         }, { confirmColor: 'red' });
     };
@@ -472,6 +507,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
     const handleResetSelection = () => {
         setActiveTemplateId(null);
         setTemplateName('');
+        setBiayaPendaftaranInput('');
         setLocalConfig(prev => ({ ...prev, registrationDeadline: '', registrationDeadlineTime: '' }));
         showToast('Mode formulir baru. Deadline direset agar tidak terbawa dari formulir sebelumnya.', 'info');
     };
@@ -495,8 +531,35 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         }
     };
 
-    const handleCopyCloudScript = () => {
-        navigator.clipboard.writeText(cloudSetupScriptCode.trim());
+    const handleCopyCloudScript = async () => {
+        const text = cloudSetupScriptCode.trim();
+        let ok = false;
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                await navigator.clipboard.writeText(text);
+                ok = true;
+            }
+        } catch {
+            ok = false;
+        }
+        if (!ok) {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.select();
+                ok = document.execCommand('copy');
+                ta.remove();
+            } catch {
+                ok = false;
+            }
+        }
+        if (!ok) {
+            showToast('Gagal menyalin skrip otomatis. Silakan blok dan salin manual.', 'error');
+            return;
+        }
         setCopiedScript(true);
         showToast(
             backendProvider === 'gas'
@@ -777,6 +840,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         }).join('');
 
         const psbYearDisplay = escapePsbHtml(String(localConfig.tahunAjaranAktif || settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()));
+        const activeWaveNum = parsePsbGelombangNumber(localConfig.activeGelombang ?? settings.psbConfig?.activeGelombang, 1);
         const safePonpesName = escapePsbHtml(settings.namaPonpes || 'Pondok Pesantren');
         let bodyClass = isForPreview 
             ? "bg-white min-h-screen p-6 sm:p-10 font-sans text-gray-800 m-0"
@@ -784,7 +848,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
         let wrapperClass = isForPreview 
             ? "w-full max-w-2xl mx-auto"
             : "bg-white shadow-xl mx-auto max-w-2xl p-8 rounded-lg print:shadow-none print:max-w-none print:p-0";
-        let headerHtml = `<div class="text-center mb-8"><h1 class="text-2xl font-bold">${safePonpesName}</h1><p>Formulir Pendaftaran Santri Baru • Tahun Ajaran ${psbYearDisplay}</p></div>`;
+        let headerHtml = `<div class="text-center mb-8"><h1 class="text-2xl font-bold">${safePonpesName}</h1><p>Formulir Pendaftaran Santri Baru • Tahun Ajaran ${psbYearDisplay} • Gelombang ${activeWaveNum}</p></div>`;
 
         if (style === 'classic') {
             bodyClass = isForPreview 
@@ -798,7 +862,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                     <div class="absolute top-0 left-1/2 transform -translate-x-1/2 w-24 h-1 bg-[#D4AF37] rounded-full"></div>
                     <h1 class="text-3xl font-bold text-[#1B4D3E] mt-6 mb-2 uppercase tracking-wide leading-tight">${safePonpesName}</h1>
                     <div class="text-[#D4AF37] font-semibold italic text-lg border-b border-gray-200 pb-4 inline-block px-10">Penerimaan Santri Baru</div>
-                    <p class="text-xs text-gray-500 mt-2 font-sans tracking-widest uppercase">Tahun Ajaran ${psbYearDisplay}</p>
+                    <p class="text-xs text-gray-500 mt-2 font-sans tracking-widest uppercase">Tahun Ajaran ${psbYearDisplay} • Gelombang ${activeWaveNum}</p>
                 </div>
             `;
         } else if (style === 'modern') {
@@ -808,7 +872,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
              wrapperClass = isForPreview 
                 ? "w-full max-w-[210mm] mx-auto overflow-hidden"
                 : "bg-white shadow-xl mx-auto max-w-[210mm] border border-gray-200 rounded-xl overflow-hidden print:shadow-none print:border-none print:rounded-none print:max-w-none";
-             headerHtml = `<div class="bg-blue-600 p-8 text-white flex justify-between items-center print:bg-white print:text-black print:border-b-2 print:border-blue-600 print:mb-6"><div><h1 class="text-3xl font-bold tracking-tight">Penerimaan Santri Baru</h1><p class="text-blue-100 print:text-gray-600">${safePonpesName} • Tahun Ajaran ${psbYearDisplay}</p></div><div class="text-5xl opacity-30 print:hidden"><i class="bi bi-pencil-square"></i></div></div><div class="p-8 print:p-0">`;
+             headerHtml = `<div class="bg-blue-600 p-8 text-white flex justify-between items-center print:bg-white print:text-black print:border-b-2 print:border-blue-600 print:mb-6"><div><h1 class="text-3xl font-bold tracking-tight">Penerimaan Santri Baru</h1><p class="text-blue-100 print:text-gray-600">${safePonpesName} • Tahun Ajaran ${psbYearDisplay} • Gelombang ${activeWaveNum}</p></div><div class="text-5xl opacity-30 print:hidden"><i class="bi bi-pencil-square"></i></div></div><div class="p-8 print:p-0">`;
         } 
         else if (style === 'bold') {
             bodyClass = isForPreview 
@@ -817,7 +881,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             wrapperClass = isForPreview 
                 ? "w-full max-w-2xl mx-auto p-6 sm:p-8 border-2 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] print:shadow-none print:border-none"
                 : "bg-white shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] mx-auto max-w-2xl p-8 border-2 border-black print:shadow-none print:border-none";
-            headerHtml = `<div class="mb-10 border-b-4 border-black pb-4"><h1 class="text-4xl font-black uppercase tracking-tighter">${safePonpesName}</h1><p class="text-lg font-bold bg-black text-white inline-block px-2 transform -skew-x-12 print:transform-none">PENERIMAAN SANTRI BARU • TA ${psbYearDisplay}</p></div>`;
+            headerHtml = `<div class="mb-10 border-b-4 border-black pb-4"><h1 class="text-4xl font-black uppercase tracking-tighter">${safePonpesName}</h1><p class="text-lg font-bold bg-black text-white inline-block px-2 transform -skew-x-12 print:transform-none">PENERIMAAN SANTRI BARU • TA ${psbYearDisplay} • GELOMBANG ${activeWaveNum}</p></div>`;
         } else if (style === 'dark') {
             bodyClass = isForPreview 
                 ? "bg-slate-900 min-h-screen p-6 sm:p-10 font-sans text-slate-200 m-0"
@@ -825,7 +889,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             wrapperClass = isForPreview 
                 ? "w-full max-w-2xl mx-auto"
                 : "bg-slate-800 shadow-2xl mx-auto max-w-2xl p-10 rounded-2xl border border-slate-700 text-slate-200 print:bg-white print:text-black print:shadow-none";
-            headerHtml = `<div class="text-center mb-12"><div class="inline-block p-4 rounded-full bg-slate-700/50 mb-4 print:hidden"><i class="bi bi-buildings-fill text-4xl text-amber-500"></i></div><h1 class="text-3xl font-serif text-white print:text-black">${safePonpesName}</h1><p class="text-xs text-amber-400 print:text-gray-600 mt-2 uppercase tracking-widest font-bold">Penerimaan Santri Baru • Tahun Ajaran ${psbYearDisplay}</p><div class="h-1 w-20 bg-amber-500 mx-auto mt-4 rounded-full print:bg-black"></div></div>`;
+            headerHtml = `<div class="text-center mb-12"><div class="inline-block p-4 rounded-full bg-slate-700/50 mb-4 print:hidden"><i class="bi bi-buildings-fill text-4xl text-amber-500"></i></div><h1 class="text-3xl font-serif text-white print:text-black">${safePonpesName}</h1><p class="text-xs text-amber-400 print:text-gray-600 mt-2 uppercase tracking-widest font-bold">Penerimaan Santri Baru • Tahun Ajaran ${psbYearDisplay} • Gelombang ${activeWaveNum}</p><div class="h-1 w-20 bg-amber-500 mx-auto mt-4 rounded-full print:bg-black"></div></div>`;
         } else { // ceria
             bodyClass = isForPreview 
                 ? "bg-yellow-50/50 min-h-screen p-6 sm:p-8 font-comic m-0"
@@ -833,7 +897,7 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             wrapperClass = isForPreview 
                 ? "w-full max-w-2xl mx-auto p-6 sm:p-8 rounded-[2rem] border-4 border-orange-200 bg-white"
                 : "bg-white shadow-xl mx-auto max-w-2xl p-8 rounded-[2rem] border-4 border-orange-200 print:border-none print:shadow-none";
-            headerHtml = `<div class="text-center mb-8 bg-orange-100 p-6 rounded-[2rem] print:bg-transparent print:p-0"><h1 class="text-3xl font-bold text-orange-600 print:text-black">${safePonpesName}</h1><p class="text-orange-800 print:text-gray-600 font-bold">Formulir Pendaftaran Santri Baru • TA ${psbYearDisplay}</p></div>`;
+            headerHtml = `<div class="text-center mb-8 bg-orange-100 p-6 rounded-[2rem] print:bg-transparent print:p-0"><h1 class="text-3xl font-bold text-orange-600 print:text-black">${safePonpesName}</h1><p class="text-orange-800 print:text-gray-600 font-bold">Formulir Pendaftaran Santri Baru • TA ${psbYearDisplay} • Gelombang ${activeWaveNum}</p></div>`;
         }
         
         const closeDiv = style === 'modern' ? '</div>' : '';
@@ -863,7 +927,9 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
                 fieldLabelMapObj[`${field.id}[]`] = cleanLbl;
             }
         });
-        const fieldLabelMapJson = JSON.stringify(fieldLabelMapObj);
+        const safeJsonForScript = (val: unknown): string =>
+            JSON.stringify(val).replace(/<\//g, '<\\/').replace(/<!--/g, '<\\!--');
+        const fieldLabelMapJson = safeJsonForScript(fieldLabelMapObj);
         let modalHtml = '';
         let submitScript = '';
 
@@ -872,9 +938,9 @@ export const PsbFormBuilder: React.FC<PsbFormBuilderProps> = ({ config, settings
             try {
                 const b64 = btoa(encodeURIComponent(val.trim()));
                 const reversed = b64.split('').reverse().join('');
-                return JSON.stringify(reversed);
+                return safeJsonForScript(reversed);
             } catch {
-                return JSON.stringify(val || '');
+                return safeJsonForScript(val || '');
             }
         };
         const obfuscatedEp = obfuscateParam(googleScriptUrl);
@@ -1003,7 +1069,7 @@ async function submitForm(){
 
     try {
         const formData=new FormData(form);
-        const data={tanggalDaftar:new Date().toISOString(),tahunAjaranAktif:${JSON.stringify(localConfig.tahunAjaranAktif || '')},status:'Baru'};
+        const data={tanggalDaftar:new Date().toISOString(),tahunAjaranAktif:${safeJsonForScript(localConfig.tahunAjaranAktif || '')},gelombang:${activeWaveNum},status:'Baru'};
         const customData={};
         formData.forEach((value,key)=>{
             if(value instanceof File) return;
@@ -1046,17 +1112,17 @@ async function submitForm(){
         const noReg = cleanData.nomorRegistrasi || 'PSB-' + new Date().getFullYear() + '-' + Math.random().toString(36).substring(2, 8).toUpperCase();
         const tglDaftarStr = new Date(cleanData.tanggalDaftar || Date.now()).toLocaleDateString('id-ID');
 
-        let message="*BUKTI PENDAFTARAN SANTRI BARU*\\n*"+${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n\\n";
+        let message="*BUKTI PENDAFTARAN SANTRI BARU*\\n*"+${safeJsonForScript(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n\\n";
         message+="Assalamu'alaikum Warahmatullahi Wabarakatuh,\\n";
         message+="Berikut bukti data pendaftaran PSB untuk:\\n\\n";
         message+="• No. Registrasi: *"+noReg+"*\\n";
         message+="• Nama Lengkap: *"+displayNama+"*\\n";
-        message+="• Jenjang: *"+${JSON.stringify(jenjangName)}+"* ("+(cleanData.jalurPendaftaran||'Reguler')+")\\n";
+        message+="• Jenjang: *"+${safeJsonForScript(jenjangName)}+"* ("+(cleanData.jalurPendaftaran||'Reguler')+")\\n";
         message+="• Status: *Baru*\\n";
         message+="• Tanggal Daftar: "+tglDaftarStr+"\\n\\n";
         message+="Lembar formulir fisik telah tercatat di posko penerimaan. Mohon simpan bukti nomor registrasi ini.\\n";
         message+="Terima kasih.\\n";
-        message+="_Panitia PSB "+${JSON.stringify(settings.namaPonpes || '')}+"_\\n\\n";
+        message+="_Panitia PSB "+${safeJsonForScript(settings.namaPonpes || '')}+"_\\n\\n";
         message+="--------------------------------------------------\\n";
         message+="PSB_START\\n"+JSON.stringify(payloadBlock)+"\\nPSB_END\\n\\n";
         message+="di kirim dari eSantri Web by AI Projek | aiprojek01.my.id";
@@ -1185,7 +1251,7 @@ async function proceedWaSubmit(){
     try {
         const message = window.__generatedPsbWaMessage || document.getElementById('waModalMessage')?.value || '';
         setTimeout(()=>{
-            window.open('https://wa.me/${adminPhone}?text='+encodeURIComponent(message),'_blank');
+            window.open('https://wa.me/${adminPhone}?text='+encodeURIComponent(message),'_blank','noopener,noreferrer');
             btn.disabled=false;
             btn.innerHTML=originalText;
         },400);
@@ -1205,7 +1271,7 @@ async function proceedWaSubmit(){
                      </div>
                      <h3 class="text-lg font-bold text-gray-900">Pendaftaran Berhasil Dikirim!</h3>
                      <p class="text-xs text-gray-600 mt-2 leading-relaxed">
-                         Alhamdulillah, formulir pendaftaran santri baru dan berkas persyaratan Anda telah berhasil diterima dan tersimpan ke sistem <strong>${settings.namaPonpes}</strong>.
+                         Alhamdulillah, formulir pendaftaran santri baru dan berkas persyaratan Anda telah berhasil diterima dan tersimpan ke sistem <strong>${escapePsbHtml(settings.namaPonpes)}</strong>.
                      </p>
                      <div class="bg-teal-50 border border-teal-200 text-teal-900 text-xs p-3 rounded-xl mt-4 text-left">
                          <div class="flex items-center gap-2 font-bold mb-1">
@@ -1274,6 +1340,7 @@ async function proceedWaSubmit(){
                  supabaseBucket,
                  tahunAjaranAktif: localConfig.tahunAjaranAktif || settings.psbConfig?.tahunAjaranAktif || '',
                  jenjangId: localConfig.targetJenjangId,
+                 gelombang: activeWaveNum,
                  sheetName: targetSheetName,
                  fieldLabelMapJson,
                  e2eePublicKey: e2eePsbActive ? settings.e2eeConfig?.publicKeySpki : undefined,
@@ -1349,12 +1416,12 @@ function openGsHelpWa(){
         santriName=nameInput && nameInput.value ? nameInput.value.trim() : '';
     }
     const errText=document.getElementById('gsErrorDetail')?.textContent?.trim() || 'Koneksi / upload berkas terkendala';
-    const msg="Assalamu'alaikum Admin Panitia PSB " + ${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')} + ",\\n\\nSaya mengalami kendala teknis saat mengirim formulir pendaftaran santri baru secara online:\\n" +
+    const msg="Assalamu'alaikum Admin Panitia PSB " + ${safeJsonForScript(settings.namaPonpes || 'Pondok Pesantren')} + ",\\n\\nSaya mengalami kendala teknis saat mengirim formulir pendaftaran santri baru secara online:\\n" +
         (santriName ? ("• Calon Santri: *" + santriName + "*\\n") : "") +
-        "• Jenjang: " + ${JSON.stringify(jenjangName)} + "\\n" +
+        "• Jenjang: " + ${safeJsonForScript(jenjangName)} + "\\n" +
         "• Keterangan Kendala: " + errText + "\\n\\n" +
         "Data formulir dan berkas saya belum berhasil masuk ke server panitia. Mohon panduan teknis dari panitia. Terima kasih.";
-    window.open('https://wa.me/${adminPhone}?text=' + encodeURIComponent(msg), '_blank');
+    window.open('https://wa.me/${adminPhone}?text=' + encodeURIComponent(msg), '_blank', 'noopener,noreferrer');
 }
 </script>`;
         } else {
@@ -1499,6 +1566,7 @@ function openGsHelpWa(){
                  supabaseBucket,
                  tahunAjaranAktif: localConfig.tahunAjaranAktif || settings.psbConfig?.tahunAjaranAktif || '',
                  jenjangId: localConfig.targetJenjangId,
+                 gelombang: activeWaveNum,
                  sheetName: targetSheetName,
                  fieldLabelMapJson,
                  e2eePublicKey: e2eePsbActive ? settings.e2eeConfig?.publicKeySpki : undefined,
@@ -1581,7 +1649,10 @@ async function proceedHybridSubmit(){
             waBackupObj=await window.__esantriEncryptHybrid(textOnlyData);
         }
         const jsonString=JSON.stringify(waBackupObj);
-        const encodedBackup=btoa(unescape(encodeURIComponent(jsonString)));
+        const utf8Bytes=new TextEncoder().encode(jsonString);
+        let binStr='';
+        for(let i=0;i<utf8Bytes.length;i++){binStr+=String.fromCharCode(utf8Bytes[i]);}
+        const encodedBackup=btoa(binStr);
 
         if(doneDesc){
             doneDesc.textContent = fileCount > 0
@@ -1596,13 +1667,13 @@ async function proceedHybridSubmit(){
             ? ("• Status Berkas: *✅ Berhasil Terunggah ke Server (" + fileCount + " berkas)*\\n")
             : "• Status Berkas: *Tidak Ada Berkas Dilampirkan*\\n";
 
-        let message="*BUKTI PENDAFTARAN SANTRI BARU (PSB ONLINE)*\\n*"+${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n\\n";
+        let message="*BUKTI PENDAFTARAN SANTRI BARU (PSB ONLINE)*\\n*"+${safeJsonForScript(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n\\n";
         message+="Assalamu'alaikum Admin Panitia PSB,\\n";
         message+="Saya telah berhasil mengirim formulir pendaftaran santri baru secara online.\\n\\n";
         message+="*Detail Pendaftar:*\\n";
         message+="• No. Registrasi: *"+regNo+"*\\n";
         message+="• Nama Calon Santri: *"+displayNama+"*\\n";
-        message+="• Jenjang: *"+${JSON.stringify(jenjangName)}+"*\\n";
+        message+="• Jenjang: *"+${safeJsonForScript(jenjangName)}+"*\\n";
         message+="• Nama Wali: "+displayWali+"\\n";
         message+="• Status Server: *✅ Data Terkirim ke Cloud*\\n";
         message+=fileStatusLine+"\\n";
@@ -1611,9 +1682,9 @@ async function proceedHybridSubmit(){
         message+="--------------------------------------------------\\n";
         message+="dikirim dari eSantri Web by AI Projek | aiprojek01.my.id";
 
-        let backupTxt="*CADANGAN DATA PENDAFTARAN SANTRI BARU (PSB ONLINE)*\\n*"+${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n";
+        let backupTxt="*CADANGAN DATA PENDAFTARAN SANTRI BARU (PSB ONLINE)*\\n*"+${safeJsonForScript(settings.namaPonpes || 'Pondok Pesantren')}+"*\\n";
         backupTxt+="No. Registrasi: "+regNo+"\\n";
-        backupTxt+="Jenjang: "+${JSON.stringify(jenjangName)}+"\\n";
+        backupTxt+="Jenjang: "+${safeJsonForScript(jenjangName)}+"\\n";
         backupTxt+="Waktu Simpan: "+new Date().toLocaleString('id-ID')+"\\n\\n";
         backupTxt+="PENTING: Kirim file .txt ini ke WhatsApp Admin HANYA JIKA Admin mengonfirmasi data belum masuk di server Cloud.\\n";
         backupTxt+="Jangan mengubah atau menghapus baris di antara PSB_BACKUP_START dan PSB_BACKUP_END.\\n\\n";
@@ -1731,7 +1802,7 @@ function openHybridWaManual(){
         alert('Pendaftaran belum berhasil dikirim ke server. Silakan coba kirim ulang terlebih dahulu.');
         return;
     }
-    window.open('https://wa.me/${adminPhone}?text='+encodeURIComponent(message),'_blank');
+    window.open('https://wa.me/${adminPhone}?text='+encodeURIComponent(message),'_blank','noopener,noreferrer');
 }
 function openHybridHelpWa(){
     const form=document.getElementById('psbForm');
@@ -1741,12 +1812,12 @@ function openHybridHelpWa(){
         santriName=nameInput && nameInput.value ? nameInput.value.trim() : '';
     }
     const errText=document.getElementById('hybridErrorDetail')?.textContent?.trim() || 'Koneksi / upload berkas terkendala';
-    const msg="Assalamu'alaikum Admin Panitia PSB " + ${JSON.stringify(settings.namaPonpes || 'Pondok Pesantren')} + ",\\n\\nSaya mengalami kendala teknis saat mengirim formulir pendaftaran santri baru secara online:\\n" +
+    const msg="Assalamu'alaikum Admin Panitia PSB " + ${safeJsonForScript(settings.namaPonpes || 'Pondok Pesantren')} + ",\\n\\nSaya mengalami kendala teknis saat mengirim formulir pendaftaran santri baru secara online:\\n" +
         (santriName ? ("• Calon Santri: *" + santriName + "*\\n") : "") +
-        "• Jenjang: " + ${JSON.stringify(jenjangName)} + "\\n" +
+        "• Jenjang: " + ${safeJsonForScript(jenjangName)} + "\\n" +
         "• Keterangan Kendala: " + errText + "\\n\\n" +
         "Data formulir dan berkas saya belum berhasil masuk ke server panitia. Mohon panduan teknis dari panitia. Terima kasih.";
-    window.open('https://wa.me/${adminPhone}?text=' + encodeURIComponent(msg), '_blank');
+    window.open('https://wa.me/${adminPhone}?text=' + encodeURIComponent(msg), '_blank', 'noopener,noreferrer');
 }
 function finishHybridSubmit(){
     closeHybridModal();
@@ -1760,8 +1831,8 @@ function finishHybridSubmit(){
         const deadlineCheckScript = `
         <script>
             (function() {
-                const deadlineStr = ${JSON.stringify((localConfig.registrationDeadline || '').trim())};
-                const deadlineTimeStr = ${JSON.stringify((localConfig.registrationDeadline || '').trim() ? (localConfig.registrationDeadlineTime || '').trim() : '')};
+                const deadlineStr = ${safeJsonForScript((localConfig.registrationDeadline || '').trim())};
+                const deadlineTimeStr = ${safeJsonForScript((localConfig.registrationDeadline || '').trim() ? (localConfig.registrationDeadlineTime || '').trim() : '')};
                 if (!deadlineStr) return;
 
                 const dm = deadlineStr.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
@@ -2007,7 +2078,7 @@ function finishHybridSubmit(){
     </style>
 </head>
 <body class="${bodyClass}">
-<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<noscript><div class="no-print mb-5 bg-rose-50 border border-rose-300 text-rose-900 rounded-lg p-3.5 text-xs"><strong>JavaScript Tidak Aktif:</strong> Jika membuka file formulir lewat penampil dokumen WhatsApp/File Manager, silakan buka melalui aplikasi browser (<strong>Google Chrome / Safari</strong>) agar tombol Kirim Formulir berfungsi.</div></noscript><div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Koneksi Aman (HTTPS) Diperlukan</p><p class="mt-0.5 leading-relaxed">Fitur keamanan pengiriman data (E2EE) tidak aktif karena halaman tidak dibuka melalui tautan <strong>HTTPS</strong> resmi. Silakan buka ulang melalui tautan formulir resmi panitia.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${escapePsbHtml(jenjangName)}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><div id="psb-validation-banner" role="alert" style="display:none;" class="rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"></div><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="bi bi-send-fill text-xl"></i> Kirim Formulir</button>${buttonSubtext ? `<p class="text-xs text-center text-emerald-700 mt-2 flex items-center justify-center gap-1 font-medium"><i class="bi bi-shield-lock-fill"></i> ${buttonSubtext}</p>` : ''}</div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${psbYearDisplay}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
+<div class="psb-vector-fit-page"><div class="psb-vector-fit-viewport"><div id="psb-standalone-sheet" class="${wrapperClass}">${headerHtml}<noscript><div class="no-print mb-5 bg-rose-50 border border-rose-300 text-rose-900 rounded-lg p-3.5 text-xs"><strong>JavaScript Tidak Aktif:</strong> Jika membuka file formulir lewat penampil dokumen WhatsApp/File Manager, silakan buka melalui aplikasi browser (<strong>Google Chrome / Safari</strong>) agar tombol Kirim Formulir berfungsi.</div></noscript><div id="psb-e2ee-crypto-warning" style="display:none;" class="no-print mb-5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3.5 text-xs flex items-start gap-2.5"><i class="bi bi-shield-exclamation text-amber-600 text-lg shrink-0"></i><div><p class="font-bold">Koneksi Aman (HTTPS) Diperlukan</p><p class="mt-0.5 leading-relaxed">Fitur keamanan pengiriman data (E2EE) tidak aktif karena halaman tidak dibuka melalui tautan <strong>HTTPS</strong> resmi. Silakan buka ulang melalui tautan formulir resmi panitia.</p></div></div><form id="psbForm" onsubmit="event.preventDefault();"><div class="mb-6 break-inside-avoid"><label class="block font-bold mb-1 text-gray-700 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Jenjang Pendidikan</label><div class="font-bold text-lg p-2 bg-gray-50 border-b border-gray-300 print:border-none print:bg-transparent print:p-0 print:text-black ${style === 'classic' ? 'bg-transparent border-b-2 border-gray-300' : ''}">${escapePsbHtml(jenjangName)}</div><input type="hidden" name="jenjangId" value="${localConfig.targetJenjangId||''}" /><input type="hidden" name="gelombang" value="${activeWaveNum}" /></div><div aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;"><label for="psb_hp_field">Website</label><input id="psb_hp_field" type="text" name="_hp" value="" tabindex="-1" autocomplete="off" /></div>${activeFieldsHtml}${localConfig.requiredDocuments.length>0?`<div class="mt-8 mb-6 p-4 border rounded-lg break-inside-avoid print:border-black print:bg-white ${style === 'classic' ? 'border-[#1B4D3E]/30 bg-[#f0fdf4]/30' : ''}"><h4 class="font-bold mb-3 print:text-black ${style === 'classic' ? 'text-[#1B4D3E] font-serif' : ''}">Checklist Persyaratan Berkas (Bawa Fisik)</h4><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${docsHtml}</div></div>`:''}${customFieldsHtml}${unencryptedAttachmentNoticeHtml}<div class="mt-8 no-print space-y-3"><div id="psb-validation-banner" role="alert" style="display:none;" class="rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"></div><button type="button" id="submit-btn" onclick="submitForm()" class="w-full flex justify-center items-center gap-2 ${buttonColor} text-white font-bold py-3 rounded-lg transition shadow-md"><i class="bi bi-send-fill text-xl"></i> Kirim Formulir</button>${buttonSubtext ? `<p class="text-xs text-center text-emerald-700 mt-2 flex items-center justify-center gap-1 font-medium"><i class="bi bi-shield-lock-fill"></i> ${buttonSubtext}</p>` : ''}</div><div class="mt-8 pt-4 border-t border-gray-300 text-center text-xs text-gray-600"><div>Tahun Ajaran ${psbYearDisplay} • Gelombang ${activeWaveNum}</div><div class="mt-1">dibuat dengan aplikasi eSantri Web by AI Projek | aiprojek01.my.id</div></div></form>${closeDiv}</div></div></div><script>
 function insertMd(elemId, before, after) {
     after = after || '';
     var el = document.getElementById(elemId);
@@ -2390,6 +2461,17 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                 return;
             }
         }
+        if (submissionMethod !== 'whatsapp' && backendProvider === 'supabase') {
+            const cleanKey = cloudApiKey.trim();
+            if (!cleanKey) {
+                showToast('Isi Supabase Anon / Publishable Key terlebih dahulu sebelum mengunduh HTML formulir.', 'error');
+                return;
+            }
+            if (isSupabaseSecretKey(cleanKey)) {
+                showToast('Dilarang memakai sb_secret_ key di formulir HTML publik! Gunakan Anon / Publishable Key.', 'error');
+                return;
+            }
+        }
         if ((submissionMethod === 'whatsapp' || submissionMethod === 'hybrid') && !resolvedAdminWa) {
             showToast('Isi Nomor WhatsApp Admin PSB terlebih dahulu sebelum mengunduh HTML formulir.', 'error');
             return;
@@ -2512,12 +2594,51 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                 Seringkali PSB dibuka lebih awal untuk tahun ajaran berikutnya. Anda bebas mengatur Tahun Ajaran PSB di sini tanpa mengubah Tahun Ajaran Aktif pondok.
                             </p>
                         </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label className="block text-xs font-bold text-gray-500 mb-1">Target Jenjang</label>
+                                <select value={localConfig.targetJenjangId || 0} onChange={e => setLocalConfig({...localConfig, targetJenjangId: parseInt(e.target.value)})} className="w-full border rounded p-2 text-sm">
+                                    <option value={0}>-- Pilih Jenjang --</option>
+                                    {settings.jenjang.map(j => <option key={j.id} value={j.id}>{j.nama}</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-gray-500 mb-1">Gelombang Pendaftaran</label>
+                                <select
+                                    value={parsePsbGelombangNumber(localConfig.activeGelombang, 1)}
+                                    onChange={e => setLocalConfig({...localConfig, activeGelombang: parsePsbGelombangNumber(e.target.value, 1)})}
+                                    className="w-full border rounded p-2 text-sm font-semibold text-teal-900 bg-white"
+                                >
+                                    {[1, 2, 3, 4, 5].map(w => (
+                                        <option key={w} value={w}>Gelombang {w}</option>
+                                    ))}
+                                    {parsePsbGelombangNumber(localConfig.activeGelombang, 1) > 5 && (
+                                        <option value={parsePsbGelombangNumber(localConfig.activeGelombang, 1)}>
+                                            Gelombang {parsePsbGelombangNumber(localConfig.activeGelombang, 1)}
+                                        </option>
+                                    )}
+                                </select>
+                            </div>
+                        </div>
                         <div>
-                            <label className="block text-xs font-bold text-gray-500 mb-1">Target Jenjang</label>
-                            <select value={localConfig.targetJenjangId || 0} onChange={e => setLocalConfig({...localConfig, targetJenjangId: parseInt(e.target.value)})} className="w-full border rounded p-2 text-sm">
-                                <option value={0}>-- Pilih Jenjang --</option>
-                                {settings.jenjang.map(j => <option key={j.id} value={j.id}>{j.nama}</option>)}
-                            </select>
+                            <label className="block text-xs font-bold text-gray-500 mb-1">Biaya Pendaftaran Template (Rp, Opsional)</label>
+                            <input
+                                type="number"
+                                min={0}
+                                step={1000}
+                                value={biayaPendaftaranInput}
+                                onChange={e => setBiayaPendaftaranInput(e.target.value)}
+                                placeholder="Kosongkan untuk mengikuti biaya default global"
+                                className="w-full border rounded p-2 text-sm bg-white"
+                            />
+                            <p className="text-[11px] text-gray-500 mt-1">
+                                Biarkan kosong jika biaya pendaftaran sama dengan pengaturan umum / antar gelombang.
+                            </p>
+                            {!activeTemplateId && biayaPendaftaranInput.trim() !== '' && (
+                                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1.5">
+                                    Klik <strong>Simpan Template</strong> agar biaya khusus ini tersimpan pada formulir baru.
+                                </p>
+                            )}
                         </div>
                          <div>
                             <label className="block text-xs font-bold text-gray-500 mb-1">Gaya Desain</label>
@@ -2744,7 +2865,15 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                                         if (usesDualKeyProvider(pid)) {
                                                             const pub = cloudPublicKey.trim() || generatePsbPublicKey();
                                                             if (!cloudPublicKey.trim()) setCloudPublicKey(pub);
-                                                            if (!cloudAdminKey.trim() || cloudAdminKey.trim() === pub) setCloudAdminKey(generatePsbAdminKey(pub));
+                                                            const currentAdm = cloudAdminKey.trim();
+                                                            if (!currentAdm || currentAdm === pub) {
+                                                                if (googleScriptUrl.trim()) {
+                                                                    setCloudAdminKey('');
+                                                                    showToast('URL server sudah terisi — masukkan ADMIN_KEY yang sama dengan server atau buat kunci baru secara manual.', 'info');
+                                                                } else {
+                                                                    setCloudAdminKey(generatePsbAdminKey(pub));
+                                                                }
+                                                            }
                                                         }
                                                         setCloudTestResult(null);
                                                     }}
@@ -3099,6 +3228,9 @@ ${modalHtml}${submitScript}${deadlineCheckScript}</body></html>`;
                                      >
                                          <span className="truncate">{t.name}</span>
                                          <span className="flex items-center gap-1.5 shrink-0">
+                                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-bold">
+                                                 Gel. {parsePsbGelombangNumber(t.gelombang, 1)}
+                                             </span>
                                              {t.registrationDeadline ? (
                                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 font-medium">
                                                      s/d {formatPsbDeadlineLabel(t.registrationDeadline, t.registrationDeadlineTime)}

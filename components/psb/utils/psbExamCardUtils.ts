@@ -201,9 +201,9 @@ export const formatIndonesianDateSafe = (
     const raw = (dateValue || '').trim();
     if (!raw) return '-';
 
-    const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    const parsed = isoMatch
-        ? new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]))
+    const dateOnlyMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const parsed = dateOnlyMatch
+        ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
         : new Date(raw);
 
     if (Number.isNaN(parsed.getTime())) return raw;

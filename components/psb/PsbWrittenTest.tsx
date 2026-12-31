@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Pendaftar,
     PendaftarStatus,
@@ -42,6 +42,11 @@ import {
     FormattedQuestionText,
     sanitizeQuestionImageUrl,
 } from './utils/psbQuestionFormat';
+import {
+    matchesPsbTahunAjaran,
+    parsePsbGelombangNumber,
+    resolvePendaftarGelombang,
+} from './utils/psbUtils';
 
 interface PsbWrittenTestProps {
     pendaftarList: Pendaftar[];
@@ -66,7 +71,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
     currentYear,
     onSaveConfig,
 }) => {
-    const { showToast, currentUser } = useAppContext();
+    const { showToast, showConfirmation, currentUser } = useAppContext();
     const [subTab, setSubTab] = useState<'rekap' | 'designer' | 'wa_sender'>('rekap');
     const [isSyncing, setIsSyncing] = useState(false);
 
@@ -96,11 +101,63 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
     const [activeTemplateId, setActiveTemplateId] = useState<string>(
         writtenConfig.activeTestId || writtenConfig.templates[0]?.id || ''
     );
+    const writtenConfigRef = useRef<PsbWrittenTestConfig>(writtenConfig);
+    writtenConfigRef.current = writtenConfig;
+
+    useEffect(() => {
+        if (writtenConfig.templates.length === 0) return;
+        if (!activeTemplateId || !writtenConfig.templates.some((t) => t.id === activeTemplateId)) {
+            setActiveTemplateId(writtenConfig.activeTestId || writtenConfig.templates[0].id);
+        }
+    }, [writtenConfig.templates, writtenConfig.activeTestId, activeTemplateId]);
     const [filterTestId, setFilterTestId] = useState<string>('all');
+    const [filterGelombang, setFilterGelombang] = useState<string>('all');
     const [filterGrading, setFilterGrading] = useState<'all' | 'menunggu_koreksi' | 'selesai'>('all');
     const [filterPass, setFilterPass] = useState<'all' | 'lulus' | 'tidak_lulus' | 'belum'>('all');
     const [searchQuery, setSearchQuery] = useState('');
     const [kkmInput, setKkmInput] = useState<number>(writtenConfig.passingScoreDefault ?? 70);
+
+    const yearPendaftarList = useMemo(
+        () => pendaftarList.filter((p) => matchesPsbTahunAjaran(p, currentYear, currentYear)),
+        [pendaftarList, currentYear]
+    );
+
+    const yearSubmissions = useMemo(
+        () =>
+            writtenConfig.submissions.filter(
+                (sub) =>
+                    !currentYear ||
+                    !sub.tahunAjaran ||
+                    matchesPsbTahunAjaran({ tahunAjaran: sub.tahunAjaran }, currentYear, currentYear)
+            ),
+        [writtenConfig.submissions, currentYear]
+    );
+
+    const gelombangOptions = useMemo(() => {
+        const set = new Set<number>([1, 2]);
+        if (config.activeGelombang) {
+            set.add(parsePsbGelombangNumber(config.activeGelombang, 1));
+        }
+        (config.templates || []).forEach((t) => {
+            if (t.gelombang) set.add(parsePsbGelombangNumber(t.gelombang, 1));
+        });
+        (writtenConfig.templates || []).forEach((t) => {
+            if (t.gelombang) set.add(parsePsbGelombangNumber(t.gelombang, 1));
+        });
+        yearPendaftarList.forEach((p) => {
+            set.add(resolvePendaftarGelombang(p, config.activeGelombang || 1));
+        });
+        return Array.from(set).sort((a, b) => a - b);
+    }, [config.activeGelombang, config.templates, writtenConfig.templates, yearPendaftarList]);
+
+    useEffect(() => {
+        if (filterTestId === 'all') {
+            setKkmInput(writtenConfig.passingScoreDefault ?? 70);
+        } else {
+            const tpl = writtenConfig.templates.find((t) => t.id === filterTestId);
+            setKkmInput(tpl?.passingScore ?? writtenConfig.passingScoreDefault ?? 70);
+        }
+    }, [filterTestId, writtenConfig.passingScoreDefault, writtenConfig.templates]);
 
     // Modals
     const [gradingSub, setGradingSub] = useState<PsbWrittenTestSubmission | null>(null);
@@ -133,31 +190,44 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
     const [isApplying, setIsApplying] = useState(false);
     const [printSubs, setPrintSubs] = useState<PsbWrittenTestSubmission[] | null>(null);
 
+    useEffect(() => {
+        setSelectedSubIds([]);
+    }, [filterTestId, filterGelombang, filterGrading, filterPass, searchQuery, currentYear]);
+
     const providerMeta = getPsbCloudProviderMeta(config.backendProvider);
     const cloudEndpoint = (config.googleScriptUrl || '').trim();
 
     const saveWrittenConfig = async (next: PsbWrittenTestConfig) => {
-        await onSaveConfig({ ...config, writtenTestConfig: next });
+        const prev = writtenConfigRef.current;
+        writtenConfigRef.current = next;
+        try {
+            await onSaveConfig({ ...config, writtenTestConfig: next });
+        } catch (err) {
+            writtenConfigRef.current = prev;
+            throw err;
+        }
     };
 
     const handleSaveTemplates = async (templates: PsbWrittenTestTemplate[], activeId: string) => {
-        setActiveTemplateId(activeId);
+        const latest = writtenConfigRef.current;
         await saveWrittenConfig({
-            ...writtenConfig,
+            ...latest,
             activeTestId: activeId,
             templates,
         });
+        setActiveTemplateId(activeId);
     };
 
     const handleSaveWaSettings = async (nextWaSettings: PsbWrittenTestWaSettings) => {
+        const latest = writtenConfigRef.current;
         await saveWrittenConfig({
-            ...writtenConfig,
+            ...latest,
             waSettings: nextWaSettings,
         });
     };
 
     const getTemplateForSubmission = (sub: PsbWrittenTestSubmission): PsbWrittenTestTemplate | undefined =>
-        writtenConfig.templates.find((t) => t.id === sub.testId) || writtenConfig.templates[0];
+        writtenConfig.templates.find((t) => t.id === sub.testId);
 
     const getPassingScore = (sub: PsbWrittenTestSubmission): number => {
         const tpl = getTemplateForSubmission(sub);
@@ -167,28 +237,43 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
     const handleApplyKkm = async () => {
         const kkm = Math.max(0, Math.min(100, Number(kkmInput) || 0));
         setKkmInput(kkm);
-        const updatedSubs = writtenConfig.submissions.map((sub) => {
+        const latest = writtenConfigRef.current;
+        const updatedSubs = latest.submissions.map((sub) => {
+            if (
+                currentYear &&
+                sub.tahunAjaran &&
+                !matchesPsbTahunAjaran({ tahunAjaran: sub.tahunAjaran }, currentYear, currentYear)
+            ) {
+                return sub;
+            }
             if (filterTestId !== 'all' && sub.testId !== filterTestId) {
                 return sub;
             }
             if (sub.gradingStatus === 'menunggu_koreksi') {
                 return { ...sub, passStatus: 'belum' as const };
             }
+            const nextPass = sub.finalScore >= kkm ? ('lulus' as const) : ('tidak_lulus' as const);
+            const changedAppliedPass = Boolean(sub.appliedToPendaftarAt) && sub.passStatus !== nextPass;
             return {
                 ...sub,
-                passStatus: sub.finalScore >= kkm ? ('lulus' as const) : ('tidak_lulus' as const),
+                passStatus: nextPass,
+                ...(changedAppliedPass ? { needsReapply: true } : {}),
             };
         });
-        const updatedTemplates = writtenConfig.templates.map((t) =>
+        const updatedTemplates = latest.templates.map((t) =>
             filterTestId === 'all' || t.id === filterTestId ? { ...t, passingScore: kkm } : t
         );
-        await saveWrittenConfig({
-            ...writtenConfig,
-            passingScoreDefault: kkm,
-            templates: updatedTemplates,
-            submissions: updatedSubs,
-        });
-        showToast(`Nilai minimal (KKM) diatur ke ${kkm} dan status kelulusan diperbarui.`, 'success');
+        try {
+            await saveWrittenConfig({
+                ...latest,
+                ...(filterTestId === 'all' ? { passingScoreDefault: kkm } : {}),
+                templates: updatedTemplates,
+                submissions: updatedSubs,
+            });
+            showToast(`Nilai minimal (KKM) diatur ke ${kkm} dan status kelulusan diperbarui.`, 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan pengaturan KKM.', 'error');
+        }
     };
 
     const ingestIncomingRows = async (rows: Record<string, any>[], source: 'cloud' | 'wa_import') => {
@@ -199,6 +284,9 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
 
         let added = 0;
         let updated = 0;
+        let missingYearTemplateCount = 0;
+        const missingYearTemplateYears = new Set<string>();
+        let missingYearCurrentCount = 0;
         for (const row of rows) {
             if (!row || typeof row !== 'object') continue;
             const subId = deriveWrittenTestSubmissionId(row);
@@ -208,7 +296,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                 ? parsedMainAnswers
                 : parseWrittenTestAnswers(row.answersJson);
             const testId = String(row.testId || writtenConfig.templates[0]?.id || 'test');
-            const template = writtenConfig.templates.find((t) => t.id === testId) || writtenConfig.templates[0];
+            const template = writtenConfig.templates.find((t) => t.id === testId);
             const passingScore = template?.passingScore ?? writtenConfig.passingScoreDefault ?? 70;
             const preservedEssayScores = prev?.essayScores || {};
             const grade = gradeWrittenTestSubmission(
@@ -219,11 +307,34 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                 prev?.manualOverrideScore
             );
 
+            const rawRowYear = String(row.tahunAjaran || row.tahunAjaranAktif || '').trim();
+            if (!rawRowYear && !prev?.tahunAjaran) {
+                if (template?.tahunAjaranAktif) {
+                    missingYearTemplateCount++;
+                    missingYearTemplateYears.add(template.tahunAjaranAktif);
+                } else {
+                    missingYearCurrentCount++;
+                }
+            }
+            const resolvedSubYear = rawRowYear || prev?.tahunAjaran || template?.tahunAjaranAktif || currentYear;
+            const scoreUnchanged = prev !== undefined && prev.finalScore === grade.finalScore;
+            const resolvedPassStatus =
+                prev &&
+                prev.gradingStatus === 'selesai' &&
+                grade.gradingStatus === 'selesai' &&
+                scoreUnchanged &&
+                prev.passStatus !== 'belum'
+                    ? prev.passStatus
+                    : grade.passStatus;
+            const changedAppliedResult = Boolean(
+                prev?.appliedToPendaftarAt &&
+                (prev.finalScore !== grade.finalScore || prev.passStatus !== resolvedPassStatus)
+            );
             const baseSub: PsbWrittenTestSubmission = {
                 id: subId,
                 testId,
                 testName: String(row.testName || template?.name || 'Tes Tertulis PSB'),
-                tahunAjaran: String(row.tahunAjaran || row.tahunAjaranAktif || currentYear),
+                tahunAjaran: String(resolvedSubYear),
                 submittedAt: String(row.submittedAt || row.tanggalDaftar || row.Timestamp || new Date().toISOString()),
                 source: prev?.source || source,
                 nomorRegistrasi: String(row.nomorRegistrasi || '').trim(),
@@ -240,9 +351,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                 totalMax: grade.totalMax,
                 finalScore: grade.finalScore,
                 gradingStatus: grade.gradingStatus,
-                passStatus: prev?.passStatus && prev.gradingStatus === 'selesai' && grade.gradingStatus === 'selesai'
-                    ? prev.passStatus
-                    : grade.passStatus,
+                passStatus: resolvedPassStatus,
                 manualOverrideScore: prev?.manualOverrideScore,
                 catatanPenguji: prev?.catatanPenguji || '',
                 submitReason: (['manual', 'timeout', 'schedule_end', 'tab_leave', 'page_close'] as const).includes(row.submitReason)
@@ -253,9 +362,10 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                     : prev?.leaveWarningCount,
                 appliedToPendaftarAt: prev?.appliedToPendaftarAt,
                 appliedPendaftarId: prev?.appliedPendaftarId,
+                needsReapply: changedAppliedResult ? true : prev?.needsReapply,
             };
 
-            const matched = matchWrittenTestToPendaftar(baseSub, pendaftarList, currentYear);
+            const matched = matchWrittenTestToPendaftar(baseSub, yearPendaftarList, currentYear);
             baseSub.matchedPendaftarId = prev?.matchedPendaftarId || matched.pendaftar?.id;
 
             if (prev) updated++;
@@ -266,10 +376,23 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
         const nextSubs = Array.from(existingMap.values()).sort((a, b) =>
             String(b.submittedAt).localeCompare(String(a.submittedAt))
         );
+        const latestAfter = writtenConfigRef.current;
         await saveWrittenConfig({
-            ...writtenConfig,
+            ...latestAfter,
             submissions: nextSubs,
         });
+        const fallbackNotes: string[] = [];
+        if (missingYearTemplateCount > 0) {
+            fallbackNotes.push(
+                `${missingYearTemplateCount} data memakai tahun template (${Array.from(missingYearTemplateYears).join(', ')})`
+            );
+        }
+        if (missingYearCurrentCount > 0) {
+            fallbackNotes.push(`${missingYearCurrentCount} data memakai tahun aktif (${currentYear})`);
+        }
+        if (fallbackNotes.length > 0) {
+            showToast(`Data tes tanpa tahun ajaran: ${fallbackNotes.join('; ')}. Periksa kesesuaian tahun.`, 'info');
+        }
         return { added, updated };
     };
 
@@ -326,10 +449,14 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
             showToast('Format cadangan tidak valid. Pastikan memuat PSB_TEST_START ... PSB_TEST_END.', 'error');
             return;
         }
-        const { added, updated } = await ingestIncomingRows([parsed], 'wa_import');
-        setImportText('');
-        setIsImportModalOpen(false);
-        showToast(`Import selesai: ${added} baru, ${updated} diperbarui.`, 'success');
+        try {
+            const { added, updated } = await ingestIncomingRows([parsed], 'wa_import');
+            setImportText('');
+            setIsImportModalOpen(false);
+            showToast(`Import selesai: ${added} baru, ${updated} diperbarui.`, 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal mengimpor jawaban Tes Tertulis.', 'error');
+        }
     };
 
     const handleOpenGrading = (sub: PsbWrittenTestSubmission) => {
@@ -368,7 +495,18 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
             overrideVal
         );
 
-        const nextSubs = writtenConfig.submissions.map((s) =>
+        const hadAppliedChange = Boolean(
+            gradingSub.appliedToPendaftarAt &&
+            (
+                gradingSub.finalScore !== grade.finalScore ||
+                gradingSub.passStatus !== grade.passStatus ||
+                (gradingSub.catatanPenguji || '') !== gradingNote ||
+                gradingSub.manualOverrideScore !== overrideVal
+            )
+        );
+
+        const latestBeforeGrade = writtenConfigRef.current;
+        const nextSubs = latestBeforeGrade.submissions.map((s) =>
             s.id === gradingSub.id
                 ? {
                       ...s,
@@ -384,30 +522,72 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                       finalScore: grade.finalScore,
                       gradingStatus: grade.gradingStatus,
                       passStatus: grade.passStatus,
+                      ...(hadAppliedChange ? { needsReapply: true } : {}),
                   }
                 : s
         );
 
-        await saveWrittenConfig({ ...writtenConfig, submissions: nextSubs });
-        setGradingSub(null);
-        showToast('Koreksi & nilai peserta berhasil disimpan.', 'success');
+        try {
+            await saveWrittenConfig({ ...latestBeforeGrade, submissions: nextSubs });
+            setGradingSub(null);
+            showToast(
+                hadAppliedChange
+                    ? 'Koreksi disimpan. Klik "Terapkan Ulang" untuk memperbarui nilai di Data Pendaftar.'
+                    : 'Koreksi & nilai peserta berhasil disimpan.',
+                hadAppliedChange ? 'info' : 'success'
+            );
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan koreksi nilai peserta.', 'error');
+        }
     };
 
     const handleTogglePassStatus = async (sub: PsbWrittenTestSubmission, nextStatus: 'lulus' | 'tidak_lulus') => {
-        const nextSubs = writtenConfig.submissions.map((s) =>
-            s.id === sub.id ? { ...s, passStatus: nextStatus } : s
+        const latest = writtenConfigRef.current;
+        const changedApplied = Boolean(sub.appliedToPendaftarAt) && sub.passStatus !== nextStatus;
+        const nextSubs = latest.submissions.map((s) =>
+            s.id === sub.id
+                ? { ...s, passStatus: nextStatus, ...(changedApplied ? { needsReapply: true } : {}) }
+                : s
         );
-        await saveWrittenConfig({ ...writtenConfig, submissions: nextSubs });
-        showToast(`Status ${sub.namaLengkap} diubah menjadi ${nextStatus === 'lulus' ? 'Lulus' : 'Tidak Lulus'}.`, 'success');
+        try {
+            await saveWrittenConfig({ ...latest, submissions: nextSubs });
+            showToast(
+                changedApplied
+                    ? `Status ${sub.namaLengkap} diubah menjadi ${nextStatus === 'lulus' ? 'Lulus' : 'Tidak Lulus'}. Klik "Terapkan Ulang" untuk sinkron ke Pendaftar.`
+                    : `Status ${sub.namaLengkap} diubah menjadi ${nextStatus === 'lulus' ? 'Lulus' : 'Tidak Lulus'}.`,
+                changedApplied ? 'info' : 'success'
+            );
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal mengubah status kelulusan peserta.', 'error');
+        }
     };
 
-    const handleDeleteSubmission = async (subId: string) => {
-        await saveWrittenConfig({
-            ...writtenConfig,
-            submissions: writtenConfig.submissions.filter((s) => s.id !== subId),
-        });
-        setSelectedSubIds((prev) => prev.filter((id) => id !== subId));
-        showToast('Data hasil tes dihapus.', 'success');
+    const handleDeleteSubmission = (sub: PsbWrittenTestSubmission) => {
+        const executeDelete = async () => {
+            try {
+                const latest = writtenConfigRef.current;
+                await saveWrittenConfig({
+                    ...latest,
+                    submissions: latest.submissions.filter((s) => s.id !== sub.id),
+                });
+                setSelectedSubIds((prev) => prev.filter((id) => id !== sub.id));
+                showToast('Data hasil tes dihapus.', 'success');
+            } catch (err: any) {
+                showToast(err?.message || 'Gagal menghapus data hasil tes.', 'error');
+            }
+        };
+        if (showConfirmation) {
+            showConfirmation(
+                'Hapus Hasil Tes Tertulis?',
+                `Hasil tes milik "${sub.namaLengkap}" (${sub.testName}) akan dihapus permanen. Lanjutkan?`,
+                () => {
+                    void executeDelete();
+                },
+                { confirmText: 'Ya, Hapus', confirmColor: 'red' }
+            );
+            return;
+        }
+        void executeDelete();
     };
 
     const handleSaveManualEntry = async () => {
@@ -451,25 +631,30 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
             catatanPenguji: manualForm.catatan.trim(),
         };
         if (!entry.matchedPendaftarId) {
-            const m = matchWrittenTestToPendaftar(entry, pendaftarList, currentYear);
+            const m = matchWrittenTestToPendaftar(entry, yearPendaftarList, currentYear);
             entry.matchedPendaftarId = m.pendaftar?.id;
         }
-        await saveWrittenConfig({
-            ...writtenConfig,
-            submissions: [entry, ...writtenConfig.submissions],
-        });
-        setIsManualModalOpen(false);
-        setManualForm({
-            pendaftarId: '',
-            testId: writtenConfig.templates[0]?.id || '',
-            namaLengkap: '',
-            nomorRegistrasi: '',
-            tanggalLahir: '',
-            noHp: '',
-            score: '',
-            catatan: '',
-        });
-        showToast('Nilai manual berhasil ditambahkan.', 'success');
+        try {
+            const latest = writtenConfigRef.current;
+            await saveWrittenConfig({
+                ...latest,
+                submissions: [entry, ...latest.submissions],
+            });
+            setIsManualModalOpen(false);
+            setManualForm({
+                pendaftarId: '',
+                testId: writtenConfig.templates[0]?.id || '',
+                namaLengkap: '',
+                nomorRegistrasi: '',
+                tanggalLahir: '',
+                noHp: '',
+                score: '',
+                catatan: '',
+            });
+            showToast('Nilai manual berhasil ditambahkan.', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan nilai manual peserta.', 'error');
+        }
     };
 
     const handleConfirmApply = async () => {
@@ -477,19 +662,29 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
         setIsApplying(true);
         let appliedCount = 0;
         let unmatchedCount = 0;
+        let protectedAcceptedCount = 0;
         const appliedIds = new Map<string, number>();
 
         try {
+            const nowMs = Date.now();
+            const nowIso = new Date(nowMs).toISOString();
             for (const sub of applyTarget.submissions) {
-                const match =
+                const matchedCandidate =
                     (sub.matchedPendaftarId
-                        ? pendaftarList.find((p) => p.id === sub.matchedPendaftarId)
-                        : null) || matchWrittenTestToPendaftar(sub, pendaftarList, currentYear).pendaftar;
+                        ? yearPendaftarList.find((p) => p.id === sub.matchedPendaftarId)
+                        : null) || matchWrittenTestToPendaftar(sub, yearPendaftarList, currentYear).pendaftar;
 
-                if (!match) {
+                if (!matchedCandidate) {
                     unmatchedCount++;
                     continue;
                 }
+
+                const freshMatch = await db.pendaftar.get(matchedCandidate.id);
+                if (!freshMatch || freshMatch.deleted) {
+                    unmatchedCount++;
+                    continue;
+                }
+                const match = freshMatch;
 
                 const nextNilai = { ...(match.nilaiUjian || {}) };
                 if (applyTarget.scoreField !== 'none') {
@@ -507,18 +702,25 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                     nextNilai.catatanUjian = sub.catatanPenguji;
                 }
 
-                let nextStatus: PendaftarStatus = match.status;
+                let desiredStatus: PendaftarStatus = match.status;
                 if (applyTarget.updateStatus === 'auto') {
-                    if (sub.passStatus === 'lulus') nextStatus = 'Diterima';
-                    else if (sub.passStatus === 'tidak_lulus') nextStatus = 'Ditolak';
+                    if (sub.passStatus === 'lulus') desiredStatus = 'Diterima';
+                    else if (sub.passStatus === 'tidak_lulus') desiredStatus = 'Ditolak';
                 } else if (applyTarget.updateStatus !== 'keep') {
-                    nextStatus = applyTarget.updateStatus;
+                    desiredStatus = applyTarget.updateStatus;
+                }
+
+                let nextStatus: PendaftarStatus = desiredStatus;
+                if (match.status === 'Diterima' && desiredStatus !== 'Diterima') {
+                    nextStatus = 'Diterima';
+                    protectedAcceptedCount++;
                 }
 
                 await db.pendaftar.update(match.id, {
                     nilaiUjian: nextNilai,
                     status: nextStatus,
-                    lastModified: Date.now(),
+                    ...(nextStatus !== match.status ? { tanggalStatus: nowIso } : {}),
+                    lastModified: nowMs,
                 });
                 void logActivity(
                     'UPDATE',
@@ -533,22 +735,27 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
             }
 
             if (appliedIds.size > 0) {
-                const nowIso = new Date().toISOString();
-                const nextSubs = writtenConfig.submissions.map((s) =>
+                const latest = writtenConfigRef.current;
+                const nextSubs = latest.submissions.map((s) =>
                     appliedIds.has(s.id)
-                        ? { ...s, appliedToPendaftarAt: nowIso, appliedPendaftarId: appliedIds.get(s.id), matchedPendaftarId: appliedIds.get(s.id) }
+                        ? { ...s, appliedToPendaftarAt: nowIso, appliedPendaftarId: appliedIds.get(s.id), matchedPendaftarId: appliedIds.get(s.id), needsReapply: false }
                         : s
                 );
-                await saveWrittenConfig({ ...writtenConfig, submissions: nextSubs });
+                await saveWrittenConfig({ ...latest, submissions: nextSubs });
             }
 
             setApplyTarget(null);
             setSelectedSubIds([]);
-            if (unmatchedCount > 0) {
-                showToast(`${appliedCount} nilai diterapkan ke Pendaftar; ${unmatchedCount} peserta belum cocok dengan data pendaftar.`, 'info');
+            const extraNotes: string[] = [];
+            if (unmatchedCount > 0) extraNotes.push(`${unmatchedCount} peserta belum cocok dan dilewati`);
+            if (protectedAcceptedCount > 0) extraNotes.push(`${protectedAcceptedCount} status "Diterima" dipertahankan`);
+            if (extraNotes.length > 0) {
+                showToast(`${appliedCount} nilai diterapkan ke Pendaftar (${extraNotes.join('; ')}).`, 'info');
             } else {
                 showToast(`${appliedCount} hasil tes berhasil diterapkan ke Data Pendaftar.`, 'success');
             }
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menerapkan hasil tes ke Data Pendaftar.', 'error');
         } finally {
             setIsApplying(false);
         }
@@ -556,17 +763,26 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
 
     const filteredSubmissions = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
-        return writtenConfig.submissions.filter((sub) => {
+        return yearSubmissions.filter((sub) => {
             if (filterTestId !== 'all' && sub.testId !== filterTestId) return false;
             if (filterGrading !== 'all' && sub.gradingStatus !== filterGrading) return false;
             if (filterPass !== 'all' && sub.passStatus !== filterPass) return false;
+            if (filterGelombang !== 'all') {
+                const match =
+                    (sub.matchedPendaftarId
+                        ? yearPendaftarList.find((p) => p.id === sub.matchedPendaftarId)
+                        : null) || matchWrittenTestToPendaftar(sub, yearPendaftarList, currentYear).pendaftar;
+                if (!match) return false;
+                const wave = resolvePendaftarGelombang(match, config.activeGelombang || 1);
+                if (String(wave) !== filterGelombang) return false;
+            }
             if (q) {
                 const hay = `${sub.namaLengkap} ${sub.nomorRegistrasi || ''} ${sub.noHp || ''} ${sub.testName}`.toLowerCase();
                 if (!hay.includes(q)) return false;
             }
             return true;
         });
-    }, [writtenConfig.submissions, filterTestId, filterGrading, filterPass, searchQuery]);
+    }, [yearSubmissions, filterTestId, filterGelombang, filterGrading, filterPass, searchQuery, yearPendaftarList, currentYear, config.activeGelombang]);
 
     const stats = useMemo(() => {
         const total = filteredSubmissions.length;
@@ -590,7 +806,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
     };
 
     const openApplySelected = () => {
-        const chosen = writtenConfig.submissions.filter((s) => selectedSubIds.includes(s.id));
+        const chosen = filteredSubmissions.filter((s) => selectedSubIds.includes(s.id));
         if (chosen.length === 0) return;
         const tpl = getTemplateForSubmission(chosen[0]);
         setApplyTarget({
@@ -614,7 +830,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                     }`}
                 >
                     <i className="bi bi-clipboard-data-fill"></i>
-                    Rekap &amp; Penilaian ({writtenConfig.submissions.length})
+                    Rekap &amp; Penilaian ({yearSubmissions.length})
                 </button>
                 <button
                     type="button"
@@ -638,7 +854,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                     }`}
                 >
                     <i className="bi bi-whatsapp text-emerald-600"></i>
-                    Kirim Undangan WA ({pendaftarList.filter((p) => p.status !== 'Ditolak').length})
+                    Kirim Undangan WA ({yearPendaftarList.filter((p) => p.status !== 'Ditolak').length})
                 </button>
             </div>
 
@@ -652,10 +868,12 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                     onSelectTemplate={setActiveTemplateId}
                     onSaveTemplates={handleSaveTemplates}
                     showToast={showToast}
+                    showConfirmation={showConfirmation}
                 />
             ) : subTab === 'wa_sender' ? (
                 <PsbWrittenTestWaSender
-                    pendaftarList={pendaftarList}
+                    pendaftarList={yearPendaftarList}
+                    currentYear={currentYear}
                     templates={writtenConfig.templates}
                     activeTemplateId={activeTemplateId}
                     settings={settings}
@@ -679,7 +897,16 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setIsManualModalOpen(true)}
+                                onClick={() => {
+                                    setManualForm((prev) => ({
+                                        ...prev,
+                                        testId:
+                                            prev.testId && writtenConfig.templates.some((t) => t.id === prev.testId)
+                                                ? prev.testId
+                                                : activeTemplateId || writtenConfig.templates[0]?.id || '',
+                                    }));
+                                    setIsManualModalOpen(true);
+                                }}
                                 className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5"
                             >
                                 <i className="bi bi-pencil-square"></i> Input Nilai Manual
@@ -696,7 +923,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                     <button
                                         type="button"
                                         onClick={() => {
-                                            const chosen = writtenConfig.submissions.filter((s) => selectedSubIds.includes(s.id));
+                                            const chosen = filteredSubmissions.filter((s) => selectedSubIds.includes(s.id));
                                             if (chosen.length > 0) setPrintSubs(chosen);
                                         }}
                                         className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5"
@@ -776,7 +1003,20 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                         >
                             <option value="all">Semua Tes</option>
                             {writtenConfig.templates.map((t) => (
-                                <option key={t.id} value={t.id}>{t.name}</option>
+                                <option key={t.id} value={t.id}>
+                                    {t.name}{t.gelombang ? ` [Gel. ${t.gelombang}]` : ''}
+                                </option>
+                            ))}
+                        </select>
+                        <select
+                            value={filterGelombang}
+                            onChange={(e) => setFilterGelombang(e.target.value)}
+                            className="border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs bg-white"
+                            title="Filter hasil tes berdasarkan gelombang pendaftar"
+                        >
+                            <option value="all">Semua Gelombang</option>
+                            {gelombangOptions.map((w) => (
+                                <option key={w} value={String(w)}>Gelombang {w}</option>
                             ))}
                         </select>
                         <select
@@ -840,8 +1080,8 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                     {filteredSubmissions.map((sub) => {
                                         const match =
                                             (sub.matchedPendaftarId
-                                                ? pendaftarList.find((p) => p.id === sub.matchedPendaftarId)
-                                                : null) || matchWrittenTestToPendaftar(sub, pendaftarList, currentYear).pendaftar;
+                                                ? yearPendaftarList.find((p) => p.id === sub.matchedPendaftarId)
+                                                : null) || matchWrittenTestToPendaftar(sub, yearPendaftarList, currentYear).pendaftar;
 
                                         return (
                                             <tr key={sub.id} className="hover:bg-slate-50/70">
@@ -862,9 +1102,14 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                         {sub.nomorRegistrasi || 'Tanpa No. Reg'} {sub.noHp ? `• ${sub.noHp}` : ''}
                                                     </div>
                                                     {match ? (
-                                                        <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
-                                                            <i className="bi bi-link-45deg"></i> Cocok: {match.namaLengkap}
-                                                        </span>
+                                                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                                                                <i className="bi bi-link-45deg"></i> Cocok: {match.namaLengkap}
+                                                            </span>
+                                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                                                                Gel. {resolvePendaftarGelombang(match, config.activeGelombang || 1)}
+                                                            </span>
+                                                        </div>
                                                     ) : (
                                                         <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold">
                                                             Belum cocok pendaftar
@@ -962,17 +1207,27 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                                             type="button"
                                                             onClick={() => openApplySingle(sub)}
                                                             className={`px-2 py-1 rounded-lg font-bold text-[11px] border ${
-                                                                sub.appliedToPendaftarAt
-                                                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                                                    : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700'
+                                                                sub.appliedToPendaftarAt && sub.needsReapply
+                                                                    ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-400'
+                                                                    : sub.appliedToPendaftarAt
+                                                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                                      : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700'
                                                             }`}
-                                                            title="Konfirmasi terapkan nilai/status ke Data Pendaftar"
+                                                            title={
+                                                                sub.appliedToPendaftarAt && sub.needsReapply
+                                                                    ? 'Nilai berubah sejak terakhir diterapkan — klik untuk menerapkan ulang ke Data Pendaftar'
+                                                                    : 'Konfirmasi terapkan nilai/status ke Data Pendaftar'
+                                                            }
                                                         >
-                                                            {sub.appliedToPendaftarAt ? 'Diterapkan' : 'Terapkan'}
+                                                            {sub.appliedToPendaftarAt && sub.needsReapply
+                                                                ? 'Terapkan Ulang'
+                                                                : sub.appliedToPendaftarAt
+                                                                  ? 'Diterapkan'
+                                                                  : 'Terapkan'}
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            onClick={() => void handleDeleteSubmission(sub.id)}
+                                                            onClick={() => handleDeleteSubmission(sub)}
                                                             className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
                                                             title="Hapus"
                                                         >
@@ -995,9 +1250,13 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                 const tpl = getTemplateForSubmission(gradingSub);
                 const liveEssay: Record<string, number> = {};
                 Object.entries(gradingEssayScores).forEach(([k, v]) => {
-                    if (v !== '' && Number.isFinite(Number(v))) liveEssay[k] = Number(v);
+                    if (v !== '' && Number.isFinite(Number(v))) {
+                        const qObj = tpl?.questions.find((q) => q.id === k);
+                        const maxPts = qObj ? Math.max(0, Number(qObj.points) || 0) : 100;
+                        liveEssay[k] = Math.max(0, Math.min(maxPts, Number(v)));
+                    }
                 });
-                const liveOverride = gradingOverride.trim() !== '' && Number.isFinite(Number(gradingOverride)) ? Number(gradingOverride) : undefined;
+                const liveOverride = gradingOverride.trim() !== '' && Number.isFinite(Number(gradingOverride)) ? Math.max(0, Math.min(100, Number(gradingOverride))) : undefined;
                 const liveGrade = gradeWrittenTestSubmission(tpl, gradingSub.answers, liveEssay, getPassingScore(gradingSub), liveOverride);
                 return (
                     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3">
@@ -1012,10 +1271,14 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                 </button>
                             </div>
                             <div className="p-5 overflow-y-auto space-y-4 flex-1 text-xs">
-                                {(tpl?.questions || []).length === 0 ? (
+                                {!tpl ? (
+                                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                                        <strong>Template soal asli tidak ditemukan</strong> (kemungkinan telah dihapus). Anda tetap dapat mengisi <em>Override Nilai Akhir</em> dan <em>Catatan Penguji</em> secara manual di bawah.
+                                    </div>
+                                ) : tpl.questions.length === 0 ? (
                                     <p className="text-slate-500">Data manual / tidak memiliki daftar soal.</p>
                                 ) : (
-                                    (tpl?.questions || []).map((q, idx) => {
+                                    tpl.questions.map((q, idx) => {
                                         const bd = liveGrade.breakdown.find((b) => b.questionId === q.id);
                                         const ans = gradingSub.answers[q.id];
                                         const safeImg = sanitizeQuestionImageUrl(q.imageDataUrl);
@@ -1322,7 +1585,7 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                     value={manualForm.pendaftarId}
                                     onChange={(e) => {
                                         const pid = e.target.value;
-                                        const p = pendaftarList.find((item) => String(item.id) === pid);
+                                        const p = yearPendaftarList.find((item) => String(item.id) === pid);
                                         setManualForm((prev) => ({
                                             ...prev,
                                             pendaftarId: pid,
@@ -1334,9 +1597,9 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                                     }}
                                     className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white"
                                 >
-                                    <option value="">-- Pilih Pendaftar atau Isi Manual --</option>
-                                    {pendaftarList.map((p) => (
-                                        <option key={p.id} value={p.id}>{p.namaLengkap} ({p.nomorRegistrasi || 'Tanpa No. Reg'})</option>
+                                    <option value="">-- Pilih Pendaftar TA {currentYear} atau Isi Manual --</option>
+                                    {yearPendaftarList.map((p) => (
+                                        <option key={p.id} value={p.id}>{p.namaLengkap} ({p.nomorRegistrasi || 'Tanpa No. Reg'} • Gel. {resolvePendaftarGelombang(p, config.activeGelombang || 1)})</option>
                                     ))}
                                 </select>
                             </div>
@@ -1361,7 +1624,11 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                             <div>
                                 <label className="block font-bold text-slate-700 mb-1">Template Tes</label>
                                 <select value={manualForm.testId} onChange={(e) => setManualForm((p) => ({ ...p, testId: e.target.value }))} className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
-                                    {writtenConfig.templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                                    {writtenConfig.templates.map((t) => (
+                                        <option key={t.id} value={t.id}>
+                                            {t.name}{t.gelombang ? ` [Gel. ${t.gelombang}]` : ''}
+                                        </option>
+                                    ))}
                                 </select>
                             </div>
                             <div>
@@ -1411,18 +1678,26 @@ export const PsbWrittenTest: React.FC<PsbWrittenTestProps> = ({
                             </p>
                             {(() => {
                                 const pendingCount = applyTarget.submissions.filter((s) => s.gradingStatus === 'menunggu_koreksi').length;
+                                const matchedAcceptedCount = applyTarget.submissions.filter((s) => {
+                                    const m = (s.matchedPendaftarId ? yearPendaftarList.find((p) => p.id === s.matchedPendaftarId) : null)
+                                        || matchWrittenTestToPendaftar(s, yearPendaftarList, currentYear).pendaftar;
+                                    return m?.status === 'Diterima';
+                                }).length;
                                 const unmatchedCount = applyTarget.submissions.filter((s) => {
-                                    const m = (s.matchedPendaftarId ? pendaftarList.find((p) => p.id === s.matchedPendaftarId) : null)
-                                        || matchWrittenTestToPendaftar(s, pendaftarList, currentYear).pendaftar;
+                                    const m = (s.matchedPendaftarId ? yearPendaftarList.find((p) => p.id === s.matchedPendaftarId) : null)
+                                        || matchWrittenTestToPendaftar(s, yearPendaftarList, currentYear).pendaftar;
                                     return !m;
                                 }).length;
-                                return (pendingCount > 0 || unmatchedCount > 0) ? (
+                                return (pendingCount > 0 || unmatchedCount > 0 || matchedAcceptedCount > 0) ? (
                                     <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-1 text-[11px]">
                                         {pendingCount > 0 && (
                                             <div><i className="bi bi-exclamation-triangle-fill mr-1 text-amber-600"></i><strong>{pendingCount} peserta</strong> masih memiliki soal isian yang belum dikoreksi (nilai sementara hanya dari PG/Menjodohkan).</div>
                                         )}
                                         {unmatchedCount > 0 && (
-                                            <div><i className="bi bi-person-x-fill mr-1 text-rose-600"></i><strong>{unmatchedCount} peserta</strong> belum cocok dengan data pendaftar dan akan dilewati.</div>
+                                            <div><i className="bi bi-person-x-fill mr-1 text-rose-600"></i><strong>{unmatchedCount} peserta</strong> belum cocok dengan data pendaftar TA {currentYear} dan akan dilewati.</div>
+                                        )}
+                                        {matchedAcceptedCount > 0 && applyTarget.updateStatus !== 'keep' && applyTarget.updateStatus !== 'Diterima' && (
+                                            <div><i className="bi bi-shield-lock-fill mr-1 text-emerald-700"></i><strong>{matchedAcceptedCount} peserta</strong> sudah berstatus <strong>Diterima</strong>; nilainya tetap diperbarui, namun statusnya akan dipertahankan.</div>
                                         )}
                                     </div>
                                 ) : null;

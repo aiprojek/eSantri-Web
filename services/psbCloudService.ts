@@ -471,6 +471,35 @@ const isNetworkFetchError = (err: unknown): boolean => {
     ) || msg.includes('failed to fetch') || msg.includes('networkerror');
 };
 
+export const PSB_CLOUD_FETCH_TIMEOUT_MS = 30_000;
+
+const fetchWithCloudTimeout = async (
+    url: string,
+    init?: RequestInit,
+    timeoutMs: number = PSB_CLOUD_FETCH_TIMEOUT_MS
+): Promise<Response> => {
+    const canAbort = typeof AbortController !== 'undefined' && timeoutMs > 0;
+    if (!canAbort || init?.signal) {
+        return fetch(url, init);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...(init || {}), signal: controller.signal });
+    } catch (err: any) {
+        if (err?.name === 'AbortError') {
+            const timeoutErr = new Error(
+                `Permintaan ke server Cloud PSB melebihi batas waktu (${Math.round(timeoutMs / 1000)} detik). Periksa koneksi internet dan coba lagi.`
+            );
+            (timeoutErr as any).isTimeout = true;
+            throw timeoutErr;
+        }
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
 const formatGasNetworkError = (stage: 'probe' | 'post' | 'get'): Error => {
     const stageLabel =
         stage === 'probe'
@@ -532,7 +561,7 @@ export const probePsbGasVersion = async (endpointUrl: string): Promise<PsbGasPro
 
     let res: Response;
     try {
-        res = await fetch(probeUrl.toString(), { method: 'GET' });
+        res = await fetchWithCloudTimeout(probeUrl.toString(), { method: 'GET' });
     } catch (err) {
         if (isNetworkFetchError(err)) {
             throw formatGasNetworkError('probe');
@@ -630,7 +659,7 @@ export const probePsbWorkerVersion = async (endpointUrl: string): Promise<PsbWor
     const probeUrl = new URL(cleanUrl);
     probeUrl.searchParams.set('action', 'version');
 
-    const res = await fetch(probeUrl.toString(), { method: 'GET' });
+    const res = await fetchWithCloudTimeout(probeUrl.toString(), { method: 'GET' });
     if (!res.ok) {
         const errText = await res.text().catch(() => '');
         const legacyRes: PsbWorkerProbeResult = {
@@ -790,7 +819,7 @@ export const verifyPsbSupabaseAdminSession = async (
     const base = extractPsbSupabaseBaseUrl(endpointUrl);
     if (!base || !isSupabaseJwtToken(bearerToken)) return 'unsupported';
 
-    const res = await fetch(`${base}/rest/v1/rpc/psb_is_admin_session`, {
+    const res = await fetchWithCloudTimeout(`${base}/rest/v1/rpc/psb_is_admin_session`, {
         method: 'POST',
         headers: buildSupabaseHeaders(apiKey, bearerToken, { 'Content-Type': 'application/json' }),
         body: '{}',
@@ -838,7 +867,7 @@ export const signInPsbSupabaseAdmin = async (params: {
     }
     if (!email || !password) throw new Error('Email dan kata sandi Admin Supabase wajib diisi.');
 
-    const res = await fetch(`${base}/auth/v1/token?grant_type=password`, {
+    const res = await fetchWithCloudTimeout(`${base}/auth/v1/token?grant_type=password`, {
         method: 'POST',
         headers: buildSupabaseHeaders(apiKey, undefined, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ email, password }),
@@ -876,7 +905,7 @@ export const signOutPsbSupabaseAdmin = async (endpointUrl: string, apiKey?: stri
     const current = getPsbSupabaseAdminSession(base);
     if (base && apiKey && current?.accessToken) {
         try {
-            await fetch(`${base}/auth/v1/logout`, {
+            await fetchWithCloudTimeout(`${base}/auth/v1/logout`, {
                 method: 'POST',
                 headers: buildSupabaseHeaders(apiKey, current.accessToken, { 'Content-Type': 'application/json' }),
             });
@@ -907,7 +936,7 @@ export const ensureValidPsbSupabaseAdminToken = async (
     }
 
     try {
-        const res = await fetch(`${base}/auth/v1/token?grant_type=refresh_token`, {
+        const res = await fetchWithCloudTimeout(`${base}/auth/v1/token?grant_type=refresh_token`, {
             method: 'POST',
             headers: buildSupabaseHeaders(apiKey, undefined, { 'Content-Type': 'application/json' }),
             body: JSON.stringify({ refresh_token: session.refreshToken }),
@@ -944,7 +973,7 @@ export const probePsbSupabaseSchema = async (
     const cached = psbSupabaseProbeCache.get(base);
     if (cached) return cached;
 
-    const res = await fetch(`${base}/rest/v1/rpc/psb_schema_version`, {
+    const res = await fetchWithCloudTimeout(`${base}/rest/v1/rpc/psb_schema_version`, {
         method: 'POST',
         headers: buildSupabaseHeaders(apiKey, bearerToken, { 'Content-Type': 'application/json' }),
         body: '{}',
@@ -1066,7 +1095,7 @@ export const fetchPsbFromCloudWithMeta = async (
         }
 
         const sep = baseUrl.includes('?') ? '&' : '?';
-        const res = await fetch(`${baseUrl}${sep}select=*&order=created_at.asc`, {
+        const res = await fetchWithCloudTimeout(`${baseUrl}${sep}select=*&order=created_at.asc`, {
             method: 'GET',
             headers: buildSupabaseHeaders(apiKey, sessionJwt || undefined),
         });
@@ -1107,7 +1136,7 @@ export const fetchPsbFromCloudWithMeta = async (
 
             let response: Response;
             try {
-                response = await fetch(baseUrl, {
+                response = await fetchWithCloudTimeout(baseUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                     body: JSON.stringify({
@@ -1180,7 +1209,7 @@ export const fetchPsbFromCloudWithMeta = async (
         // Jalur fallback GET untuk script GAS versi lama (JANGAN kirim POST list ke script lama)
         let response: Response;
         try {
-            response = await fetch(baseUrl, { method: 'GET' });
+            response = await fetchWithCloudTimeout(baseUrl, { method: 'GET' });
         } catch (err) {
             if (isNetworkFetchError(err)) {
                 throw formatGasNetworkError('get');
@@ -1211,7 +1240,7 @@ export const fetchPsbFromCloudWithMeta = async (
             if (legacyKey) {
                 subUrl.searchParams.set('apiKey', legacyKey);
             }
-            const subRes = await fetch(subUrl.toString(), { method: 'GET' });
+            const subRes = await fetchWithCloudTimeout(subUrl.toString(), { method: 'GET' });
             if (subRes.ok) {
                 const subText = await subRes.text();
                 try {
@@ -1265,7 +1294,7 @@ export const fetchPsbFromCloudWithMeta = async (
         if (params.includeDiagnostics) {
             const diagUrl = new URL(baseUrl);
             diagUrl.searchParams.set('action', 'diagnose');
-            const diagRes = await fetch(diagUrl.toString(), {
+            const diagRes = await fetchWithCloudTimeout(diagUrl.toString(), {
                 method: 'POST',
                 headers: buildWorkerAdminHeaders(adminKey, 'application/json'),
                 body: JSON.stringify({ action: 'diagnose' }),
@@ -1299,7 +1328,7 @@ export const fetchPsbFromCloudWithMeta = async (
             if (cursor) {
                 pageUrl.searchParams.set('cursor', cursor);
             }
-            const response = await fetch(pageUrl.toString(), {
+            const response = await fetchWithCloudTimeout(pageUrl.toString(), {
                 method: 'GET',
                 headers: buildWorkerAdminHeaders(adminKey),
             });
@@ -1351,7 +1380,7 @@ export const fetchPsbFromCloudWithMeta = async (
 
     // Fallback untuk Worker Cloudflare versi lama (sebelum hardening v1)
     const legacyKey = (params.apiKey || params.adminKey || '').trim();
-    const response = await fetch(baseUrl, { method: 'GET', headers: buildWorkerHeaders(legacyKey) });
+    const response = await fetchWithCloudTimeout(baseUrl, { method: 'GET', headers: buildWorkerHeaders(legacyKey) });
     if (!response.ok) {
         throw new Error(`Gagal menghubungi ${meta.name} versi lama (HTTP ${response.status}).`);
     }
@@ -1504,6 +1533,7 @@ export const buildPsbStandaloneCloudHelperJs = (options: {
     supabaseBucket?: string;
     tahunAjaranAktif?: string;
     jenjangId?: number;
+    gelombang?: number;
     sheetName: string;
     fieldLabelMapJson: string;
     e2eePublicKey?: string;
@@ -1512,14 +1542,22 @@ export const buildPsbStandaloneCloudHelperJs = (options: {
     recordType?: string;
 }): string => {
     const providerLiteral = JSON.stringify(options.provider || 'gas');
+    const rawSupabaseKey = options.provider === 'supabase' ? (options.apiKey || '').trim() : '';
+    if (options.provider === 'supabase' && isSupabaseSecretKey(rawSupabaseKey)) {
+        throw new Error('Dilarang menyematkan sb_secret_ key ke dalam file HTML publik! Gunakan Supabase Anon / Publishable Key.');
+    }
     const embeddedClientKey =
         options.provider === 'supabase'
-            ? (options.apiKey || '').trim()
+            ? rawSupabaseKey
             : (options.publicKey || options.apiKey || '').trim();
     const apiKeyBytesJson = JSON.stringify(obfuscateSecretToCodeArray(embeddedClientKey));
     const bucketLiteral = JSON.stringify((options.supabaseBucket || 'psb-berkas').trim() || 'psb-berkas');
     const taLiteral = JSON.stringify(options.tahunAjaranAktif || '');
     const jenjangLiteral = JSON.stringify(options.jenjangId ? String(options.jenjangId) : '');
+    const gelombangNum =
+        typeof options.gelombang === 'number' && Number.isFinite(options.gelombang) && options.gelombang >= 1
+            ? Math.floor(options.gelombang)
+            : 1;
     const sheetLiteral = JSON.stringify(options.sheetName || 'Pendaftar Baru');
     const e2eeSnippet =
         options.e2eePublicKey && options.e2eeKeyId
@@ -1538,6 +1576,7 @@ const PSB_CLOUD_PROVIDER = ${providerLiteral};
 const PSB_SUPABASE_BUCKET = ${bucketLiteral};
 const PSB_TAHUN_AJARAN = ${taLiteral};
 const PSB_JENJANG_ID = ${jenjangLiteral};
+const PSB_GELOMBANG = ${gelombangNum};
 const PSB_SHEET_NAME = ${sheetLiteral};
 const PSB_RECORD_TYPE = ${JSON.stringify(options.recordType || '')};
 
@@ -1928,6 +1967,7 @@ async function collectPsbFormPayload(form, statusCallback){
     data.tanggalDaftar = new Date().toISOString();
     data.jenjangId = PSB_JENJANG_ID;
     data.tahunAjaranAktif = PSB_TAHUN_AJARAN;
+    if(!data.gelombang) data.gelombang = PSB_GELOMBANG;
     data.sheetName = PSB_SHEET_NAME;
     if(PSB_RECORD_TYPE) data.recordType = PSB_RECORD_TYPE;
 
@@ -1938,7 +1978,7 @@ async function buildEncryptedPsbWirePayload(rawData, attachmentKeys) {
     if (typeof window.__esantriEncryptHybrid !== 'function') {
         return rawData;
     }
-    const metaKeys = ['nomorRegistrasi', 'tanggalDaftar', 'jenjangId', 'tahunAjaranAktif', 'sheetName', 'status', '_hp', 'website_hp', 'recordType', 'testId'];
+    const metaKeys = ['nomorRegistrasi', 'tanggalDaftar', 'jenjangId', 'tahunAjaranAktif', 'gelombang', 'sheetName', 'status', '_hp', 'website_hp', 'recordType', 'testId'];
     const wirePayload = {};
     const sensitiveBio = {};
     const attSet = {};

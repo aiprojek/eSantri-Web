@@ -136,8 +136,30 @@ export const PsbGasConfigModal: React.FC<PsbGasConfigModalProps> = ({
         }
     };
 
-    const handleCopyScript = () => {
-        navigator.clipboard.writeText(setupScriptCode.trim());
+    const handleCopyScript = async () => {
+        const text = setupScriptCode.trim();
+        let copied = false;
+        try {
+            await navigator.clipboard.writeText(text);
+            copied = true;
+        } catch {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.select();
+                copied = document.execCommand('copy');
+                ta.remove();
+            } catch {
+                copied = false;
+            }
+        }
+        if (!copied) {
+            showToast('Gagal menyalin kode otomatis. Silakan blok teks lalu salin manual (Ctrl+C).', 'error');
+            return;
+        }
         setCopiedScript(true);
         showToast(
             backendProvider === 'gas'

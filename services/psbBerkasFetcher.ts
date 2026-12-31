@@ -13,6 +13,7 @@ import {
 export const PSB_BERKAS_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 export const PSB_BERKAS_DEFAULT_CONCURRENCY = 3;
 export const PSB_BERKAS_MAX_ATTEMPTS = 3;
+export const PSB_BERKAS_FETCH_TIMEOUT_MS = 30000;
 
 export const PSB_BERKAS_ALLOWED_MIMES = new Set<string>([
     'application/pdf',
@@ -58,6 +59,7 @@ export interface PsbBerkasFetcherConfig {
     supabaseAdminJwt?: string;
     maxAttempts?: number;
     baseBackoffMs?: number;
+    timeoutMs?: number;
     fetchImpl?: typeof fetch;
     firebaseAdapter?: {
         getBlobFromRef: (fileRef: string) => Promise<{ bytes: Uint8Array; mime?: string; name?: string }>;
@@ -413,6 +415,30 @@ function makeBlobFromBytes(bytes: Uint8Array, mime: string): Blob {
     return new Blob([copy], { type: mime });
 }
 
+async function fetchWithTimeout(
+    fetchImpl: typeof fetch,
+    url: string,
+    init: RequestInit,
+    timeoutMs?: number
+): Promise<Response> {
+    const resolvedTimeout = Math.max(1000, timeoutMs ?? PSB_BERKAS_FETCH_TIMEOUT_MS);
+    if (typeof AbortController === 'undefined') {
+        return fetchImpl(url, init);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), resolvedTimeout);
+    try {
+        return await fetchImpl(url, { ...init, signal: controller.signal });
+    } catch (err: any) {
+        if (err?.name === 'AbortError' || controller.signal.aborted) {
+            throw new Error(`Waktu koneksi ke server berkas habis setelah ${Math.round(resolvedTimeout / 1000)} detik.`);
+        }
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 function inferNameFromRef(fileRef: string, mime: string, providedName?: string): string {
     const cleanProvided = String(providedName || '').trim();
     if (cleanProvided) return cleanProvided;
@@ -449,7 +475,7 @@ async function fetchViaGas(
     }
 
     const driveId = extractDriveFileId(fileRef);
-    const response = await fetchImpl(endpointUrl, {
+    const response = await fetchWithTimeout(fetchImpl, endpointUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -458,7 +484,7 @@ async function fetchViaGas(
             fileId: driveId || fileRef,
             fileUrl: fileRef,
         }),
-    });
+    }, config.timeoutMs);
 
     if (!response.ok) {
         if (response.status >= 400 && response.status < 500 && response.status !== 429) {
@@ -555,7 +581,7 @@ async function fetchViaFirebase(
                 // Fallback ke getDownloadURL + fetch bila getBlob gagal karena CORS/lingkungan
                 try {
                     const dlUrl = isSafeHttpUrl(fileRef) ? fileRef : await getDownloadURL(targetRef);
-                    const httpRes = await fetchImpl(dlUrl, { method: 'GET' });
+                    const httpRes = await fetchWithTimeout(fetchImpl, dlUrl, { method: 'GET' }, config.timeoutMs);
                     if (!httpRes.ok) {
                         if (httpRes.status === 403 || httpRes.status === 404) {
                             throw new PermanentBerkasFetchError(
@@ -583,7 +609,7 @@ async function fetchViaFirebase(
                     'FIREBASE_NOT_READY'
                 );
             }
-            const httpRes = await fetchImpl(fileRef, { method: 'GET' });
+            const httpRes = await fetchWithTimeout(fetchImpl, fileRef, { method: 'GET' }, config.timeoutMs);
             if (!httpRes.ok) {
                 if (httpRes.status >= 400 && httpRes.status < 500 && httpRes.status !== 429) {
                     throw new PermanentBerkasFetchError(
@@ -692,10 +718,10 @@ async function fetchViaCloudflareWorker(
         );
     }
 
-    const response = await fetchImpl(target.fetchUrl, {
+    const response = await fetchWithTimeout(fetchImpl, target.fetchUrl, {
         method: 'GET',
         headers: buildWorkerAdminHeaders(authKey),
-    });
+    }, config.timeoutMs);
     if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
             throw new PermanentBerkasFetchError(
@@ -809,10 +835,10 @@ async function fetchViaSupabase(
 
     const adminJwt = await resolveValidSupabaseAdminJwt(target.origin, creds.apiKey, config);
     const authUrl = `${target.origin}/storage/v1/object/authenticated/${encodeURIComponent(target.bucket)}/${encodeStorageObjectPath(target.objectPath)}`;
-    const response = await fetchImpl(authUrl, {
+    const response = await fetchWithTimeout(fetchImpl, authUrl, {
         method: 'GET',
         headers: buildSupabaseHeaders(creds.apiKey, adminJwt),
-    });
+    }, config.timeoutMs);
 
     if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -923,7 +949,7 @@ async function deleteViaGas(
     }
 
     const driveId = extractDriveFileId(fileRef);
-    const response = await fetchImpl(endpointUrl, {
+    const response = await fetchWithTimeout(fetchImpl, endpointUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -932,7 +958,7 @@ async function deleteViaGas(
             fileId: driveId || fileRef,
             fileUrl: fileRef,
         }),
-    });
+    }, config.timeoutMs);
 
     if (!response.ok) {
         if (response.status >= 400 && response.status < 500 && response.status !== 429) {
@@ -1027,7 +1053,7 @@ async function deleteViaCloudflareWorker(
         );
     }
 
-    const response = await fetchImpl(target.deleteUrl, {
+    const response = await fetchWithTimeout(fetchImpl, target.deleteUrl, {
         method: 'POST',
         headers: buildWorkerAdminHeaders(authKey, 'application/json'),
         body: JSON.stringify({
@@ -1035,7 +1061,7 @@ async function deleteViaCloudflareWorker(
             key: target.fileKey,
             fileUrl: fileRef,
         }),
-    });
+    }, config.timeoutMs);
 
     if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -1053,7 +1079,17 @@ async function deleteViaCloudflareWorker(
         throw new Error(`Gagal menghubungi Cloudflare Worker saat menghapus berkas (HTTP ${response.status}).`);
     }
 
-    const json: any = await response.json().catch(() => ({}));
+    let json: any = null;
+    if (response.status !== 204) {
+        try {
+            json = await response.json();
+        } catch {
+            throw new Error('Respons penghapusan berkas dari Cloudflare Worker tidak valid (bukan JSON).');
+        }
+        if (!json || typeof json !== 'object') {
+            throw new Error('Respons penghapusan berkas dari Cloudflare Worker tidak valid.');
+        }
+    }
     if (json && (json.result === 'error' || json.success === false)) {
         throw new PermanentBerkasFetchError(
             String(json.error || json.message || 'Gagal menghapus berkas dari Cloudflare R2.'),
@@ -1091,10 +1127,10 @@ async function deleteViaSupabase(
 
     const adminJwt = await resolveValidSupabaseAdminJwt(target.origin, creds.apiKey, config);
     const deleteUrl = `${target.origin}/storage/v1/object/${encodeURIComponent(target.bucket)}/${encodeStorageObjectPath(target.objectPath)}`;
-    const response = await fetchImpl(deleteUrl, {
+    const response = await fetchWithTimeout(fetchImpl, deleteUrl, {
         method: 'DELETE',
         headers: buildSupabaseHeaders(creds.apiKey, adminJwt),
-    });
+    }, config.timeoutMs);
 
     if (!response.ok) {
         if (response.status === 401 || response.status === 403) {

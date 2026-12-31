@@ -23,10 +23,11 @@ import {
     hasValidMultipleSelectKey,
     hasValidTrueFalseKey,
 } from './utils/psbWrittenTestUtils';
+import { parsePsbGelombangNumber } from './utils/psbUtils';
 import { PsbWrittenTestPrintModal } from './modals/PsbWrittenTestPrintModal';
 import { PsbWrittenTestPointsModal } from './modals/PsbWrittenTestPointsModal';
 import { PsbSmartInputModal } from './modals/PsbSmartInputModal';
-import { QuestionTextEditor } from './common/QuestionTextEditor';
+import { InlineQuestionTextEditor, QuestionTextEditor } from './common/QuestionTextEditor';
 import { FormattedQuestionText, getFirstLineDir, sanitizeQuestionImageUrl } from './utils/psbQuestionFormat';
 
 const DESIGN_STYLES: { id: PsbDesignStyle; label: string; swatch: string; desc: string }[] = [
@@ -53,6 +54,12 @@ interface PsbWrittenTestDesignerProps {
     onSelectTemplate: (id: string) => void;
     onSaveTemplates: (templates: PsbWrittenTestTemplate[], activeId: string) => Promise<void>;
     showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
+    showConfirmation?: (
+        title: string,
+        message: string,
+        onConfirm: () => void,
+        options?: { confirmText?: string; confirmColor?: 'red' | 'green' | 'blue' | 'teal' }
+    ) => void;
 }
 
 export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
@@ -64,6 +71,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
     onSelectTemplate,
     onSaveTemplates,
     showToast,
+    showConfirmation,
 }) => {
     const [draftTemplates, setDraftTemplates] = useState<PsbWrittenTestTemplate[]>(templates);
     const draftRef = useRef<PsbWrittenTestTemplate[]>(templates);
@@ -106,6 +114,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
     const [showLivePreview, setShowLivePreview] = useState(false);
     const [expandedMetaIds, setExpandedMetaIds] = useState<Record<string, boolean>>({});
     const [isSaving, setIsSaving] = useState(false);
+    const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
 
     const providerMeta = getPsbCloudProviderMeta(config.backendProvider);
     const cloudConnected = Boolean((config.googleScriptUrl || '').trim());
@@ -118,7 +127,12 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
         draftRef.current = next;
         setDraftTemplates(next);
         isDirtyRef.current = false;
-        await onSaveTemplates(next, activeId);
+        try {
+            await onSaveTemplates(next, activeId);
+        } catch (err: any) {
+            isDirtyRef.current = true;
+            showToast(err?.message || 'Gagal menyimpan perubahan soal tes tertulis.', 'error');
+        }
     };
 
     const scheduleSave = (next: PsbWrittenTestTemplate[], activeId: string) => {
@@ -131,7 +145,10 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
         saveTimerRef.current = setTimeout(() => {
             saveTimerRef.current = null;
             isDirtyRef.current = false;
-            void onSaveTemplates(draftRef.current, activeId);
+            void onSaveTemplates(draftRef.current, activeId).catch((err: any) => {
+                isDirtyRef.current = true;
+                showToast(err?.message || 'Gagal menyimpan perubahan soal tes tertulis.', 'error');
+            });
         }, 400);
     };
 
@@ -190,13 +207,29 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
             showToast('Minimal harus ada 1 template tes.', 'info');
             return;
         }
-        const remaining = draftRef.current.filter((t) => t.id !== activeTemplate.id);
-        void commitTemplates(remaining, remaining[0].id);
-        onSelectTemplate(remaining[0].id);
-        showToast('Template tes dihapus.', 'success');
+        const targetId = activeTemplate.id;
+        const targetName = activeTemplate.name;
+        const questionCount = activeTemplate.questions?.length || 0;
+        const executeDelete = () => {
+            const remaining = draftRef.current.filter((t) => t.id !== targetId);
+            if (remaining.length === 0) return;
+            void commitTemplates(remaining, remaining[0].id);
+            onSelectTemplate(remaining[0].id);
+            showToast('Template tes dihapus.', 'success');
+        };
+        if (showConfirmation) {
+            showConfirmation(
+                'Hapus Template Tes Tertulis?',
+                `Template "${targetName}" beserta ${questionCount} soal di dalamnya akan dihapus permanen. Lanjutkan?`,
+                executeDelete,
+                { confirmText: 'Ya, Hapus', confirmColor: 'red' }
+            );
+            return;
+        }
+        executeDelete();
     };
 
-    const addQuestion = (type: PsbWrittenTestQuestionType) => {
+    const addQuestion = (type: PsbWrittenTestQuestionType, insertAfterIndex?: number) => {
         if (!activeTemplate) return;
         const baseId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         let q: PsbWrittenTestQuestion;
@@ -247,7 +280,126 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                 essayLines: 4,
             };
         }
-        updateActive({ questions: [...activeTemplate.questions, q] });
+        const nextQuestions = [...activeTemplate.questions];
+        const insertAt =
+            typeof insertAfterIndex === 'number' && insertAfterIndex >= -1 && insertAfterIndex < nextQuestions.length
+                ? insertAfterIndex + 1
+                : nextQuestions.length;
+        nextQuestions.splice(insertAt, 0, q);
+        updateActive({ questions: nextQuestions });
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                const card = document.getElementById(`wt-q-card-${baseId}`);
+                if (card) {
+                    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                const editor = document.querySelector<HTMLElement>(`[data-editor-id="prompt_${baseId}"]`);
+                if (editor) {
+                    editor.focus();
+                }
+            });
+        });
+    };
+
+    const renderAddQuestionBar = (insertAfterIndex: number, isLast: boolean) => {
+        if (isLast) {
+            return (
+                <div className="bg-slate-50/90 rounded-2xl border-2 border-dashed border-slate-300 hover:border-teal-400 transition p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                    <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+                        <i className="bi bi-plus-circle-dotted text-teal-600 text-sm"></i>
+                        Tambah Soal Berikutnya:
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                        <button
+                            type="button"
+                            onClick={() => addQuestion('multiple_choice', insertAfterIndex)}
+                            className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1"
+                        >
+                            <i className="bi bi-plus-circle"></i> PG
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => addQuestion('multiple_select', insertAfterIndex)}
+                            className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1"
+                        >
+                            <i className="bi bi-ui-checks"></i> PG Kompleks
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => addQuestion('true_false', insertAfterIndex)}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1"
+                        >
+                            <i className="bi bi-toggle-on"></i> B / S
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => addQuestion('matching', insertAfterIndex)}
+                            className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1"
+                        >
+                            <i className="bi bi-plus-circle"></i> Jodoh
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => addQuestion('essay', insertAfterIndex)}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1"
+                        >
+                            <i className="bi bi-plus-circle"></i> Isian
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setIsSmartInputOpen(true)}
+                            className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1"
+                            title="Tempel soal dari Word atau teks biasa dan deteksi jenis soal otomatis"
+                        >
+                            <i className="bi bi-magic"></i> Smart Input
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        return (
+            <div className="flex flex-wrap items-center gap-1.5 px-2 py-1 opacity-75 hover:opacity-100 focus-within:opacity-100 transition">
+                <span className="h-px flex-1 bg-slate-200 min-w-[16px]" aria-hidden="true"></span>
+                <span className="text-[10.5px] font-bold text-slate-400 mr-0.5">+ Sisipkan:</span>
+                <button
+                    type="button"
+                    onClick={() => addQuestion('multiple_choice', insertAfterIndex)}
+                    className="px-2 py-0.5 rounded-md border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-[10.5px] font-bold transition"
+                >
+                    PG
+                </button>
+                <button
+                    type="button"
+                    onClick={() => addQuestion('multiple_select', insertAfterIndex)}
+                    className="px-2 py-0.5 rounded-md border border-sky-200 bg-white hover:bg-sky-50 text-sky-700 text-[10.5px] font-bold transition"
+                >
+                    PG Kompleks
+                </button>
+                <button
+                    type="button"
+                    onClick={() => addQuestion('true_false', insertAfterIndex)}
+                    className="px-2 py-0.5 rounded-md border border-emerald-200 bg-white hover:bg-emerald-50 text-emerald-700 text-[10.5px] font-bold transition"
+                >
+                    B / S
+                </button>
+                <button
+                    type="button"
+                    onClick={() => addQuestion('matching', insertAfterIndex)}
+                    className="px-2 py-0.5 rounded-md border border-purple-200 bg-white hover:bg-purple-50 text-purple-700 text-[10.5px] font-bold transition"
+                >
+                    Jodoh
+                </button>
+                <button
+                    type="button"
+                    onClick={() => addQuestion('essay', insertAfterIndex)}
+                    className="px-2 py-0.5 rounded-md border border-amber-200 bg-white hover:bg-amber-50 text-amber-700 text-[10.5px] font-bold transition"
+                >
+                    Isian
+                </button>
+                <span className="h-px flex-1 bg-slate-200 min-w-[16px]" aria-hidden="true"></span>
+            </div>
+        );
     };
 
     const duplicateQuestion = (index: number) => {
@@ -273,6 +425,11 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
         if (!file) return;
         if (!file.type.startsWith('image/')) {
             showToast('Pilih file gambar (PNG, JPG, atau WebP).', 'error');
+            return;
+        }
+        const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+        if (file.size > MAX_IMAGE_BYTES) {
+            showToast('Ukuran gambar terlalu besar (maksimal 10 MB sebelum dikompres).', 'error');
             return;
         }
         const reader = new FileReader();
@@ -356,6 +513,19 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
     const totalPoints = activeTemplate.questions.reduce((acc, q) => acc + Math.max(0, Number(q.points) || 0), 0);
     const autoCount = activeTemplate.questions.filter((q) => q.type !== 'essay').length;
     const essayCount = activeTemplate.questions.filter((q) => q.type === 'essay').length;
+    const gelombangOptions = (() => {
+        const set = new Set<number>([1, 2, 3]);
+        if (config.activeGelombang) {
+            set.add(parsePsbGelombangNumber(config.activeGelombang, 1));
+        }
+        (config.templates || []).forEach((ft) => {
+            if (ft.gelombang) set.add(parsePsbGelombangNumber(ft.gelombang, 1));
+        });
+        draftTemplates.forEach((wt) => {
+            if (wt.gelombang) set.add(parsePsbGelombangNumber(wt.gelombang, 1));
+        });
+        return Array.from(set).sort((a, b) => a - b);
+    })();
 
     return (
         <div className="space-y-5">
@@ -374,7 +544,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                     >
                         {draftTemplates.map((t) => (
                             <option key={t.id} value={t.id}>
-                                {t.name} ({t.questions.length} soal)
+                                {t.name}{t.gelombang ? ` [Gel. ${t.gelombang}]` : ''} ({t.questions.length} soal)
                             </option>
                         ))}
                     </select>
@@ -485,14 +655,51 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                 type="number"
                                 min={0}
                                 max={100}
-                                value={activeTemplate.passingScore ?? config.writtenTestConfig?.passingScoreDefault ?? 70}
-                                onChange={(e) => updateActive({ passingScore: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })}
+                                value={numberDrafts[`kkm_${activeTemplate.id}`] ?? String(activeTemplate.passingScore ?? config.writtenTestConfig?.passingScoreDefault ?? 70)}
+                                onChange={(e) => {
+                                    const raw = e.target.value;
+                                    const key = `kkm_${activeTemplate.id}`;
+                                    setNumberDrafts((prev) => ({ ...prev, [key]: raw }));
+                                    if (raw.trim() !== '' && Number.isFinite(Number(raw))) {
+                                        updateActive({ passingScore: Math.max(0, Math.min(100, Number(raw))) });
+                                    }
+                                }}
+                                onBlur={() => {
+                                    const key = `kkm_${activeTemplate.id}`;
+                                    const raw = numberDrafts[key];
+                                    if (raw !== undefined) {
+                                        const num = raw.trim() === '' || !Number.isFinite(Number(raw)) ? 70 : Math.max(0, Math.min(100, Number(raw)));
+                                        updateActive({ passingScore: num });
+                                        setNumberDrafts((prev) => {
+                                            const next = { ...prev };
+                                            delete next[key];
+                                            return next;
+                                        });
+                                    }
+                                }}
                                 className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold"
                             />
                         </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
+                        <div>
+                            <label className="block text-xs font-bold text-slate-600 mb-1">Gelombang Target</label>
+                            <select
+                                value={activeTemplate.gelombang || 0}
+                                onChange={(e) => {
+                                    const nextWave = Number(e.target.value);
+                                    updateActive({ gelombang: nextWave >= 1 ? Math.floor(nextWave) : undefined });
+                                }}
+                                className="w-full border border-slate-300 rounded-xl px-2.5 py-2 text-xs bg-white"
+                                title="Ikat paket soal ini ke gelombang pendaftaran tertentu atau semua gelombang"
+                            >
+                                <option value={0}>Semua Gelombang</option>
+                                {gelombangOptions.map((w) => (
+                                    <option key={w} value={w}>Gelombang {w}</option>
+                                ))}
+                            </select>
+                        </div>
                         <div>
                             <label className="block text-xs font-bold text-slate-600 mb-1">Slot Nilai Pendaftar</label>
                             <select
@@ -505,21 +712,23 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                 ))}
                             </select>
                         </div>
-                        <div>
-                            <label className="block text-xs font-bold text-slate-600 mb-1">Metode Kirim</label>
-                            <select
-                                value={activeTemplate.submissionMethod || 'google_sheet'}
-                                onChange={(e) => updateActive({ submissionMethod: e.target.value as PsbSubmissionMethod })}
-                                className="w-full border border-slate-300 rounded-xl px-2.5 py-2 text-xs bg-white"
-                            >
-                                <option value="google_sheet">Cloud (Otomatis)</option>
-                                <option value="hybrid">Hybrid (Cloud + WA)</option>
-                                <option value="whatsapp">WhatsApp / .txt</option>
-                            </select>
-                        </div>
+                    </div>
+
+                    <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Metode Kirim</label>
+                        <select
+                            value={activeTemplate.submissionMethod || 'google_sheet'}
+                            onChange={(e) => updateActive({ submissionMethod: e.target.value as PsbSubmissionMethod })}
+                            className="w-full border border-slate-300 rounded-xl px-2.5 py-2 text-xs bg-white"
+                        >
+                            <option value="google_sheet">Cloud (Otomatis)</option>
+                            <option value="hybrid">Hybrid (Cloud + WA)</option>
+                            <option value="whatsapp">WhatsApp / .txt</option>
+                        </select>
                     </div>
 
                     <QuestionTextEditor
+                        key={`instr_${activeTemplate.id}`}
                         label="Petunjuk Pengerjaan"
                         labelClassName="text-xs font-bold text-slate-600"
                         rows={3}
@@ -541,8 +750,28 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                 type="number"
                                 min={0}
                                 max={360}
-                                value={activeTemplate.durationMinutes ?? 0}
-                                onChange={(e) => updateActive({ durationMinutes: Math.max(0, Number(e.target.value) || 0) })}
+                                value={numberDrafts[`dur_${activeTemplate.id}`] ?? String(activeTemplate.durationMinutes ?? 0)}
+                                onChange={(e) => {
+                                    const raw = e.target.value;
+                                    const key = `dur_${activeTemplate.id}`;
+                                    setNumberDrafts((prev) => ({ ...prev, [key]: raw }));
+                                    if (raw.trim() !== '' && Number.isFinite(Number(raw))) {
+                                        updateActive({ durationMinutes: Math.max(0, Math.min(360, Number(raw))) });
+                                    }
+                                }}
+                                onBlur={() => {
+                                    const key = `dur_${activeTemplate.id}`;
+                                    const raw = numberDrafts[key];
+                                    if (raw !== undefined) {
+                                        const num = raw.trim() === '' || !Number.isFinite(Number(raw)) ? 0 : Math.max(0, Math.min(360, Number(raw)));
+                                        updateActive({ durationMinutes: num });
+                                        setNumberDrafts((prev) => {
+                                            const next = { ...prev };
+                                            delete next[key];
+                                            return next;
+                                        });
+                                    }
+                                }}
                                 className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs bg-white font-semibold"
                             />
                         </div>
@@ -947,8 +1176,10 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                             const hasExtraData = Boolean(q.section?.trim() || q.stimulus?.trim() || q.imageDataUrl);
                             const isMetaOpen = Boolean(expandedMetaIds[q.id] ?? hasExtraData);
                             const safeImg = sanitizeQuestionImageUrl(q.imageDataUrl);
+                            const isLastQuestion = idx === activeTemplate.questions.length - 1;
                             return (
-                            <div key={q.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
+                            <React.Fragment key={q.id}>
+                            <div id={`wt-q-card-${q.id}`} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3 scroll-mt-24">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
                                     <div className="flex items-center gap-2">
                                         <span className="w-7 h-7 rounded-lg bg-slate-800 text-white text-xs font-bold flex items-center justify-center">
@@ -1000,8 +1231,31 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                             <input
                                                 type="number"
                                                 min={1}
-                                                value={q.points}
-                                                onChange={(e) => updateQuestion(q.id, { points: Math.max(1, Number(e.target.value) || 1) })}
+                                                step="any"
+                                                value={numberDrafts[`pts_${q.id}`] ?? String(q.points)}
+                                                onChange={(e) => {
+                                                    const raw = e.target.value;
+                                                    const key = `pts_${q.id}`;
+                                                    setNumberDrafts((prev) => ({ ...prev, [key]: raw }));
+                                                    const num = Number(raw);
+                                                    if (raw.trim() !== '' && Number.isFinite(num) && num >= 0.1) {
+                                                        updateQuestion(q.id, { points: num });
+                                                    }
+                                                }}
+                                                onBlur={() => {
+                                                    const key = `pts_${q.id}`;
+                                                    const raw = numberDrafts[key];
+                                                    if (raw !== undefined) {
+                                                        const num = Number(raw);
+                                                        const valid = raw.trim() !== '' && Number.isFinite(num) && num >= 0.1 ? num : 1;
+                                                        updateQuestion(q.id, { points: valid });
+                                                        setNumberDrafts((prev) => {
+                                                            const next = { ...prev };
+                                                            delete next[key];
+                                                            return next;
+                                                        });
+                                                    }
+                                                }}
                                                 className="w-16 border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-center"
                                             />
                                         </label>
@@ -1107,6 +1361,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                     value={q.prompt}
                                     onChange={(next) => updateQuestion(q.id, { prompt: next })}
                                     placeholder="Tulis pertanyaan di sini..."
+                                    editorId={`prompt_${q.id}`}
                                     showHint
                                 />
 
@@ -1117,7 +1372,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                         <div className="space-y-2">
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <div className="text-[11px] font-bold text-slate-500">
-                                                    Pilihan PG Kompleks (centang semua jawaban benar · dukung <code>**tebal**</code>, <code>$rumus$</code>):
+                                                    Pilihan PG Kompleks (centang semua jawaban benar · klik isian untuk toolbar B / I / U / Rumus):
                                                 </div>
                                                 <button
                                                     type="button"
@@ -1148,21 +1403,19 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                                             className="accent-emerald-600 w-4 h-4 shrink-0"
                                                             title="Tandai sebagai salah satu jawaban benar"
                                                         />
-                                                        <input
-                                                            type="text"
-                                                            dir="auto"
+                                                        <InlineQuestionTextEditor
                                                             value={opt}
-                                                            onChange={(e) => {
+                                                            onChange={(nextVal) => {
                                                                 const nextOpts = [...(q.options || [])];
-                                                                nextOpts[optIdx] = e.target.value;
+                                                                nextOpts[optIdx] = nextVal;
                                                                 updateQuestion(q.id, { options: nextOpts });
                                                             }}
                                                             placeholder={`Pilihan ${String.fromCharCode(65 + optIdx)}`}
-                                                            className={`flex-1 border rounded-lg px-3 py-1.5 ${
-                                                                containsArabicText(opt) ? 'font-serif text-sm leading-loose' : 'text-xs'
-                                                            } ${getAutoTextDir(opt) === 'rtl' ? 'text-right' : ''} ${
-                                                                isKeyOpt ? 'border-emerald-400 bg-emerald-50/50 font-semibold' : 'border-slate-300'
-                                                            }`}
+                                                            className={
+                                                                isKeyOpt
+                                                                    ? 'border-emerald-400 bg-emerald-50/50 font-semibold'
+                                                                    : 'border-slate-300 bg-white'
+                                                            }
                                                         />
                                                         <button
                                                             type="button"
@@ -1240,7 +1493,7 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                     <div className="space-y-2">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="text-[11px] font-bold text-slate-500">
-                                                Pilihan Jawaban (pilih tombol bulat untuk Kunci Benar · dukung <code>**tebal**</code>, <code>*miring*</code>, <code>&lt;u&gt;garis&lt;/u&gt;</code>):
+                                                Pilihan Jawaban (pilih tombol bulat untuk Kunci Benar · klik isian untuk toolbar B / I / U / Rumus):
                                             </div>
                                             <button
                                                 type="button"
@@ -1278,23 +1531,19 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                                     className="accent-emerald-600 w-4 h-4 shrink-0"
                                                     title="Tandai sebagai jawaban benar"
                                                 />
-                                                <input
-                                                    type="text"
-                                                    dir="auto"
+                                                <InlineQuestionTextEditor
                                                     value={opt}
-                                                    onChange={(e) => {
+                                                    onChange={(nextVal) => {
                                                         const nextOpts = [...(q.options || [])];
-                                                        nextOpts[optIdx] = e.target.value;
+                                                        nextOpts[optIdx] = nextVal;
                                                         updateQuestion(q.id, { options: nextOpts });
                                                     }}
                                                     placeholder={`Pilihan ${String.fromCharCode(65 + optIdx)}`}
-                                                    className={`flex-1 border rounded-lg px-3 py-1.5 ${
-                                                        containsArabicText(opt) ? 'font-serif text-sm leading-loose' : 'text-xs'
-                                                    } ${getAutoTextDir(opt) === 'rtl' ? 'text-right' : ''} ${
+                                                    className={
                                                         isKeyOpt
                                                             ? 'border-emerald-400 bg-emerald-50/50 font-semibold'
-                                                            : 'border-slate-300'
-                                                    }`}
+                                                            : 'border-slate-300 bg-white'
+                                                    }
                                                 />
                                                 <button
                                                     type="button"
@@ -1328,34 +1577,26 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                         <div className="text-[11px] font-bold text-slate-500">Pasangan Benar (Kiri ↔ Kanan — sisi kanan otomatis diacak di HTML peserta):</div>
                                         {(q.matchingPairs || []).map((pair: PsbWrittenTestMatchingPair, pIdx: number) => (
                                             <div key={pair.id} className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr_auto] gap-2 items-center">
-                                                <input
-                                                    type="text"
-                                                    dir="auto"
+                                                <InlineQuestionTextEditor
                                                     value={pair.left}
-                                                    onChange={(e) => {
+                                                    onChange={(nextVal) => {
                                                         const nextPairs = [...(q.matchingPairs || [])];
-                                                        nextPairs[pIdx] = { ...pair, left: e.target.value };
+                                                        nextPairs[pIdx] = { ...pair, left: nextVal };
                                                         updateQuestion(q.id, { matchingPairs: nextPairs });
                                                     }}
                                                     placeholder="Item Kiri"
-                                                    className={`border border-slate-300 rounded-lg px-3 py-1.5 ${
-                                                        containsArabicText(pair.left) ? 'font-serif text-sm leading-loose' : 'text-xs'
-                                                    } ${getAutoTextDir(pair.left) === 'rtl' ? 'text-right' : ''}`}
+                                                    className="border-slate-300 bg-white"
                                                 />
                                                 <i className="bi bi-arrow-left-right text-purple-500 hidden sm:inline"></i>
-                                                <input
-                                                    type="text"
-                                                    dir="auto"
+                                                <InlineQuestionTextEditor
                                                     value={pair.right}
-                                                    onChange={(e) => {
+                                                    onChange={(nextVal) => {
                                                         const nextPairs = [...(q.matchingPairs || [])];
-                                                        nextPairs[pIdx] = { ...pair, right: e.target.value };
+                                                        nextPairs[pIdx] = { ...pair, right: nextVal };
                                                         updateQuestion(q.id, { matchingPairs: nextPairs });
                                                     }}
                                                     placeholder="Pasangan Benar"
-                                                    className={`border border-emerald-300 bg-emerald-50/40 rounded-lg px-3 py-1.5 ${
-                                                        containsArabicText(pair.right) ? 'font-serif text-sm leading-loose' : 'text-xs'
-                                                    } ${getAutoTextDir(pair.right) === 'rtl' ? 'text-right' : ''}`}
+                                                    className="border-emerald-300 bg-emerald-50/40"
                                                 />
                                                 <button
                                                     type="button"
@@ -1416,6 +1657,8 @@ export const PsbWrittenTestDesigner: React.FC<PsbWrittenTestDesignerProps> = ({
                                     </div>
                                 )}
                             </div>
+                            {renderAddQuestionBar(idx, isLastQuestion)}
+                            </React.Fragment>
                             );
                         })
                     ) : null}

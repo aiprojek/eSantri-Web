@@ -4,6 +4,7 @@ import {
     extractLocalIsoDate,
     getPsbRegistrationNumber,
     getTodayIsoDateLocal,
+    hasPsbExamScore,
 } from '../components/psb/utils/psbUtils';
 import { loadJsPdf, loadJsPdfAutoTable } from './lazyClientLibs';
 import { getKopContactItems, getKopIdentityLines } from '../components/common/PrintHeader';
@@ -72,6 +73,7 @@ export interface PsbDashboardReportPdfOptions {
     pimpinanJabatan: string;
     tempatCetak: string;
     showSignatures?: boolean;
+    gelombangLabel?: string;
     fileName?: string;
 }
 
@@ -89,6 +91,7 @@ export const exportPsbDashboardReportPdf = async ({
     pimpinanJabatan,
     tempatCetak,
     showSignatures = true,
+    gelombangLabel,
     fileName,
 }: PsbDashboardReportPdfOptions): Promise<void> => {
     const [{ jsPDF }, autoTableModule] = await Promise.all([
@@ -204,7 +207,9 @@ export const exportPsbDashboardReportPdf = async ({
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(71, 85, 105);
-    doc.text(`Tahun Ajaran: ${config.tahunAjaranAktif || '2025/2026'}   •   Dicetak: ${todayFormatted}`, pageWidth / 2, currentY, { align: 'center' });
+    const waveSegment = gelombangLabel ? `   •   ${gelombangLabel}` : '';
+    const fallbackTa = `${new Date().getFullYear()}/${new Date().getFullYear() + 1}`;
+    doc.text(`Tahun Ajaran: ${config.tahunAjaranAktif || fallbackTa}${waveSegment}   •   Dicetak: ${todayFormatted}`, pageWidth / 2, currentY, { align: 'center' });
     currentY += 4.5;
 
     // --- TABEL 1: IKHTISAR INDIKATOR UTAMA ---
@@ -678,6 +683,22 @@ export const exportPsbAnnouncementPdf = async ({
         year: 'numeric'
     });
     const yearLabel = config.tahunAjaranAktif || `${new Date().getFullYear()}/${new Date().getFullYear() + 1}`;
+    const rawWaveText = (selectedGelombang || '').trim();
+    const waveDigit = rawWaveText.replace(/\b\d{4}\s*[-/]\s*\d{4}\b/g, ' ').match(/\b(\d{1,2})\b/)?.[1] || '';
+    const normalizedWaveLabel = rawWaveText && rawWaveText.toLowerCase() !== 'all' && !rawWaveText.toLowerCase().includes('semua')
+        ? (waveDigit ? `Gelombang ${waveDigit}` : rawWaveText)
+        : '';
+    const normalizedJenjangLabel = (selectedJenjangName || '').trim();
+    const skScopeParts = [
+        normalizedWaveLabel ? normalizedWaveLabel.toUpperCase() : '',
+        normalizedJenjangLabel ? `JENJANG ${normalizedJenjangLabel.toUpperCase()}` : '',
+    ].filter(Boolean);
+    const skScopeSuffix = skScopeParts.length > 0 ? ` — ${skScopeParts.join(' • ')}` : '';
+    const introScopeParts = [
+        normalizedWaveLabel,
+        normalizedJenjangLabel ? `Jenjang ${normalizedJenjangLabel}` : '',
+    ].filter(Boolean);
+    const introScopeSuffix = introScopeParts.length > 0 ? ` (${introScopeParts.join(', ')})` : '';
 
     const acceptedCount = propAcceptedCount ?? (allProcessedCandidates || candidates).filter(c => c.status === 'Diterima').length;
     const waitingCount = propWaitingCount ?? (allProcessedCandidates || candidates).filter(c => c.status === 'Cadangan').length;
@@ -766,7 +787,7 @@ export const exportPsbAnnouncementPdf = async ({
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.8);
     doc.setTextColor(30, 41, 59);
-    doc.text(`TENTANG HASIL SELEKSI PENERIMAAN SANTRI BARU TAHUN AJARAN ${yearLabel}`, pageWidth / 2, currentY, { align: 'center' });
+    doc.text(`TENTANG HASIL SELEKSI PENERIMAAN SANTRI BARU TAHUN AJARAN ${yearLabel}${skScopeSuffix}`, pageWidth / 2, currentY, { align: 'center' });
     currentY += 4.5;
 
     // --- KALIMAT PENGANTAR RESMI ---
@@ -780,7 +801,7 @@ export const exportPsbAnnouncementPdf = async ({
     doc.setFontSize(7.2);
     doc.setTextColor(51, 65, 85);
     const namaLembaga = settings.namaPonpes || 'Pesantren';
-    const pengantarText = `Berdasarkan hasil rekapitulasi verifikasi berkas, tes seleksi masuk, observasi baca Al-Qur'an, dan rapat pleno Panitia Penerimaan Santri Baru (PSB) Pondok Pesantren ${namaLembaga} Tahun Ajaran ${yearLabel}, dengan ini panitia menetapkan hasil seleksi calon santri baru sebagaimana tercantum pada daftar berikut:`;
+    const pengantarText = `Berdasarkan hasil rekapitulasi verifikasi berkas, tes seleksi masuk, observasi baca Al-Qur'an, dan rapat pleno Panitia Penerimaan Santri Baru (PSB) Pondok Pesantren ${namaLembaga} Tahun Ajaran ${yearLabel}${introScopeSuffix}, dengan ini panitia menetapkan hasil seleksi calon santri baru sebagaimana tercantum pada daftar berikut:`;
     const introLines = doc.splitTextToSize(pengantarText, pageWidth - (marginX * 2));
     introLines.forEach((line: string) => {
         doc.text(line, marginX, currentY);
@@ -798,7 +819,7 @@ export const exportPsbAnnouncementPdf = async ({
         const jenjang = getJenjangLabel(p.jenjangId);
         const noReg = p.nomorRegistrasi || getPsbRegistrationNumber(p, jenjang);
         const score = calculatePsbAverageScore(p.nilaiUjian);
-        const scoreStr = score !== null && score > 0 ? score.toFixed(1) : '-';
+        const scoreStr = hasPsbExamScore(p.nilaiUjian) ? score.toFixed(1) : '-';
         const gender = p.jenisKelamin === 'Laki-laki' ? 'L' : p.jenisKelamin === 'Perempuan' ? 'P' : '-';
 
         return [
@@ -864,6 +885,14 @@ export const exportPsbAnnouncementPdf = async ({
                     data.cell.styles.fillColor = [255, 241, 242]; // soft rose 50
                     data.cell.styles.textColor = [190, 18, 60];    // rose 700
                 }
+            }
+        },
+        didDrawPage: (data: any) => {
+            if (data.pageNumber > 1 && introScopeSuffix) {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.5);
+                doc.setTextColor(100, 116, 139);
+                doc.text(`Panitia PSB TA ${yearLabel}${introScopeSuffix} • SK No: ${suratNumber || '-'}`, marginX, 7.5);
             }
         }
     });
@@ -1065,6 +1094,10 @@ export const exportPsbAnnouncementPdf = async ({
 
     const cleanDocNum = (suratNumber || 'Pengumuman').replace(/[\/\\:*?"<>|]/g, '-');
     const cleanTa = yearLabel.replace(/[\/\\:*?"<>|]/g, '-');
-    const defaultFileName = `Pengumuman_Hasil_PSB_${cleanDocNum}_TA_${cleanTa}.pdf`;
+    const cleanWaveFile = waveDigit ? `_Gel_${waveDigit}` : '';
+    const cleanJenjangFile = normalizedJenjangLabel
+        ? `_${normalizedJenjangLabel.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
+        : '';
+    const defaultFileName = `Pengumuman_Hasil_PSB_${cleanDocNum}_TA_${cleanTa}${cleanWaveFile}${cleanJenjangFile}.pdf`;
     doc.save(fileName || defaultFileName);
 };

@@ -1,5 +1,5 @@
 import { PsbArchiveRecord, Pendaftar, PondokSettings, PsbConfig } from '../../../types';
-import { matchesPsbTahunAjaran } from './psbUtils';
+import { extractLocalIsoDate, matchesPsbTahunAjaran } from './psbUtils';
 
 export const PSB_ARCHIVE_STORAGE_KEY = 'esantri_psb_historical_archives';
 
@@ -125,10 +125,18 @@ export const calculateMultiYearComparison = (
     const currentLaki = currentList.filter(p => p.jenisKelamin === 'Laki-laki').length;
     const currentPerempuan = currentList.filter(p => p.jenisKelamin === 'Perempuan').length;
 
+    const knownJenjangIds = new Set(settings.jenjang.map(j => j.id));
     const currentJenjangMap = settings.jenjang.map(j => ({
         name: j.nama,
         count: currentList.filter(p => p.jenjangId === j.id).length
     }));
+    const unmatchedJenjangCount = currentList.filter(p => !knownJenjangIds.has(p.jenjangId)).length;
+    if (unmatchedJenjangCount > 0) {
+        currentJenjangMap.push({
+            name: 'Lainnya / Jenjang Terhapus',
+            count: unmatchedJenjangCount
+        });
+    }
 
     const currentStat: YearComparisonStat = {
         year: curYearLabel,
@@ -144,27 +152,88 @@ export const calculateMultiYearComparison = (
         perJenjang: currentJenjangMap
     };
 
-    // 2. Data dari arsip tahun-tahun sebelumnya (deduplikasi per tahunAjaran, ambil yang terbaru)
-    const seenYears = new Set<string>([curYearLabel]);
-    const archiveStats: YearComparisonStat[] = [];
+    // 2. Data dari arsip tahun-tahun sebelumnya
+    // Jika ada arsip satu tahun penuh ("Semua Gelombang" / kosong), gunakan yang terbaru.
+    // Jika hanya ada arsip per gelombang (mis. Gelombang 1 & Gelombang 2), agregasikan per gelombang unik.
+    const archivesByYear = new Map<string, PsbArchiveRecord[]>();
     for (const a of archives) {
         const y = (a.tahunAjaran || '').trim();
-        if (!y || seenYears.has(y)) continue;
-        seenYears.add(y);
-        const l = a.summaryByJenjang.reduce((acc, curr) => acc + (curr.l || 0), 0);
-        const p = a.summaryByJenjang.reduce((acc, curr) => acc + (curr.p || 0), 0);
+        if (!y || y === curYearLabel) continue;
+        const list = archivesByYear.get(y) || [];
+        list.push(a);
+        archivesByYear.set(y, list);
+    }
+
+    const isFullYearArchive = (a: PsbArchiveRecord): boolean => {
+        const g = (a.gelombang || '').trim().toLowerCase();
+        return !g || g === 'all' || g.includes('semua');
+    };
+
+    const normalizeWaveBucket = (a: PsbArchiveRecord): string => {
+        const g = (a.gelombang || '').trim().toLowerCase();
+        const m = g.replace(/\b\d{4}\s*[-/]\s*\d{4}\b/g, ' ').match(/(?:gelombang|gel\.?)\s*[:\-]?\s*(\d{1,2})\b/) || g.match(/^(\d{1,2})$/);
+        return m ? `gel-${parseInt(m[1], 10)}` : g;
+    };
+
+    const archiveStats: YearComparisonStat[] = [];
+    for (const [y, list] of archivesByYear.entries()) {
+        const sortedDesc = [...list].sort((a, b) => {
+            const typeRankA = a.type === 'laporan-rekapitulasi' ? 1 : 0;
+            const typeRankB = b.type === 'laporan-rekapitulasi' ? 1 : 0;
+            if (typeRankB !== typeRankA) return typeRankB - typeRankA;
+            return String(b.tanggalArsip || '').localeCompare(String(a.tanggalArsip || ''));
+        });
+        const fullYear = sortedDesc.find(isFullYearArchive);
+        let selected: PsbArchiveRecord[];
+        if (fullYear) {
+            selected = [fullYear];
+        } else {
+            const seenWaves = new Set<string>();
+            selected = [];
+            for (const item of sortedDesc) {
+                const waveKey = normalizeWaveBucket(item);
+                if (seenWaves.has(waveKey)) continue;
+                seenWaves.add(waveKey);
+                selected.push(item);
+            }
+        }
+
+        let totalPendaftar = 0;
+        let diterima = 0;
+        let cadangan = 0;
+        let ditolak = 0;
+        let laki = 0;
+        let perempuan = 0;
+        const jenjangAgg = new Map<string, { name: string; count: number }>();
+
+        for (const rec of selected) {
+            totalPendaftar += rec.totalPendaftar || 0;
+            diterima += rec.diterima || 0;
+            cadangan += rec.cadangan || 0;
+            ditolak += rec.ditolak || 0;
+            for (const j of (rec.summaryByJenjang || [])) {
+                laki += j.l || 0;
+                perempuan += j.p || 0;
+                const key = (j.name || '').trim().toLowerCase();
+                if (!key) continue;
+                const prev = jenjangAgg.get(key);
+                if (prev) prev.count += j.count || 0;
+                else jenjangAgg.set(key, { name: j.name, count: j.count || 0 });
+            }
+        }
+
         archiveStats.push({
             year: y,
             isCurrent: false,
-            totalPendaftar: a.totalPendaftar,
-            diterima: a.diterima,
-            cadangan: a.cadangan,
-            ditolak: a.ditolak,
-            persenDiterima: a.totalPendaftar > 0 ? Math.round((a.diterima / a.totalPendaftar) * 100) : 0,
+            totalPendaftar,
+            diterima,
+            cadangan,
+            ditolak,
+            persenDiterima: totalPendaftar > 0 ? Math.round((diterima / totalPendaftar) * 100) : 0,
             growthPercent: null,
-            laki: l,
-            perempuan: p,
-            perJenjang: a.summaryByJenjang.map(j => ({ name: j.name, count: j.count }))
+            laki,
+            perempuan,
+            perJenjang: Array.from(jenjangAgg.values())
         });
     }
 
@@ -191,15 +260,17 @@ export const calculateMultiYearComparison = (
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     const trendChartData = months.map((m, idx) => {
         const countThisYear = currentList.filter(p => {
-            if (!p.tanggalDaftar) return false;
-            const d = new Date(p.tanggalDaftar);
-            return !isNaN(d.getTime()) && d.getMonth() === idx;
+            const iso = extractLocalIsoDate(p.tanggalDaftar);
+            if (!iso || iso.length < 7) return false;
+            const monthNum = parseInt(iso.slice(5, 7), 10);
+            return Number.isFinite(monthNum) && monthNum - 1 === idx;
         }).length;
 
         const countLastYear = prevYearRawList.filter(p => {
-            if (!p.tanggalDaftar) return false;
-            const d = new Date(p.tanggalDaftar);
-            return !isNaN(d.getTime()) && d.getMonth() === idx;
+            const iso = extractLocalIsoDate(p.tanggalDaftar);
+            if (!iso || iso.length < 7) return false;
+            const monthNum = parseInt(iso.slice(5, 7), 10);
+            return Number.isFinite(monthNum) && monthNum - 1 === idx;
         }).length;
 
         return {

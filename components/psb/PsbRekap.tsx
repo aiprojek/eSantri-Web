@@ -59,6 +59,7 @@ import {
     findMatchingPendaftarInPool,
     getPsbRegistrationNumber,
     calculatePsbAverageScore,
+    hasPsbExamScore,
     generatePsbAcceptanceMessage,
     generatePsbDecisionMessage,
     openWhatsappChat,
@@ -80,6 +81,8 @@ import {
     getTodayIsoDateLocal,
     extractLocalIsoDate,
     formatIndonesianDateSafe,
+    parsePsbGelombangNumber,
+    resolvePendaftarGelombang,
     PSB_ALL_STANDARD_FIELD_KEYS
 } from './utils/psbUtils';
 
@@ -95,13 +98,12 @@ const BulkPendaftarEditor = React.lazy(() => import('./modals/BulkPendaftarEdito
 interface PsbRekapProps {
     pendaftarList: Pendaftar[];
     settings: PondokSettings;
-    onImportFromWA: (text: string) => void;
     onUpdateList: () => void;
     canWrite: boolean;
     onSaveConfig?: (newConfig: PsbConfig) => void;
 }
 
-export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onImportFromWA, onUpdateList, canWrite, onSaveConfig }) => {
+export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onUpdateList, canWrite, onSaveConfig }) => {
     const { showToast, showConfirmation, showAlert, currentUser, onUpdateSettings } = useAppContext();
     const { santriList, setSantriFilters } = useSantriContext();
     const { activeYear: defaultActiveYear } = getPsbAcademicYearOptions(settings);
@@ -109,6 +111,110 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
     const [searchTerm, setSearchTerm] = useState('');
     const [filterTahunAjaran, setFilterTahunAjaran] = useState<string>(activePsbTa);
+    const [filterGelombang, setFilterGelombang] = useState<string>('');
+
+    const prevActivePsbTaRef = useRef<string>(activePsbTa);
+    useEffect(() => {
+        const prev = prevActivePsbTaRef.current;
+        if (prev !== activePsbTa) {
+            setFilterTahunAjaran(current => (current === prev ? activePsbTa : current));
+            prevActivePsbTaRef.current = activePsbTa;
+        }
+    }, [activePsbTa]);
+
+    const promptPromoteRejectedReRegistrations = (
+        candidates: Array<{ pendaftar: Pendaftar; existingWave: number; incomingWave: number; incoming?: Partial<Pendaftar> }>,
+        sourceLabel: string,
+        onAfterPromote?: (promotedRecords: Pendaftar[]) => Promise<void>
+    ) => {
+        if (candidates.length === 0) return;
+        const preview = candidates
+            .slice(0, 5)
+            .map((c) => `• ${c.pendaftar.namaLengkap} (Gel. ${c.existingWave} → Gel. ${c.incomingWave})`)
+            .join('\n');
+        const extra = candidates.length > 5 ? `\n(+${candidates.length - 5} pendaftar lainnya)` : '';
+        showConfirmation(
+            'Pendaftar Ditolak Mendaftar Ulang',
+            `Ditemukan ${candidates.length} pendaftar dari ${sourceLabel} yang sebelumnya berstatus "Ditolak" dan mendaftar ulang di gelombang baru:\n\n${preview}${extra}\n\nPindahkan ke gelombang baru, ubah status menjadi "Baru", perbarui tanggal daftar ke hari ini, dan arsipkan nilai ujian lama ke catatan agar dapat dinilai ulang?`,
+            async () => {
+                const now = Date.now();
+                const nowIso = new Date(now).toISOString();
+                const updates: Pendaftar[] = [];
+                for (const item of candidates) {
+                    const latest = await db.pendaftar.get(item.pendaftar.id);
+                    const base = latest || item.pendaftar;
+                    const customObj = { ...parsePsbCustomDataSafe(base.customData) };
+                    for (const k of Object.keys(customObj)) {
+                        const nk = k.toLowerCase().replace(/^custom_/, '').replace(/[^a-z0-9]/g, '');
+                        if (nk === 'gelombang' || nk === 'gelombangpendaftaran') delete customObj[k];
+                    }
+                    const noteLines: string[] = [];
+                    const prevNote = (base.catatan || '').trim();
+                    if (prevNote) noteLines.push(prevNote);
+                    const oldScores = base.nilaiUjian;
+                    if (oldScores) {
+                        const scoreParts: string[] = [];
+                        if (oldScores.bacaQuran !== undefined && oldScores.bacaQuran !== null && String(oldScores.bacaQuran).trim() !== '') scoreParts.push(`Qur'an: ${oldScores.bacaQuran}`);
+                        if (oldScores.tahfizh !== undefined && oldScores.tahfizh !== null && String(oldScores.tahfizh).trim() !== '') scoreParts.push(`Tahfidz: ${oldScores.tahfizh}`);
+                        if (oldScores.akademik !== undefined && oldScores.akademik !== null && String(oldScores.akademik).trim() !== '') scoreParts.push(`Akademik: ${oldScores.akademik}`);
+                        if (oldScores.wawancara !== undefined && oldScores.wawancara !== null && String(oldScores.wawancara).trim() !== '') scoreParts.push(`Wawancara: ${oldScores.wawancara}`);
+                        if (scoreParts.length > 0) {
+                            noteLines.push(`Arsip nilai Gel. ${item.existingWave}: ${scoreParts.join(', ')}.`);
+                        }
+                    }
+                    noteLines.push(`Daftar ulang Gel. ${item.incomingWave} (sebelumnya Ditolak di Gel. ${item.existingWave}).`);
+                    const inc = item.incoming;
+                    const refreshedAlamat = inc?.alamat && Object.values(inc.alamat).some(v => typeof v === 'string' && v.trim() !== '')
+                        ? { ...(base.alamat || {}), ...Object.fromEntries(Object.entries(inc.alamat).filter(([, v]) => typeof v === 'string' && v.trim() !== '')) }
+                        : base.alamat;
+                    updates.push(
+                        sanitizePendaftar({
+                            ...base,
+                            ...(inc?.noHp?.trim() ? { noHp: inc.noHp.trim() } : {}),
+                            ...(inc?.telepon?.trim() ? { telepon: inc.telepon.trim() } : {}),
+                            ...(inc?.nomorHpWali?.trim() ? { nomorHpWali: inc.nomorHpWali.trim() } : {}),
+                            ...(inc?.noHpWali?.trim() ? { noHpWali: inc.noHpWali.trim() } : {}),
+                            ...(inc?.teleponAyah?.trim() ? { teleponAyah: inc.teleponAyah.trim() } : {}),
+                            ...(inc?.noHpAyah?.trim() ? { noHpAyah: inc.noHpAyah.trim() } : {}),
+                            ...(inc?.teleponIbu?.trim() ? { teleponIbu: inc.teleponIbu.trim() } : {}),
+                            ...(inc?.noHpIbu?.trim() ? { noHpIbu: inc.noHpIbu.trim() } : {}),
+                            ...(inc?.namaWali?.trim() ? { namaWali: inc.namaWali.trim() } : {}),
+                            alamat: refreshedAlamat,
+                            gelombang: item.incomingWave,
+                            status: 'Baru',
+                            tanggalDaftar: nowIso,
+                            tanggalMasuk: nowIso,
+                            tanggalStatus: nowIso,
+                            nilaiUjian: undefined,
+                            catatan: noteLines.join('\n'),
+                            customData: Object.keys(customObj).length > 0 ? JSON.stringify(customObj) : '{}',
+                            lastModified: now,
+                        })
+                    );
+                }
+                if (updates.length > 0) {
+                    await db.pendaftar.bulkPut(updates);
+                    await logActivity(
+                        'UPDATE',
+                        'pendaftar',
+                        're-register-gelombang',
+                        { count: updates.length },
+                        { source: sourceLabel, status: 'Baru' },
+                        currentUser?.username || 'Admin'
+                    );
+                    onUpdateList();
+                    showToast(`${updates.length} pendaftar dipindahkan ke gelombang baru dengan status "Baru".`, 'success');
+                    if (onAfterPromote) {
+                        await onAfterPromote(updates);
+                    }
+                }
+            },
+            {
+                confirmText: 'Pindahkan & Reset ke Baru',
+                confirmColor: 'blue',
+            }
+        );
+    };
     const [filterJenjang, setFilterJenjang] = useState('');
     const [filterStatus, setFilterStatus] = useState('');
     const [waInput, setWaInput] = useState('');
@@ -134,6 +240,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         status: 'Cadangan' | 'Ditolak';
         items: Pendaftar[];
         isBulk: boolean;
+        allowOverrideAccepted?: boolean;
     } | null>(null);
     const [selectedIds, setSelectedIds] = useState<number[]>([]);
     const [bulkStatusTarget, setBulkStatusTarget] = useState<PendaftarStatus | '__delete__' | ''>('');
@@ -254,8 +361,29 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         return healedPendaftarList.filter(p => matchesPsbTahunAjaran(p, filterTahunAjaran, activePsbTa));
     }, [healedPendaftarList, filterTahunAjaran, activePsbTa]);
 
+    const gelombangOptions = useMemo(() => {
+        const set = new Set<number>([1, 2]);
+        if (settings.psbConfig?.activeGelombang) {
+            set.add(parsePsbGelombangNumber(settings.psbConfig.activeGelombang, 1));
+        }
+        (settings.psbConfig?.templates || []).forEach(t => {
+            if (t.gelombang) set.add(parsePsbGelombangNumber(t.gelombang, 1));
+        });
+        yearScopedData.forEach(p => {
+            set.add(resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1));
+        });
+        return Array.from(set).sort((a, b) => a - b);
+    }, [yearScopedData, settings.psbConfig]);
+
+    const waveScopedData = useMemo(() => {
+        if (!filterGelombang) return yearScopedData;
+        return yearScopedData.filter(
+            p => String(resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1)) === filterGelombang
+        );
+    }, [yearScopedData, filterGelombang, settings.psbConfig?.activeGelombang]);
+
     const filteredData = useMemo(() => {
-        return yearScopedData.filter(p => {
+        return waveScopedData.filter(p => {
             const noReg = p.nomorRegistrasi || '';
             const phone = getPendaftarPhone(p);
             const matchSearch = p.namaLengkap.toLowerCase().includes(searchTerm.toLowerCase()) || 
@@ -266,19 +394,19 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             const matchStatus = !filterStatus || p.status === filterStatus;
             return matchSearch && matchJenjang && matchStatus;
         });
-    }, [yearScopedData, searchTerm, filterJenjang, filterStatus]);
+    }, [waveScopedData, searchTerm, filterJenjang, filterStatus]);
 
     const psbStats = useMemo(() => {
         return {
-            total: yearScopedData.length,
-            baru: yearScopedData.filter((p) => p.status === 'Baru').length,
-            verifikasi: yearScopedData.filter((p) => p.status === 'Verifikasi Berkas').length,
-            ujian: yearScopedData.filter((p) => p.status === 'Ujian Masuk').length,
-            cadangan: yearScopedData.filter((p) => p.status === 'Cadangan').length,
-            diterima: yearScopedData.filter((p) => p.status === 'Diterima').length,
-            ditolak: yearScopedData.filter((p) => p.status === 'Ditolak').length,
+            total: waveScopedData.length,
+            baru: waveScopedData.filter((p) => p.status === 'Baru').length,
+            verifikasi: waveScopedData.filter((p) => p.status === 'Verifikasi Berkas').length,
+            ujian: waveScopedData.filter((p) => p.status === 'Ujian Masuk').length,
+            cadangan: waveScopedData.filter((p) => p.status === 'Cadangan').length,
+            diterima: waveScopedData.filter((p) => p.status === 'Diterima').length,
+            ditolak: waveScopedData.filter((p) => p.status === 'Ditolak').length,
         };
-    }, [yearScopedData]);
+    }, [waveScopedData]);
 
     const getStatusBadgeClass = (status: string) => {
         switch (status) {
@@ -354,20 +482,35 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     const reservedIds = new Set(allLocal.map(p => p.id));
                     const itemsWithId: Pendaftar[] = [];
                     let mergedExistingCount = 0;
+                    const rejectedReRegistrations: Array<{ pendaftar: Pendaftar; existingWave: number; incomingWave: number; incoming?: Partial<Pendaftar> }> = [];
                     for (const rawItem of newItems) {
                         const rawExternalId = (rawItem as any)?.__cloudSubmissionId ?? (rawItem as any)?.submissionId ?? (rawItem as any)?.id;
                         const itemWithSubId = {
                             ...rawItem,
                             customData: withPsbCloudSubmissionId((rawItem as any)?.customData, rawExternalId),
                         };
+                        const rawWaveVal = (itemWithSubId as any)?.gelombang ?? (itemWithSubId as any)?.Gelombang;
+                        const hasExplicitDropboxWave = rawWaveVal !== undefined && rawWaveVal !== null && String(rawWaveVal).trim() !== '';
                         const healedItem = healPendaftarRecord({
                             ...itemWithSubId,
+                            ...(hasExplicitDropboxWave ? { gelombang: parsePsbGelombangNumber(rawWaveVal, 1) } : { gelombang: undefined }),
                             tahunAjaran: resolvePendaftarTahunAjaran(itemWithSubId, activePsbTa),
                             jenjangId: resolveJenjangIdFromInput((itemWithSubId as any).jenjangId || (itemWithSubId as any).jenjang, settings, settings.psbConfig?.targetJenjangId || 0)
                         }, settings);
-                        const existingMatch = findMatchingPendaftarInPool(workingPool, healedItem, activePsbTa);
+                        const candidateTa = healedItem.tahunAjaran || activePsbTa;
+                        const existingMatch = findMatchingPendaftarInPool(workingPool, healedItem, candidateTa);
                         if (existingMatch) {
-                            const merged = mergePendaftarRecordsPreservingProgress(existingMatch, healedItem, {
+                            const hasResolvedIncomingWave = typeof healedItem.gelombang === 'number' && Number.isFinite(healedItem.gelombang) && healedItem.gelombang >= 1;
+                            const incomingForMerge = (hasExplicitDropboxWave || hasResolvedIncomingWave)
+                                ? healedItem
+                                : { ...healedItem, gelombang: existingMatch.gelombang };
+                            const existingWave = resolvePendaftarGelombang(existingMatch, 1);
+                            const incomingWave = resolvePendaftarGelombang(incomingForMerge, existingWave);
+                            if (existingMatch.status === 'Ditolak' && incomingWave > existingWave) {
+                                rejectedReRegistrations.push({ pendaftar: existingMatch, existingWave, incomingWave, incoming: incomingForMerge });
+                                continue;
+                            }
+                            const merged = mergePendaftarRecordsPreservingProgress(existingMatch, incomingForMerge, {
                                 sourceType: 'cloud_form',
                             });
                             if (JSON.stringify({ ...merged, lastModified: 0 }) !== JSON.stringify({ ...existingMatch, lastModified: 0 })) {
@@ -385,7 +528,8 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         }
                         const prepared: Pendaftar = sanitizePendaftar({
                             ...healedItem,
-                            id: deriveDeterministicPsbId(healedItem, activePsbTa, reservedIds),
+                            gelombang: healedItem.gelombang || parsePsbGelombangNumber(settings.psbConfig?.activeGelombang, 1),
+                            id: deriveDeterministicPsbId(healedItem, candidateTa, reservedIds),
                             deleted: false,
                             lastModified: healedItem.lastModified || Date.now()
                         });
@@ -407,6 +551,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     } else if (psbDecryptRes.rejectedPlaintextCount === 0) {
                         showToast('Data di cloud sudah sinkron dengan lokal.', 'info');
                     }
+                    if (rejectedReRegistrations.length > 0) {
+                        promptPromoteRejectedReRegistrations(rejectedReRegistrations, 'Dropbox');
+                    }
                 } else if (psbDecryptRes.rejectedPlaintextCount === 0 && dropboxReport.rejectedPlaintextFiles.length === 0) {
                     showToast('Tidak ada data pendaftaran baru di Cloud (Folder Inbox).', 'info');
                 }
@@ -421,13 +568,41 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         }
     };
 
+    const copyTextWithFallback = async (text: string): Promise<boolean> => {
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                await navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch {
+            // fallback ke execCommand di bawah
+        }
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand('copy');
+            ta.remove();
+            return ok;
+        } catch {
+            return false;
+        }
+    };
+
     const handleCopyLatestBackendScript = async () => {
         const currentPsb = settings.psbConfig;
         const targetProvider: PsbCloudProvider =
             legacyBackendAlert?.provider || currentPsb?.backendProvider || 'gas';
 
         if (targetProvider === 'cloudflare_d1') {
-            await navigator.clipboard.writeText(PSB_CLOUDFLARE_D1_WORKER_SCRIPT.trim());
+            const ok = await copyTextWithFallback(PSB_CLOUDFLARE_D1_WORKER_SCRIPT.trim());
+            if (!ok) {
+                showToast('Gagal menyalin skrip Worker D1. Silakan salin manual dari menu Desain Formulir.', 'error');
+                return;
+            }
             clearPsbWorkerProbeCache();
             setLegacyBackendAlert((prev) =>
                 prev ? { ...prev, copied: true } : { provider: targetProvider, scriptVersion: null, copied: true }
@@ -439,7 +614,11 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             return;
         }
         if (targetProvider === 'cloudflare_r2') {
-            await navigator.clipboard.writeText(PSB_CLOUDFLARE_R2_WORKER_SCRIPT.trim());
+            const ok = await copyTextWithFallback(PSB_CLOUDFLARE_R2_WORKER_SCRIPT.trim());
+            if (!ok) {
+                showToast('Gagal menyalin skrip Worker R2. Silakan salin manual dari menu Desain Formulir.', 'error');
+                return;
+            }
             clearPsbWorkerProbeCache();
             setLegacyBackendAlert((prev) =>
                 prev ? { ...prev, copied: true } : { provider: targetProvider, scriptVersion: null, copied: true }
@@ -451,7 +630,11 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             return;
         }
         if (targetProvider === 'supabase') {
-            await navigator.clipboard.writeText(PSB_SUPABASE_SQL_SETUP.trim());
+            const ok = await copyTextWithFallback(PSB_SUPABASE_SQL_SETUP.trim());
+            if (!ok) {
+                showToast('Gagal menyalin skrip SQL Supabase. Silakan salin manual dari menu Desain Formulir.', 'error');
+                return;
+            }
             clearPsbSupabaseProbeCache();
             setLegacyBackendAlert((prev) =>
                 prev ? { ...prev, copied: true } : { provider: targetProvider, scriptVersion: null, copied: true }
@@ -482,12 +665,16 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     cloudAdminKey: admKey,
                 }));
             } catch {
-                // tetap lanjut menyalin script
+                showToast('Gagal menyimpan kunci GAS baru ke pengaturan. Pastikan Anda menyimpannya di Desain Formulir agar cocok dengan skrip yang disalin.', 'error');
             }
         }
         const cleanFolder = extractDriveFolderId(currentPsb?.driveFolderId || '');
         const latestScript = buildPsbGasScriptV31(cleanFolder, pubKey, admKey);
-        await navigator.clipboard.writeText(latestScript.trim());
+        const ok = await copyTextWithFallback(latestScript.trim());
+        if (!ok) {
+            showToast('Gagal menyalin skrip GAS. Silakan salin manual dari menu Desain Formulir.', 'error');
+            return;
+        }
         clearPsbGasProbeCache();
         setLegacyBackendAlert(prev => prev ? { ...prev, copied: true } : { provider: 'gas', scriptVersion: null, copied: true });
         showToast('Skrip GAS terbaru disalin! Tempel ke Apps Script, Deploy > Manage deployments > Edit > Version: New version, lalu jalankan makeExistingFilesPrivate() & terbitkan ulang formulir.', 'success');
@@ -612,6 +799,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
             let addedCount = 0;
             let updatedCount = 0;
+            const cloudRejectedReRegistrations: Array<{ pendaftar: Pendaftar; existingWave: number; incomingWave: number; incoming?: Partial<Pendaftar> }> = [];
             const allLocalPendaftar = await db.pendaftar.toArray();
             const workingExistingPool: Pendaftar[] = allLocalPendaftar.map(p => healPendaftarRecord(p, settings));
             const reservedIds = new Set<number>(allLocalPendaftar.map(p => p.id));
@@ -726,6 +914,11 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 const resolvedPendidikanWali = getVal('pendidikanWali', 'Pendidikan Wali', 'pendidikan_wali', 'pendidikanTerakhirWali', 'Pendidikan Terakhir Wali', 'pendidikanWalimurid') || genericPendidikan || resolvedPendidikanAyah || '';
                 const resolvedPenghasilanWali = getVal('penghasilanWali', 'Penghasilan Wali', 'penghasilan_wali', 'penghasilanWaliBulan', 'Penghasilan Wali / Bulan', 'penghasilanWalimurid', 'gajiWali') || genericPenghasilan || resolvedPenghasilanAyah || '';
 
+                const rawCloudWave = getVal('gelombang', 'Gelombang', 'gelombangPendaftaran', 'Gelombang Pendaftaran');
+                const hasExplicitCloudWave = rawCloudWave !== undefined && rawCloudWave !== null && String(rawCloudWave).trim() !== '';
+                const parsedCloudWave = hasExplicitCloudWave ? parsePsbGelombangNumber(rawCloudWave, 1) : undefined;
+                const cloudTahunAjaran = String(getVal('tahunAjaran', 'tahunAjaranAktif', 'Tahun Ajaran', 'psbTahunAjaran') || activePsbTa).trim();
+
                 const rawPendaftar: Pendaftar = {
                     id: 0,
                     deleted: false,
@@ -737,7 +930,13 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     jenisSantri: getVal('jenisSantri', 'jenis_santri', 'statusSantri') || 'Mondok - Baru',
                     kelasId: 0,
                     rombelId: 0,
-                    jenisKelamin: String(getVal('jenisKelamin', 'Jenis Kelamin', 'gender', 'jk') || '').toLowerCase().includes('p') ? 'Perempuan' : 'Laki-laki',
+                    jenisKelamin: (() => {
+                        const rawJk = String(getVal('jenisKelamin', 'Jenis Kelamin', 'gender', 'jk') || '').trim().toLowerCase();
+                        if (rawJk === 'p' || rawJk.startsWith('peremp') || rawJk.includes('wanita') || rawJk.includes('putri') || rawJk.includes('akhwat') || rawJk === 'female' || rawJk === 'f') {
+                            return 'Perempuan';
+                        }
+                        return 'Laki-laki';
+                    })(),
                     tempatLahir: getVal('tempatLahir', 'Tempat Lahir', 'tempat_lahir') || '',
                     tanggalLahir: getVal('tanggalLahir', 'Tanggal Lahir', 'tanggal_lahir', 'tglLahir') || '',
                     agama: getVal('agama', 'Agama') || 'Islam',
@@ -783,8 +982,8 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     tanggalMasuk: getVal('tanggalDaftar', 'Timestamp') || new Date().toISOString(),
                     status: 'Baru',
                     kewarganegaraan: getVal('kewarganegaraan') || 'WNI',
-                    gelombang: Number(getVal('gelombang')) || settings.psbConfig?.activeGelombang || 1,
-                    tahunAjaran: String(getVal('tahunAjaran', 'tahunAjaranAktif', 'Tahun Ajaran', 'psbTahunAjaran') || activePsbTa).trim(),
+                    gelombang: parsedCloudWave,
+                    tahunAjaran: cloudTahunAjaran,
                     
                     catatan: getVal('catatan', 'Catatan') || '',
                     jalurPendaftaran: getVal('jalurPendaftaran', 'Jalur Pendaftaran') || 'Reguler',
@@ -815,10 +1014,21 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 };
 
                 const healedCandidate = healPendaftarRecordWithDetails(rawPendaftar, settings).healed;
-                const existingPendaftar = findMatchingPendaftarInPool(workingExistingPool, healedCandidate, activePsbTa);
+                const candidateTa = healedCandidate.tahunAjaran || activePsbTa;
+                const existingPendaftar = findMatchingPendaftarInPool(workingExistingPool, healedCandidate, candidateTa);
 
                 if (existingPendaftar) {
-                    const merged = mergePendaftarRecordsPreservingProgress(existingPendaftar, healedCandidate, {
+                    const hasResolvedIncomingWave = typeof healedCandidate.gelombang === 'number' && Number.isFinite(healedCandidate.gelombang) && healedCandidate.gelombang >= 1;
+                    const incomingForMerge = (hasExplicitCloudWave || hasResolvedIncomingWave)
+                        ? healedCandidate
+                        : { ...healedCandidate, gelombang: existingPendaftar.gelombang };
+                    const existingWave = resolvePendaftarGelombang(existingPendaftar, 1);
+                    const incomingWave = resolvePendaftarGelombang(incomingForMerge, existingWave);
+                    if (existingPendaftar.status === 'Ditolak' && incomingWave > existingWave) {
+                        cloudRejectedReRegistrations.push({ pendaftar: existingPendaftar, existingWave, incomingWave, incoming: incomingForMerge });
+                        continue;
+                    }
+                    const merged = mergePendaftarRecordsPreservingProgress(existingPendaftar, incomingForMerge, {
                         sourceType: 'cloud_form',
                     });
                     const { healed: healedExisting, changed: healedChanged } = healPendaftarRecordWithDetails(merged, settings);
@@ -836,7 +1046,8 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
                 const cleanNewPendaftar = sanitizePendaftar({
                     ...healedCandidate,
-                    id: deriveDeterministicPsbId(healedCandidate, activePsbTa, reservedIds),
+                    gelombang: healedCandidate.gelombang || parsePsbGelombangNumber(settings.psbConfig?.activeGelombang, 1),
+                    id: deriveDeterministicPsbId(healedCandidate, candidateTa, reservedIds),
                     status: 'Baru',
                     deleted: false,
                 });
@@ -857,6 +1068,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             } else {
                 showToast(`Tidak ada data baru. Semua data di ${providerLabel} sudah sinkron dengan aplikasi.`, 'info');
             }
+            if (cloudRejectedReRegistrations.length > 0) {
+                promptPromoteRejectedReRegistrations(cloudRejectedReRegistrations, providerLabel);
+            }
 
         } catch (e: any) {
             console.error(e);
@@ -876,8 +1090,10 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             
             if (backupMatch && backupMatch[1]) {
                 const encoded = backupMatch[1].trim();
-                // Decode: Base64 -> String (escaped) -> String (UTF-8)
-                const jsonString = decodeURIComponent(escape(atob(encoded)));
+                // Decode Base64 UTF-8 safely without deprecated escape()
+                const binaryStr = atob(encoded);
+                const bytes = Uint8Array.from(binaryStr, (ch) => ch.charCodeAt(0));
+                const jsonString = new TextDecoder('utf-8').decode(bytes);
                 let data = JSON.parse(jsonString);
                 const env = tryParseE2eeEnvelope(data);
                 if (env) {
@@ -936,6 +1152,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             const workingPool: Pendaftar[] = [...allLocal];
             const reservedIds = new Set(allLocal.map((p) => p.id));
             const toSave: Pendaftar[] = [];
+            const quarantinedRejectedReRegs: Array<{ pendaftar: Pendaftar; existingWave: number; incomingWave: number; incoming?: Partial<Pendaftar> }> = [];
             for (const item of quarantinedPlaintextRows.rows) {
                 const rawExternalId = (item as any)?.__cloudSubmissionId ?? (item as any)?.submissionId ?? (item as any)?.id;
                 const healed = healPendaftarRecord({
@@ -944,8 +1161,15 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     tahunAjaran: resolvePendaftarTahunAjaran(item, activePsbTa),
                     jenjangId: resolveJenjangIdFromInput((item as any).jenjangId || (item as any).jenjang, settings, settings.psbConfig?.targetJenjangId || 0),
                 }, settings);
-                const existingMatch = findMatchingPendaftarInPool(workingPool, healed, activePsbTa);
+                const candidateTa = healed.tahunAjaran || activePsbTa;
+                const existingMatch = findMatchingPendaftarInPool(workingPool, healed, candidateTa);
                 if (existingMatch) {
+                    const existingWave = resolvePendaftarGelombang(existingMatch, 1);
+                    const incomingWave = resolvePendaftarGelombang(healed, existingWave);
+                    if (existingMatch.status === 'Ditolak' && incomingWave > existingWave) {
+                        quarantinedRejectedReRegs.push({ pendaftar: existingMatch, existingWave, incomingWave, incoming: healed });
+                        continue;
+                    }
                     const merged = mergePendaftarRecordsPreservingProgress(existingMatch, healed, {
                         sourceType: 'cloud_form',
                     });
@@ -960,7 +1184,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 } else {
                     const prepared = sanitizePendaftar({
                         ...healed,
-                        id: deriveDeterministicPsbId(healed, activePsbTa, reservedIds),
+                        id: deriveDeterministicPsbId(healed, candidateTa, reservedIds),
+                        status: 'Baru',
+                        gelombang: healed.gelombang || parsePsbGelombangNumber(settings.psbConfig?.activeGelombang, 1),
                         deleted: false,
                         lastModified: Date.now(),
                     });
@@ -972,6 +1198,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 await db.pendaftar.bulkPut(toSave);
                 await reconcileDuplicatePendaftarInDb(db, activePsbTa);
                 onUpdateList();
+            }
+            if (quarantinedRejectedReRegs.length > 0) {
+                promptPromoteRejectedReRegistrations(quarantinedRejectedReRegs, quarantinedPlaintextRows.source);
             }
             if (settings.cloudSyncConfig?.provider === 'firebase' && settings.e2eeConfig?.modules?.sync) {
                 try {
@@ -1035,7 +1264,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             tanggalMasuk: data.tanggalDaftar || new Date().toISOString(),
             status: 'Baru',
             kewarganegaraan: data.kewarganegaraan || 'WNI',
-            gelombang: Number(data.gelombang) || settings.psbConfig?.activeGelombang || 1,
+            gelombang: resolvePendaftarGelombang({ gelombang: data.gelombang, customData: JSON.stringify(customDataObj) }, settings.psbConfig?.activeGelombang || 1),
             tahunAjaran: data.tahunAjaran || data.tahunAjaranAktif || activePsbTa,
             customData: withPsbCloudSubmissionId(
                 Object.keys(customDataObj).length > 0 ? JSON.stringify(customDataObj) : (data.customData || '{}'),
@@ -1046,10 +1275,20 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         };
 
         const healedCandidate = healPendaftarRecord(rawPendaftar, settings);
+        const candidateTa = healedCandidate.tahunAjaran || activePsbTa;
         const allLocal = await db.pendaftar.toArray();
-        const existingMatch = findMatchingPendaftarInPool(allLocal, healedCandidate, activePsbTa);
+        const existingMatch = findMatchingPendaftarInPool(allLocal, healedCandidate, candidateTa);
 
         if (existingMatch) {
+            const existingWave = resolvePendaftarGelombang(existingMatch, 1);
+            const incomingWave = resolvePendaftarGelombang(healedCandidate, existingWave);
+            if (existingMatch.status === 'Ditolak' && incomingWave > existingWave) {
+                promptPromoteRejectedReRegistrations(
+                    [{ pendaftar: existingMatch, existingWave, incomingWave, incoming: healedCandidate }],
+                    'WhatsApp'
+                );
+                return;
+            }
             const merged = mergePendaftarRecordsPreservingProgress(existingMatch, healedCandidate, {
                 sourceType: 'cloud_form',
             });
@@ -1063,7 +1302,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         const reservedIds = new Set(allLocal.map(p => p.id));
         const newPendaftar = sanitizePendaftar({
             ...healedCandidate,
-            id: deriveDeterministicPsbId(healedCandidate, activePsbTa, reservedIds),
+            id: deriveDeterministicPsbId(healedCandidate, candidateTa, reservedIds),
         });
         await db.pendaftar.put(newPendaftar);
         void logActivity('INSERT', 'pendaftar', newPendaftar.id, null, { namaLengkap: newPendaftar.namaLengkap, source: 'WhatsApp' }, currentUser?.username || 'Admin');
@@ -1072,39 +1311,59 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
     const handleDelete = (id: number) => {
         if (!canWrite) return;
-        showConfirmation('Hapus Pendaftar?', 'Data pendaftar akan dipindahkan ke arsip hapus.', async () => {
-            await db.transaction('rw', db.pendaftar, async () => {
-                const rawKey = id as unknown;
-                const numericCandidate = Number(rawKey);
-                const existing =
-                    (await db.pendaftar.get(rawKey as any)) ||
-                    (Number.isFinite(numericCandidate) && numericCandidate > 0
-                        ? await db.pendaftar.get(Math.floor(numericCandidate))
-                        : undefined);
-                if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
-                    await db.pendaftar.delete(rawKey as any);
+        const target = healedPendaftarList.find(p => Number(p.id) === Number(id) || (p.id as unknown) === (id as unknown));
+        const isAccepted = target ? isProtectedAccepted(target) : false;
+        const title = isAccepted ? 'Hapus Pendaftar Diterima?' : 'Hapus Pendaftar?';
+        const message = isAccepted
+            ? `${target?.namaLengkap || 'Pendaftar ini'} saat ini berstatus "Diterima"${target?.santriId ? ' dan sudah terhubung ke Data Santri' : ''}.\n\nMenghapus data PSB ini tidak akan menghapus Data Santri maupun tagihan aktif. Lanjutkan?`
+            : 'Data pendaftar akan dipindahkan ke arsip hapus.';
+        showConfirmation(title, message, async () => {
+            try {
+                let deletedLogTarget: { id: number; namaLengkap: string; status: PendaftarStatus } | null = null;
+                await db.transaction('rw', db.pendaftar, async () => {
+                    const rawKey = id as unknown;
+                    const numericCandidate = Number(rawKey);
+                    const existing =
+                        (await db.pendaftar.get(rawKey as any)) ||
+                        (Number.isFinite(numericCandidate) && numericCandidate > 0
+                            ? await db.pendaftar.get(Math.floor(numericCandidate))
+                            : undefined);
+                    if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                        await db.pendaftar.delete(rawKey as any);
+                    }
+                    if (existing) {
+                        const resolvedId =
+                            Number.isFinite(Number(existing.id)) && Number(existing.id) > 0
+                                ? Math.floor(Number(existing.id))
+                                : deriveDeterministicPsbId(existing, activePsbTa);
+                        await db.pendaftar.put(sanitizePendaftar({ ...existing, id: resolvedId, deleted: true, lastModified: Date.now() }));
+                        deletedLogTarget = { id: resolvedId, namaLengkap: existing.namaLengkap, status: existing.status };
+                    }
+                });
+                if (deletedLogTarget) {
+                    const logItem: { id: number; namaLengkap: string; status: PendaftarStatus } = deletedLogTarget;
+                    await logActivity('DELETE', 'pendaftar', logItem.id, { namaLengkap: logItem.namaLengkap, status: logItem.status }, null, currentUser?.username || 'Admin');
                 }
-                if (existing) {
-                    const resolvedId =
-                        Number.isFinite(Number(existing.id)) && Number(existing.id) > 0
-                            ? Math.floor(Number(existing.id))
-                            : deriveDeterministicPsbId(existing, activePsbTa);
-                    await db.pendaftar.put(sanitizePendaftar({ ...existing, id: resolvedId, deleted: true, lastModified: Date.now() }));
-                    await logActivity('DELETE', 'pendaftar', resolvedId, { namaLengkap: existing.namaLengkap, status: existing.status }, null, currentUser?.username || 'Admin');
-                }
-            });
-            onUpdateList();
-            showToast('Pendaftar dihapus', 'success');
-        }, { confirmColor: 'red' });
+                onUpdateList();
+                showToast('Pendaftar dihapus', 'success');
+            } catch (err: any) {
+                showAlert('Gagal Hapus Pendaftar', err?.message || 'Terjadi kesalahan saat menghapus data pendaftar.');
+            }
+        }, { confirmColor: 'red', confirmText: isAccepted ? 'Ya, Tetap Hapus' : undefined });
     }
 
     const handleBulkDelete = () => {
         if (!canWrite || selectedIds.length === 0) return;
         const targetIds = Array.from(new Set(selectedIds));
         const count = targetIds.length;
+        const protectedCount = selectedPendaftarObjects.filter(p => isProtectedAccepted(p)).length;
+        const title = protectedCount > 0 ? `Hapus ${count} Pendaftar (Termasuk Diterima)?` : `Hapus ${count} Pendaftar?`;
+        const message = protectedCount > 0
+            ? `${protectedCount} dari ${count} pendaftar terpilih berstatus "Diterima" atau sudah terhubung ke Data Santri.\n\nMenghapus data PSB tidak akan menghapus Data Santri maupun tagihan aktif. Tetap lanjutkan menghapus ${count} data pendaftar?`
+            : `Apakah Anda yakin ingin menghapus ${count} data pendaftar yang dipilih?`;
         showConfirmation(
-            `Hapus ${count} Pendaftar?`,
-            `Apakah Anda yakin ingin menghapus ${count} data pendaftar yang dipilih?`,
+            title,
+            message,
             async () => {
                 try {
                     const now = Date.now();
@@ -1150,7 +1409,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     showAlert('Gagal Menghapus Data', e.message || 'Terjadi kesalahan saat menghapus data.');
                 }
             },
-            { confirmColor: 'red', confirmText: `Hapus (${count})` }
+            { confirmColor: 'red', confirmText: protectedCount > 0 ? `Ya, Hapus (${count})` : `Hapus (${count})` }
         );
     };
 
@@ -1322,9 +1581,11 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 const avgUjian = calculatePsbAverageScore(pendaftar.nilaiUjian);
                 const psbMetaParts: string[] = [`No. Reg PSB: **${regNo}**`];
                 if (pendaftar.tahunAjaran) psbMetaParts.push(`TA Masuk: ${pendaftar.tahunAjaran}`);
+                psbMetaParts.push(`Gelombang ${resolvePendaftarGelombang(pendaftar, settings.psbConfig?.activeGelombang || 1)}`);
                 if (pendaftar.jalurPendaftaran) psbMetaParts.push(`Jalur: ${pendaftar.jalurPendaftaran}`);
                 if (berkasDone.length > 0) psbMetaParts.push(`Berkas Posko: ${berkasDone.length}/5 (${berkasDone.join(', ')})`);
-                if (avgUjian > 0) {
+                const hasAnyScore = hasPsbExamScore(pendaftar.nilaiUjian);
+                if (hasAnyScore) {
                     const rek = pendaftar.nilaiUjian?.rekomendasi ? ` (${pendaftar.nilaiUjian.rekomendasi})` : '';
                     psbMetaParts.push(`Skor Ujian PSB: **${avgUjian}**${rek}`);
                 }
@@ -1553,10 +1814,14 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             let billingMonth = nowDate.getMonth() + 1;
             let billingYear = nowDate.getFullYear();
             if (billingOption?.jatuhTempo) {
-                const jtDate = new Date(billingOption.jatuhTempo);
-                if (!isNaN(jtDate.getTime())) {
-                    billingMonth = jtDate.getMonth() + 1;
-                    billingYear = jtDate.getFullYear();
+                const jtIso = extractLocalIsoDate(billingOption.jatuhTempo);
+                if (jtIso && jtIso.length >= 7) {
+                    const parsedYear = parseInt(jtIso.slice(0, 4), 10);
+                    const parsedMonth = parseInt(jtIso.slice(5, 7), 10);
+                    if (Number.isFinite(parsedYear) && Number.isFinite(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12) {
+                        billingYear = parsedYear;
+                        billingMonth = parsedMonth;
+                    }
                 }
             } else {
                 const targetAcadYear = ensuredTa.yearConfig || settings.academicYears?.find(
@@ -1904,12 +2169,152 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         );
     };
 
+    const handleBulkWaveApply = async (targetWave: number) => {
+        if (!canWrite || selectedPendaftarObjects.length === 0) return;
+        const cleanWave = parsePsbGelombangNumber(targetWave, 1);
+        const executeMove = async () => {
+            const targetIds = new Set(selectedPendaftarObjects.map(p => p.id));
+            const now = Date.now();
+            try {
+                await db.transaction('rw', db.pendaftar, async () => {
+                    const updates: Pendaftar[] = [];
+                    for (const p of selectedPendaftarObjects) {
+                        const rawKey = p.id as unknown;
+                        const numericCandidate = Number(rawKey);
+                        const existing =
+                            (await db.pendaftar.get(rawKey as any)) ||
+                            (Number.isFinite(numericCandidate) && numericCandidate > 0
+                                ? await db.pendaftar.get(Math.floor(numericCandidate))
+                                : undefined);
+                        const base = existing || p;
+                        const resolvedId =
+                            Number.isFinite(Number(base.id)) && Number(base.id) > 0
+                                ? Math.floor(Number(base.id))
+                                : deriveDeterministicPsbId(base, activePsbTa);
+                        if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                            await db.pendaftar.delete(rawKey as any);
+                        }
+                        const customObj = { ...parsePsbCustomDataSafe(base.customData) };
+                        for (const k of Object.keys(customObj)) {
+                            const nk = k.toLowerCase().replace(/^custom_/, '').replace(/[^a-z0-9]/g, '');
+                            if (nk === 'gelombang' || nk === 'gelombangpendaftaran') {
+                                delete customObj[k];
+                            }
+                        }
+                        updates.push(sanitizePendaftar({
+                            ...base,
+                            id: resolvedId,
+                            gelombang: cleanWave,
+                            customData: Object.keys(customObj).length > 0 ? JSON.stringify(customObj) : '{}',
+                            lastModified: now,
+                        }));
+                    }
+                    if (updates.length > 0) {
+                        await db.pendaftar.bulkPut(updates);
+                    }
+                });
+                await logActivity('UPDATE', 'pendaftar', 'bulk-gelombang', { count: targetIds.size }, { gelombang: cleanWave }, currentUser?.username || 'Admin');
+                setBulkStatusTarget('');
+                onUpdateList();
+                showToast(`${targetIds.size} pendaftar dipindahkan ke Gelombang ${cleanWave}.`, 'success');
+            } catch (err: any) {
+                showAlert('Gagal Ubah Gelombang', err?.message || 'Terjadi kesalahan saat memindahkan gelombang.');
+            }
+        };
+
+        const protectedCount = selectedPendaftarObjects.filter(p => isProtectedAccepted(p)).length;
+        const rejectedCount = selectedPendaftarObjects.filter(p => p.status === 'Ditolak').length;
+        if (protectedCount > 0 || rejectedCount > 0) {
+            const notes: string[] = [];
+            if (protectedCount > 0) {
+                notes.push(`${protectedCount} pendaftar berstatus "Diterima" atau sudah terhubung ke Data Santri`);
+            }
+            if (rejectedCount > 0) {
+                notes.push(`${rejectedCount} pendaftar berstatus "Ditolak" (status tidak otomatis direset)`);
+            }
+            showConfirmation(
+                `Pindahkan ${selectedPendaftarObjects.length} Pendaftar ke Gelombang ${cleanWave}?`,
+                `Perhatian: ${notes.join(' dan ')}. Tetap pindahkan ke Gelombang ${cleanWave}?`,
+                () => {
+                    void executeMove();
+                },
+                { confirmText: `Ya, Pindahkan ke Gel. ${cleanWave}`, confirmColor: 'amber' }
+            );
+            return;
+        }
+        await executeMove();
+    };
+
+    const isProtectedAccepted = (p: Pendaftar) => p.status === 'Diterima' || Boolean(p.santriId);
+
     const handleQuickStatusChange = async (pendaftar: Pendaftar, newStatus: PendaftarStatus) => {
         if (!canWrite) return;
         if (newStatus === 'Diterima') {
             setAcceptancePendaftar(pendaftar);
             return;
         }
+        const runUpdate = async () => {
+            try {
+                const now = Date.now();
+                await db.transaction('rw', db.pendaftar, async () => {
+                    const rawKey = pendaftar.id as unknown;
+                    const numericCandidate = Number(rawKey);
+                    const existing =
+                        (await db.pendaftar.get(rawKey as any)) ||
+                        (Number.isFinite(numericCandidate) && numericCandidate > 0
+                            ? await db.pendaftar.get(Math.floor(numericCandidate))
+                            : undefined);
+                    const base = existing || pendaftar;
+                    const resolvedId =
+                        Number.isFinite(Number(base.id)) && Number(base.id) > 0
+                            ? Math.floor(Number(base.id))
+                            : deriveDeterministicPsbId(base, activePsbTa);
+                    if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                        await db.pendaftar.delete(rawKey as any);
+                    }
+                    const updated: Pendaftar = sanitizePendaftar({
+                        ...base,
+                        id: resolvedId,
+                        tahunAjaran: base.tahunAjaran || activePsbTa,
+                        status: newStatus,
+                        tanggalStatus: base.status !== newStatus ? new Date(now).toISOString() : base.tanggalStatus,
+                        deleted: false,
+                        lastModified: now
+                    });
+                    await db.pendaftar.put(updated);
+                    await reconcileDuplicatePendaftarInDb(db, activePsbTa);
+                });
+                onUpdateList();
+                showToast(`Status ${pendaftar.namaLengkap} diubah menjadi "${newStatus}".`, 'success');
+            } catch (e: any) {
+                showAlert('Gagal Ubah Status', e.message);
+            }
+        };
+
+        if (isProtectedAccepted(pendaftar)) {
+            const linkNote = pendaftar.santriId
+                ? ' Data ini sudah terhubung dengan Data Santri & kemungkinan memiliki tagihan aktif.'
+                : '';
+            showConfirmation(
+                'Ubah Status Pendaftar Diterima?',
+                `${pendaftar.namaLengkap} saat ini berstatus "Diterima".${linkNote}\n\nMengubah status PSB menjadi "${newStatus}" tidak akan menghapus data Santri maupun tagihan. Lanjutkan?`,
+                () => {
+                    if (newStatus === 'Cadangan' || newStatus === 'Ditolak') {
+                        setDecisionModalState({
+                            status: newStatus,
+                            items: [pendaftar],
+                            isBulk: false,
+                            allowOverrideAccepted: true,
+                        });
+                    } else {
+                        void runUpdate();
+                    }
+                },
+                { confirmText: `Ya, Ubah ke ${newStatus}`, confirmColor: 'red' }
+            );
+            return;
+        }
+
         if (newStatus === 'Cadangan' || newStatus === 'Ditolak') {
             setDecisionModalState({
                 status: newStatus,
@@ -1919,41 +2324,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             return;
         }
 
-        try {
-            const now = Date.now();
-            await db.transaction('rw', db.pendaftar, async () => {
-                const rawKey = pendaftar.id as unknown;
-                const numericCandidate = Number(rawKey);
-                const existing =
-                    (await db.pendaftar.get(rawKey as any)) ||
-                    (Number.isFinite(numericCandidate) && numericCandidate > 0
-                        ? await db.pendaftar.get(Math.floor(numericCandidate))
-                        : undefined);
-                const base = existing || pendaftar;
-                const resolvedId =
-                    Number.isFinite(Number(base.id)) && Number(base.id) > 0
-                        ? Math.floor(Number(base.id))
-                        : deriveDeterministicPsbId(base, activePsbTa);
-                if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
-                    await db.pendaftar.delete(rawKey as any);
-                }
-                const updated: Pendaftar = sanitizePendaftar({
-                    ...base,
-                    id: resolvedId,
-                    tahunAjaran: base.tahunAjaran || activePsbTa,
-                    status: newStatus,
-                    tanggalStatus: base.status !== newStatus ? new Date(now).toISOString() : base.tanggalStatus,
-                    deleted: false,
-                    lastModified: now
-                });
-                await db.pendaftar.put(updated);
-                await reconcileDuplicatePendaftarInDb(db, activePsbTa);
-            });
-            onUpdateList();
-            showToast(`Status ${pendaftar.namaLengkap} diubah menjadi "${newStatus}".`, 'success');
-        } catch (e: any) {
-            showAlert('Gagal Ubah Status', e.message);
-        }
+        await runUpdate();
     };
 
     const handleBulkStatusApply = async (targetStatus: PendaftarStatus) => {
@@ -1964,11 +2335,27 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             setBulkAcceptanceList(selectedPendaftarObjects);
             return;
         }
+
+        const eligibleItems = selectedPendaftarObjects.filter((p) => !isProtectedAccepted(p));
+        const protectedCount = selectedPendaftarObjects.length - eligibleItems.length;
+        if (eligibleItems.length === 0) {
+            showAlert(
+                'Status Diterima Dilindungi',
+                `Semua (${protectedCount}) pendaftar terpilih sudah berstatus "Diterima" atau terhubung ke Data Santri. Ubah satu per satu jika memang perlu membatalkan status Diterima.`
+            );
+            setBulkStatusTarget('');
+            return;
+        }
+
         if (targetStatus === 'Cadangan' || targetStatus === 'Ditolak') {
+            if (protectedCount > 0) {
+                showToast(`${protectedCount} pendaftar berstatus "Diterima" dilewati dan tetap terlindungi.`, 'info');
+            }
             setDecisionModalState({
                 status: targetStatus,
-                items: selectedPendaftarObjects,
+                items: eligibleItems,
                 isBulk: true,
+                allowOverrideAccepted: false,
             });
             return;
         }
@@ -1978,7 +2365,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             const statusIso = new Date(now).toISOString();
             await db.transaction('rw', db.pendaftar, async () => {
                 const updatedItems: Pendaftar[] = [];
-                for (const p of selectedPendaftarObjects) {
+                for (const p of eligibleItems) {
                     const rawKey = p.id as unknown;
                     const numericCandidate = Number(rawKey);
                     const existing =
@@ -1987,6 +2374,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                             ? await db.pendaftar.get(Math.floor(numericCandidate))
                             : undefined);
                     const base = existing || p;
+                    if (isProtectedAccepted(base)) continue;
                     const resolvedId =
                         Number.isFinite(Number(base.id)) && Number(base.id) > 0
                             ? Math.floor(Number(base.id))
@@ -2010,7 +2398,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                 await reconcileDuplicatePendaftarInDb(db, activePsbTa);
             });
             onUpdateList();
-            showToast(`Status ${selectedPendaftarObjects.length} pendaftar berhasil diubah menjadi "${targetStatus}".`, 'success');
+            showToast(
+                protectedCount > 0
+                    ? `Status ${eligibleItems.length} pendaftar diubah ke "${targetStatus}" (${protectedCount} status "Diterima" dipertahankan).`
+                    : `Status ${eligibleItems.length} pendaftar berhasil diubah menjadi "${targetStatus}".`,
+                protectedCount > 0 ? 'info' : 'success'
+            );
             setBulkStatusTarget('');
         } catch (e: any) {
             showAlert('Gagal Ubah Status Massal', e.message || 'Terjadi kesalahan.');
@@ -2023,9 +2416,11 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         waOption: PsbDecisionWaOption
     ) => {
         if (!canWrite || targetItems.length === 0) return;
+        const allowOverrideAccepted = Boolean(decisionModalState?.allowOverrideAccepted);
         const now = Date.now();
         const statusIso = new Date(now).toISOString();
         const updatedRecords: Pendaftar[] = [];
+        let protectedSkippedCount = 0;
 
         await db.transaction('rw', db.pendaftar, async () => {
             for (const p of targetItems) {
@@ -2037,6 +2432,10 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         ? await db.pendaftar.get(Math.floor(numericCandidate))
                         : undefined);
                 const base = existing || p;
+                if (!allowOverrideAccepted && isProtectedAccepted(base)) {
+                    protectedSkippedCount++;
+                    continue;
+                }
                 const resolvedId =
                     Number.isFinite(Number(base.id)) && Number(base.id) > 0
                         ? Math.floor(Number(base.id))
@@ -2064,11 +2463,16 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
 
         onUpdateList();
         setBulkStatusTarget('');
+        if (updatedRecords.length === 0 && protectedSkippedCount > 0) {
+            showToast(`${protectedSkippedCount} pendaftar berstatus "Diterima" dipertahankan.`, 'info');
+            return;
+        }
+        const protectedSuffix = protectedSkippedCount > 0 ? ` (${protectedSkippedCount} status "Diterima" dipertahankan)` : '';
         showToast(
             updatedRecords.length === 1
-                ? `Status ${updatedRecords[0].namaLengkap} diubah menjadi "${targetStatus}".`
-                : `Status ${updatedRecords.length} pendaftar berhasil diubah menjadi "${targetStatus}".`,
-            'success'
+                ? `Status ${updatedRecords[0].namaLengkap} diubah menjadi "${targetStatus}"${protectedSuffix}.`
+                : `Status ${updatedRecords.length} pendaftar berhasil diubah menjadi "${targetStatus}"${protectedSuffix}.`,
+            protectedSkippedCount > 0 ? 'info' : 'success'
         );
 
         if (waOption?.enabled && updatedRecords.length > 0) {
@@ -2105,15 +2509,71 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         }
     };
 
-    const handleSavePendaftar = async (data: Omit<Pendaftar, 'id'>): Promise<number | void> => {
+    const handleSavePendaftar = async (
+        data: Omit<Pendaftar, 'id'>,
+        options?: { onDuplicateResolved?: (targetId: number) => Promise<void> }
+    ): Promise<number | 'deferred' | void> => {
         if (!canWrite) return;
-        const newId = generateSyncSafeId();
-        const newRecord: Pendaftar = sanitizePendaftar({
+        const now = Date.now();
+        const candidateTa = data.tahunAjaran || activePsbTa;
+        const healedCandidate = healPendaftarRecord({
             ...data,
-            id: newId,
-            tahunAjaran: data.tahunAjaran || activePsbTa,
+            tahunAjaran: candidateTa,
             deleted: false,
-            lastModified: Date.now()
+            lastModified: now,
+        }, settings);
+        const allLocal = await db.pendaftar.toArray();
+        const existingMatch = findMatchingPendaftarInPool(allLocal, healedCandidate, candidateTa);
+        if (existingMatch) {
+            const existingWave = resolvePendaftarGelombang(existingMatch, 1);
+            const incomingWave = resolvePendaftarGelombang(healedCandidate, existingWave);
+            if (existingMatch.status === 'Ditolak' && incomingWave > existingWave) {
+                promptPromoteRejectedReRegistrations(
+                    [{ pendaftar: existingMatch, existingWave, incomingWave, incoming: healedCandidate }],
+                    'Input Manual',
+                    async (promotedRecords) => {
+                        const target = promotedRecords[0] || existingMatch;
+                        if (options?.onDuplicateResolved) {
+                            await options.onDuplicateResolved(target.id);
+                        }
+                        setIsPendaftarModalOpen(false);
+                    }
+                );
+                return 'deferred';
+            }
+            showConfirmation(
+                'Data Serupa Ditemukan',
+                `Ditemukan data serupa atas nama "${existingMatch.namaLengkap}" (Gel. ${existingWave}, Status: "${existingMatch.status}").\n\nGabungkan field yang belum terisi ke data lama tanpa mengubah status dan informasi yang sudah ada?`,
+                async () => {
+                    try {
+                        const merged = mergePendaftarRecordsPreservingProgress(existingMatch, healedCandidate, {
+                            sourceType: 'cloud_form',
+                        });
+                        const saved = sanitizePendaftar({ ...merged, id: existingMatch.id, lastModified: Date.now() });
+                        await db.pendaftar.put(saved);
+                        await logActivity('UPDATE', 'pendaftar', saved.id, { status: existingMatch.status }, { namaLengkap: saved.namaLengkap, source: 'Input Manual (Gabung Duplikat)' }, currentUser?.username || 'Admin');
+                        onUpdateList();
+                        showToast(`Data ${saved.namaLengkap} digabung ke data lama (status "${saved.status}" dipertahankan).`, 'info');
+                        if (options?.onDuplicateResolved) {
+                            await options.onDuplicateResolved(saved.id);
+                        }
+                        setIsPendaftarModalOpen(false);
+                    } catch (err: any) {
+                        showAlert('Gagal Menggabung Data', err?.message || 'Terjadi kesalahan saat menggabungkan data pendaftar.');
+                    }
+                },
+                { confirmText: 'Gabung ke Data Lama', confirmColor: 'blue' }
+            );
+            return 'deferred';
+        }
+        const reservedIds = new Set(allLocal.map(p => p.id));
+        const newId = deriveDeterministicPsbId(healedCandidate, candidateTa, reservedIds);
+        const newRecord: Pendaftar = sanitizePendaftar({
+            ...healedCandidate,
+            id: newId,
+            tahunAjaran: candidateTa,
+            deleted: false,
+            lastModified: now,
         });
         await db.pendaftar.put(newRecord);
         await logActivity('INSERT', 'pendaftar', newId, null, { namaLengkap: newRecord.namaLengkap, status: newRecord.status }, currentUser?.username || 'Admin');
@@ -2122,54 +2582,81 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         return newId;
     }
 
-    const handleUpdatePendaftar = async (data: Pendaftar) => {
+    const handleUpdatePendaftar = async (data: Pendaftar): Promise<'deferred' | void> => {
         if (!canWrite) return;
-        const now = Date.now();
-        let resolvedId = Number(data.id);
-        let prevSnap: { namaLengkap: string; status: PendaftarStatus } | null = null;
-        let savedRecord: Pendaftar | null = null;
+        const performUpdate = async () => {
+            const now = Date.now();
+            let resolvedId = Number(data.id);
+            let prevSnap: { namaLengkap: string; status: PendaftarStatus } | null = null;
+            let savedRecord: Pendaftar | null = null;
 
-        await db.transaction('rw', db.pendaftar, async () => {
-            const rawKey = data.id as unknown;
-            const numericCandidate = Number(rawKey);
-            const existing =
-                (await db.pendaftar.get(rawKey as any)) ||
-                (Number.isFinite(numericCandidate) && numericCandidate > 0
-                    ? await db.pendaftar.get(Math.floor(numericCandidate))
-                    : undefined);
-            resolvedId =
-                Number.isFinite(Number(existing?.id ?? data.id)) && Number(existing?.id ?? data.id) > 0
-                    ? Math.floor(Number(existing?.id ?? data.id))
-                    : deriveDeterministicPsbId(data, activePsbTa);
-            if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
-                await db.pendaftar.delete(rawKey as any);
-            }
-            if (existing) {
-                prevSnap = { namaLengkap: existing.namaLengkap, status: existing.status };
-            }
-            const updated = sanitizePendaftar({
-                ...data,
-                id: resolvedId,
-                tahunAjaran: data.tahunAjaran || existing?.tahunAjaran || activePsbTa,
-                tanggalStatus: existing && existing.status !== data.status ? new Date(now).toISOString() : (data.tanggalStatus || existing?.tanggalStatus),
-                deleted: false,
-                lastModified: now
+            await db.transaction('rw', db.pendaftar, async () => {
+                const rawKey = data.id as unknown;
+                const numericCandidate = Number(rawKey);
+                const existing =
+                    (await db.pendaftar.get(rawKey as any)) ||
+                    (Number.isFinite(numericCandidate) && numericCandidate > 0
+                        ? await db.pendaftar.get(Math.floor(numericCandidate))
+                        : undefined);
+                resolvedId =
+                    Number.isFinite(Number(existing?.id ?? data.id)) && Number(existing?.id ?? data.id) > 0
+                        ? Math.floor(Number(existing?.id ?? data.id))
+                        : deriveDeterministicPsbId(data, activePsbTa);
+                if (typeof rawKey !== 'number' && rawKey !== undefined && rawKey !== null) {
+                    await db.pendaftar.delete(rawKey as any);
+                }
+                if (existing) {
+                    prevSnap = { namaLengkap: existing.namaLengkap, status: existing.status };
+                }
+                const updated = sanitizePendaftar({
+                    ...data,
+                    id: resolvedId,
+                    tahunAjaran: data.tahunAjaran || existing?.tahunAjaran || activePsbTa,
+                    tanggalStatus: existing && existing.status !== data.status ? new Date(now).toISOString() : (data.tanggalStatus || existing?.tanggalStatus),
+                    deleted: false,
+                    lastModified: now
+                });
+                savedRecord = updated;
+                await db.pendaftar.put(updated);
+                await reconcileDuplicatePendaftarInDb(db, activePsbTa);
             });
-            savedRecord = updated;
-            await db.pendaftar.put(updated);
-            await reconcileDuplicatePendaftarInDb(db, activePsbTa);
-        });
 
-        await logActivity(
-            'UPDATE',
-            'pendaftar',
-            resolvedId,
-            prevSnap,
-            { namaLengkap: (savedRecord as any)?.namaLengkap || data.namaLengkap, status: (savedRecord as any)?.status || data.status },
-            currentUser?.username || 'Admin'
-        );
-        onUpdateList();
-        showToast('Data pendaftar diperbarui', 'success');
+            await logActivity(
+                'UPDATE',
+                'pendaftar',
+                resolvedId,
+                prevSnap,
+                { namaLengkap: (savedRecord as any)?.namaLengkap || data.namaLengkap, status: (savedRecord as any)?.status || data.status },
+                currentUser?.username || 'Admin'
+            );
+            onUpdateList();
+            showToast('Data pendaftar diperbarui', 'success');
+        };
+
+        const rawKey = data.id as unknown;
+        const numericCandidate = Number(rawKey);
+        const currentExisting =
+            (await db.pendaftar.get(rawKey as any)) ||
+            (Number.isFinite(numericCandidate) && numericCandidate > 0
+                ? await db.pendaftar.get(Math.floor(numericCandidate))
+                : undefined);
+        if (currentExisting && isProtectedAccepted(currentExisting) && data.status !== 'Diterima') {
+            const linkNote = currentExisting.santriId
+                ? ' Data ini sudah terhubung dengan Data Santri & kemungkinan memiliki tagihan aktif.'
+                : '';
+            showConfirmation(
+                'Ubah Status Pendaftar Diterima?',
+                `${currentExisting.namaLengkap} saat ini berstatus "Diterima".${linkNote}\n\nMengubah status PSB menjadi "${data.status}" tidak akan menghapus Data Santri maupun tagihan. Lanjutkan menyimpan perubahan?`,
+                async () => {
+                    await performUpdate();
+                    setIsPendaftarModalOpen(false);
+                },
+                { confirmText: `Ya, Ubah ke ${data.status}`, confirmColor: 'red' }
+            );
+            return 'deferred';
+        }
+
+        await performUpdate();
     }
 
     const handleOpenZipArchiveModal = () => {
@@ -2252,22 +2739,30 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         const workingPool: Pendaftar[] = [...allLocal];
         const reservedIds = new Set(allLocal.map(p => p.id));
         const toPut: Pendaftar[] = [];
+        const bulkRejectedReRegs: Array<{ pendaftar: Pendaftar; existingWave: number; incomingWave: number; incoming?: Partial<Pendaftar> }> = [];
 
         for (const d of data) {
+            const candidateTa = d.tahunAjaran || activePsbTa;
             const candidate = sanitizePendaftar({
                 ...d,
-                id: d.id || 1,
+                id: d.id || 0,
                 status: d.status || 'Baru',
-                tahunAjaran: d.tahunAjaran || activePsbTa,
-                gelombang: d.gelombang || settings.psbConfig?.activeGelombang || 1,
+                tahunAjaran: candidateTa,
+                gelombang: parsePsbGelombangNumber(d.gelombang, settings.psbConfig?.activeGelombang || 1),
                 tanggalDaftar: d.tanggalDaftar || new Date().toISOString(),
                 tanggalMasuk: d.tanggalDaftar || new Date().toISOString(),
                 jalurPendaftaran: d.jalurPendaftaran || 'Reguler',
                 deleted: false,
                 lastModified: now,
             });
-            const existingMatch = findMatchingPendaftarInPool(workingPool, candidate, activePsbTa);
+            const existingMatch = findMatchingPendaftarInPool(workingPool, candidate, candidateTa);
             if (existingMatch) {
+                const existingWave = resolvePendaftarGelombang(existingMatch, 1);
+                const incomingWave = resolvePendaftarGelombang(candidate, existingWave);
+                if (existingMatch.status === 'Ditolak' && incomingWave > existingWave) {
+                    bulkRejectedReRegs.push({ pendaftar: existingMatch, existingWave, incomingWave, incoming: candidate });
+                    continue;
+                }
                 const merged = mergePendaftarRecordsPreservingProgress(existingMatch, candidate, {
                     sourceType: 'cloud_form',
                 });
@@ -2278,8 +2773,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
             } else {
                 const saved = sanitizePendaftar({
                     ...candidate,
-                    id: d.id || deriveDeterministicPsbId(candidate, activePsbTa, reservedIds),
+                    id: d.id || deriveDeterministicPsbId(candidate, candidateTa, reservedIds),
                 });
+                reservedIds.add(saved.id);
                 workingPool.push(saved);
                 toPut.push(saved);
             }
@@ -2291,6 +2787,9 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
         await reconcileDuplicatePendaftarInDb(db, activePsbTa);
         onUpdateList();
         showToast(`${toPut.length} pendaftar ditambahkan.`, 'success');
+        if (bulkRejectedReRegs.length > 0) {
+            promptPromoteRejectedReRegistrations(bulkRejectedReRegs, 'Input Massal');
+        }
     }
 
     const handleOpenDocument = async (urlOrBase64: string, pendaftarId?: number) => {
@@ -2641,6 +3140,17 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                         ))}
                     </select>
                     <select
+                        value={filterGelombang}
+                        onChange={e => setFilterGelombang(e.target.value)}
+                        className="border border-gray-300 rounded-lg px-3 py-2 text-sm sm:w-40 bg-white font-semibold text-slate-800"
+                        title="Filter Gelombang Pendaftaran"
+                    >
+                        <option value="">Semua Gelombang</option>
+                        {gelombangOptions.map(w => (
+                            <option key={w} value={String(w)}>Gelombang {w}</option>
+                        ))}
+                    </select>
+                    <select
                         value={filterStatus}
                         onChange={e => setFilterStatus(e.target.value)}
                         className="border border-gray-300 rounded-lg px-3 py-2 text-sm sm:w-44 bg-white"
@@ -2736,6 +3246,11 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                                 setBulkStatusTarget('');
                                                 return;
                                             }
+                                            if (val.startsWith('__wave__:')) {
+                                                const waveNum = parsePsbGelombangNumber(val.split(':')[1], 1);
+                                                void handleBulkWaveApply(waveNum);
+                                                return;
+                                            }
                                             const statusVal = val as PendaftarStatus | '';
                                             setBulkStatusTarget(statusVal);
                                             if (statusVal) {
@@ -2744,13 +3259,20 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                         }}
                                         className="bg-white text-gray-800 text-xs font-bold rounded-md px-2.5 py-1 focus:outline-none cursor-pointer"
                                     >
-                                        <option value="">-- Ubah Status Massal --</option>
-                                        <option value="Baru">Set Status: Baru</option>
-                                        <option value="Verifikasi Berkas">Set Status: Verifikasi Berkas</option>
-                                        <option value="Ujian Masuk">Set Status: Ujian Masuk</option>
-                                        <option value="Cadangan">Set Status: Cadangan</option>
-                                        <option value="Diterima">Set Status: Diterima (Pilih Kelas & Rombel)</option>
-                                        <option value="Ditolak">Set Status: Ditolak</option>
+                                        <option value="">-- Ubah Status / Gelombang --</option>
+                                        <optgroup label="Ubah Status Seleksi">
+                                            <option value="Baru">Set Status: Baru</option>
+                                            <option value="Verifikasi Berkas">Set Status: Verifikasi Berkas</option>
+                                            <option value="Ujian Masuk">Set Status: Ujian Masuk</option>
+                                            <option value="Cadangan">Set Status: Cadangan</option>
+                                            <option value="Diterima">Set Status: Diterima (Pilih Kelas & Rombel)</option>
+                                            <option value="Ditolak">Set Status: Ditolak</option>
+                                        </optgroup>
+                                        <optgroup label="Pindah Gelombang">
+                                            {gelombangOptions.map(w => (
+                                                <option key={w} value={`__wave__:${w}`}>Set Gelombang: Gelombang {w}</option>
+                                            ))}
+                                        </optgroup>
                                         <option value="__delete__">🗑️ Hapus Pendaftar Terpilih</option>
                                     </select>
                                     <button
@@ -2878,7 +3400,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                         </td>
                                         <td className="p-3">
                                             <span className="font-medium text-gray-800">{settings.jenjang.find(j => j.id === p.jenjangId)?.nama || '-'}</span>
-                                            <div className="text-[11px] text-gray-500">{p.jalurPendaftaran || 'Reguler'}</div>
+                                            <div className="text-[11px] text-gray-500 flex items-center gap-1.5 mt-0.5">
+                                                <span>{p.jalurPendaftaran || 'Reguler'}</span>
+                                                <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200 font-semibold text-[10px]">
+                                                    Gel. {resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1)}
+                                                </span>
+                                            </div>
                                         </td>
                                         <td className="p-3">
                                             <div className="font-medium text-gray-800">{getPendaftarWaliName(p)}</div>
@@ -2902,7 +3429,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                                     <i className="bi bi-folder-check"></i>
                                                     {berkasCount}/5 Berkas
                                                 </span>
-                                                {avgScore !== null ? (
+                                                {hasPsbExamScore(p.nilaiUjian) ? (
                                                     <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200" title="Rata-rata Skor Ujian Seleksi">
                                                         <i className="bi bi-award-fill text-indigo-600"></i>
                                                         Skor: {avgScore}
@@ -3099,7 +3626,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                 </div>
 
                                 <div className="space-y-1 text-xs text-slate-600">
-                                    <p><span className="font-semibold text-slate-700">Jenjang:</span> {settings.jenjang.find(j => j.id === p.jenjangId)?.nama || '-'} ({p.jalurPendaftaran || 'Reguler'})</p>
+                                    <p className="flex flex-wrap items-center gap-1.5">
+                                        <span><span className="font-semibold text-slate-700">Jenjang:</span> {settings.jenjang.find(j => j.id === p.jenjangId)?.nama || '-'} ({p.jalurPendaftaran || 'Reguler'})</span>
+                                        <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                                            Gel. {resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1)}
+                                        </span>
+                                    </p>
                                     <p><span className="font-semibold text-slate-700">Wali:</span> {getPendaftarWaliName(p)} {getPendaftarPhone(p) ? `(${getPendaftarPhone(p)})` : ''}</p>
                                 </div>
 
@@ -3108,10 +3640,12 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                                         <span className={`px-2 py-0.5 rounded text-[10px] border ${berkasCount >= 4 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
                                             Berkas: {berkasCount}/5
                                         </span>
-                                        {avgScore !== null && (
+                                        {hasPsbExamScore(p.nilaiUjian) ? (
                                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
                                                 Nilai: {avgScore}
                                             </span>
+                                        ) : (
+                                            <span className="text-[10px] text-slate-400 italic">Belum Ujian</span>
                                         )}
                                     </div>
                                     {getPendaftarPhone(p) && (
@@ -3325,6 +3859,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     pendaftarList={pendaftarList}
                     settings={settings}
                     config={settings.psbConfig}
+                    initialGelombangFilter={filterGelombang || 'all'}
                     onSaveConfig={onSaveConfig}
                 />
             )}
@@ -3335,6 +3870,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     isOpen={isReportModalOpen}
                     onClose={() => setIsReportModalOpen(false)}
                     pendaftarList={pendaftarList}
+                    initialGelombangFilter={filterGelombang || 'all'}
                     settings={settings}
                     config={settings.psbConfig}
                     onSaveConfig={onSaveConfig}
@@ -3361,6 +3897,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onI
                     filteredPendaftarList={filteredData}
                     selectedPendaftarList={selectedPendaftarObjects}
                     initialScopeMode={listPrintInitialScope}
+                    initialGelombangFilter={filterGelombang}
                     activeTahunAjaranLabel={filterTahunAjaran === '__all__' ? 'Semua Tahun Ajaran' : (filterTahunAjaran || activePsbTa)}
                     settings={settings}
                     config={settings.psbConfig}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PsbWrittenTestQuestion, PsbWrittenTestQuestionType } from '../../../types';
 import {
@@ -51,8 +51,10 @@ export const PsbWrittenTestPointsModal: React.FC<PsbWrittenTestPointsModalProps>
     onApply,
 }) => {
     const [targetTotal, setTargetTotal] = useState<number>(100);
+    const [targetTotalDraft, setTargetTotalDraft] = useState<string>('100');
     const [mode, setMode] = useState<PointDistributionMode>('ratio');
     const [ratios, setRatios] = useState<TypeWeightMap>({ ...DEFAULT_QUESTION_TYPE_RATIOS });
+    const [ratioDrafts, setRatioDrafts] = useState<Partial<Record<PsbWrittenTestQuestionType, string>>>({});
     const [percentages, setPercentages] = useState<TypeWeightMap>(() =>
         getSuggestedTypePercentages(questions, DEFAULT_QUESTION_TYPE_RATIOS)
     );
@@ -73,10 +75,19 @@ export const PsbWrittenTestPointsModal: React.FC<PsbWrittenTestPointsModalProps>
         [counts]
     );
 
+    const wasOpenRef = useRef<boolean>(false);
+
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            return;
+        }
+        if (wasOpenRef.current) return;
+        wasOpenRef.current = true;
         setPercentages(getSuggestedTypePercentages(questions, ratios));
-    }, [isOpen, questions]);
+        setTargetTotalDraft(String(targetTotal));
+        setRatioDrafts({});
+    }, [isOpen, questions, ratios, targetTotal]);
 
     const preview = useMemo(
         () =>
@@ -139,15 +150,31 @@ export const PsbWrittenTestPointsModal: React.FC<PsbWrittenTestPointsModalProps>
                                 type="number"
                                 min={1}
                                 max={1000}
-                                value={targetTotal}
-                                onChange={(e) => setTargetTotal(Math.max(1, Number(e.target.value) || 100))}
+                                value={targetTotalDraft}
+                                onChange={(e) => {
+                                    const raw = e.target.value;
+                                    setTargetTotalDraft(raw);
+                                    const parsed = Number(raw);
+                                    if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 1) {
+                                        setTargetTotal(Math.min(1000, Math.round(parsed)));
+                                    }
+                                }}
+                                onBlur={() => {
+                                    const parsed = Number(targetTotalDraft);
+                                    const nextVal = Number.isFinite(parsed) && parsed >= 1 ? Math.min(1000, Math.round(parsed)) : 100;
+                                    setTargetTotal(nextVal);
+                                    setTargetTotalDraft(String(nextVal));
+                                }}
                                 className="w-28 border border-slate-300 rounded-xl px-3 py-2 text-sm font-black text-slate-900"
                             />
                             {[50, 100, 200].map((preset) => (
                                 <button
                                     key={preset}
                                     type="button"
-                                    onClick={() => setTargetTotal(preset)}
+                                    onClick={() => {
+                                        setTargetTotal(preset);
+                                        setTargetTotalDraft(String(preset));
+                                    }}
                                     className={`px-3 py-1.5 rounded-lg border font-bold transition ${
                                         targetTotal === preset
                                             ? 'bg-teal-600 text-white border-teal-600'
@@ -200,7 +227,10 @@ export const PsbWrittenTestPointsModal: React.FC<PsbWrittenTestPointsModalProps>
                                 <span className="font-bold text-slate-800">Rasio Bobot per 1 Soal</span>
                                 <button
                                     type="button"
-                                    onClick={() => setRatios({ ...DEFAULT_QUESTION_TYPE_RATIOS })}
+                                    onClick={() => {
+                                        setRatios({ ...DEFAULT_QUESTION_TYPE_RATIOS });
+                                        setRatioDrafts({});
+                                    }}
                                     className="text-[11px] font-bold text-teal-700 hover:underline"
                                 >
                                     Reset (1 : 2 : 3)
@@ -215,16 +245,34 @@ export const PsbWrittenTestPointsModal: React.FC<PsbWrittenTestPointsModalProps>
                                         </div>
                                         <input
                                             type="number"
-                                            min={1}
+                                            min={0.5}
                                             max={20}
                                             step={0.5}
-                                            value={ratios[type]}
-                                            onChange={(e) =>
-                                                setRatios((prev) => ({
-                                                    ...prev,
-                                                    [type]: Math.max(0.5, Number(e.target.value) || 1),
-                                                }))
-                                            }
+                                            value={ratioDrafts[type] ?? String(ratios[type])}
+                                            onChange={(e) => {
+                                                const raw = e.target.value;
+                                                setRatioDrafts((prev) => ({ ...prev, [type]: raw }));
+                                                const parsed = Number(raw);
+                                                if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 0.5) {
+                                                    setRatios((prev) => ({
+                                                        ...prev,
+                                                        [type]: Math.min(20, parsed),
+                                                    }));
+                                                }
+                                            }}
+                                            onBlur={() => {
+                                                const raw = ratioDrafts[type];
+                                                if (raw !== undefined) {
+                                                    const parsed = Number(raw);
+                                                    const nextVal = Number.isFinite(parsed) && parsed >= 0.5 ? Math.min(20, parsed) : 1;
+                                                    setRatios((prev) => ({ ...prev, [type]: nextVal }));
+                                                    setRatioDrafts((prev) => {
+                                                        const copy = { ...prev };
+                                                        delete copy[type];
+                                                        return copy;
+                                                    });
+                                                }
+                                            }}
                                             className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-center"
                                         />
                                     </div>

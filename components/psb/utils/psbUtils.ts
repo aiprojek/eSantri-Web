@@ -887,9 +887,46 @@ export const healPendaftarRecordWithDetails = (
         if (!healed.penghasilanWali && healed.penghasilanAyah) { healed.penghasilanWali = healed.penghasilanAyah; changed = true; }
     }
 
+    // Normalize gelombang if stored as string ("Gelombang 2") or supplied via customData
+    const rawWave = (healed as any).gelombang;
+    const rawWaveStr = typeof rawWave === 'string' ? rawWave.trim() : '';
+    const customWaveKeys = Object.keys(customObj).filter((k) => {
+        const nk = k.toLowerCase().replace(/^custom_/, '').replace(/[^a-z0-9]/g, '');
+        return nk === 'gelombang' || nk === 'gelombangpendaftaran';
+    });
+    const hasValidNumericWave = typeof rawWave === 'number' && Number.isFinite(rawWave) && rawWave >= 1 && rawWave <= 99;
+    if (rawWaveStr) {
+        const parsedWave = parsePsbGelombangNumber(rawWaveStr, 0);
+        if (parsedWave >= 1 && parsedWave <= 99 && healed.gelombang !== parsedWave) {
+            healed.gelombang = parsedWave;
+            changed = true;
+        }
+    } else if (!hasValidNumericWave && customWaveKeys.length > 0) {
+        for (const key of customWaveKeys) {
+            const val = customObj[key];
+            if (val !== undefined && val !== null && String(val).trim() !== '') {
+                const parsedWave = parsePsbGelombangNumber(val, 0);
+                if (parsedWave >= 1 && parsedWave <= 99) {
+                    healed.gelombang = parsedWave;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (customWaveKeys.length > 0) {
+        const healedWaveValid = typeof healed.gelombang === 'number' && Number.isFinite(healed.gelombang) && healed.gelombang >= 1 && healed.gelombang <= 99;
+        if (healedWaveValid) {
+            for (const key of customWaveKeys) {
+                delete customObj[key];
+            }
+        }
+    }
+
     const nextCustomStr = Object.keys(customObj).length > 0 ? JSON.stringify(customObj) : '{}';
     if ((healed.customData || '{}') !== nextCustomStr) {
         healed.customData = nextCustomStr;
+        changed = true;
     }
 
     return {
@@ -968,6 +1005,57 @@ export const matchesPsbTahunAjaran = (
     return recordTa === cleanTarget;
 };
 
+export const parsePsbGelombangNumber = (raw?: unknown, fallback = 1): number => {
+    const safeFallback = Number.isFinite(Number(fallback)) && Number(fallback) >= 0
+        ? Math.floor(Number(fallback))
+        : 1;
+    if (typeof raw === 'number') {
+        return Number.isFinite(raw) && raw >= 1 && raw <= 99 ? Math.floor(raw) : safeFallback;
+    }
+    if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) return safeFallback;
+        const stripped = trimmed.replace(/\b\d{4}\s*[-/]\s*\d{4}\b/g, ' ').trim();
+        if (!stripped) return safeFallback;
+        const explicitMatch = stripped.match(/(?:gelombang|gel\.?)\s*[:\-]?\s*(\d{1,2})\b/i);
+        if (explicitMatch) {
+            const parsed = parseInt(explicitMatch[1], 10);
+            if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 99) return parsed;
+        }
+        if (/^\d{1,2}$/.test(stripped)) {
+            const parsed = parseInt(stripped, 10);
+            if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 99) return parsed;
+        }
+        const fallbackMatch = stripped.match(/\b(\d{1,2})\b/);
+        if (fallbackMatch) {
+            const parsed = parseInt(fallbackMatch[1], 10);
+            if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 99) return parsed;
+        }
+    }
+    return safeFallback;
+};
+
+export const getPsbGelombangLabel = (gelombang?: unknown, fallback = 1): string => {
+    return `Gelombang ${parsePsbGelombangNumber(gelombang, fallback)}`;
+};
+
+export const resolvePendaftarGelombang = (
+    p?: Partial<Pendaftar> | null,
+    fallback = 1
+): number => {
+    if (p && p.gelombang !== undefined && p.gelombang !== null && String(p.gelombang).trim() !== '') {
+        return parsePsbGelombangNumber(p.gelombang, fallback);
+    }
+    const customObj = parsePsbCustomDataSafe(p?.customData);
+    for (const [k, v] of Object.entries(customObj)) {
+        const nk = k.toLowerCase().replace(/^custom_/, '').replace(/[^a-z0-9]/g, '');
+        if ((nk === 'gelombang' || nk === 'gelombangpendaftaran') && v !== undefined && v !== null && String(v).trim() !== '') {
+            return parsePsbGelombangNumber(v, fallback);
+        }
+    }
+    return parsePsbGelombangNumber(undefined, fallback);
+};
+
 /**
  * Resolves numeric `jenjangId` from either numeric ID or Jenjang name/kode string.
  */
@@ -1025,6 +1113,16 @@ export const calculatePsbAverageScore = (nilai?: PsbNilaiUjian): number => {
     if (scores.length === 0) return 0;
     const sum = scores.reduce((acc, curr) => acc + curr, 0);
     return Math.round((sum / scores.length) * 10) / 10;
+};
+
+export const hasPsbExamScore = (nilai?: PsbNilaiUjian): boolean => {
+    if (!nilai) return false;
+    return (
+        (typeof nilai.bacaQuran === 'number' && !isNaN(nilai.bacaQuran)) ||
+        (typeof nilai.tahfizh === 'number' && !isNaN(nilai.tahfizh)) ||
+        (typeof nilai.akademik === 'number' && !isNaN(nilai.akademik)) ||
+        (typeof nilai.wawancara === 'number' && !isNaN(nilai.wawancara))
+    );
 };
 
 export const openWhatsappChat = (phone?: string | null, text?: string): boolean => {
@@ -1172,6 +1270,7 @@ export const ACCEPTANCE_WA_PLACEHOLDERS = [
     '{namaPonpes}',
     '{namaPonpesUpper}',
     '{tahunAjaran}',
+    '{gelombang}',
     '{noReg}',
     '{namaLengkap}',
     '{jenjang}',
@@ -1278,6 +1377,7 @@ export const generatePsbAcceptanceMessage = (
         namaPonpes,
         namaPonpesUpper: namaPonpes.toUpperCase(),
         tahunAjaran,
+        gelombang: String(resolvePendaftarGelombang(pendaftar, settings.psbConfig?.activeGelombang || 1)),
         noReg,
         namaLengkap: pendaftar.namaLengkap || '-',
         jenjang,
@@ -1306,6 +1406,7 @@ export const DECISION_WA_PLACEHOLDERS = [
     '{namaPonpes}',
     '{namaPonpesUpper}',
     '{tahunAjaran}',
+    '{gelombang}',
     '{noReg}',
     '{namaLengkap}',
     '{jenjang}',
@@ -1410,6 +1511,7 @@ export const generatePsbDecisionMessage = (
         namaPonpes,
         namaPonpesUpper: namaPonpes.toUpperCase(),
         tahunAjaran,
+        gelombang: String(resolvePendaftarGelombang(pendaftar, settings.psbConfig?.activeGelombang || 1)),
         noReg,
         namaLengkap: pendaftar.namaLengkap || '-',
         jenjang,
@@ -1712,6 +1814,7 @@ export const applyPsbTemplateToConfig = (
 ): PsbConfig => ({
     ...prev,
     tahunAjaranAktif: tpl.tahunAjaranAktif || prev.tahunAjaranAktif,
+    activeGelombang: tpl.gelombang !== undefined ? parsePsbGelombangNumber(tpl.gelombang, prev.activeGelombang || 1) : (prev.activeGelombang || 1),
     targetJenjangId: tpl.targetJenjangId,
     designStyle: tpl.designStyle || prev.designStyle,
     activeFields: [...tpl.activeFields],
@@ -1734,14 +1837,16 @@ export const applyPsbTemplateToConfig = (
  */
 export const syncActivePsbTemplateInConfig = (
     config: PsbConfig,
-    activeTemplateId: string | null
+    activeTemplateId: string | null,
+    templateBiayaPendaftaran?: number | null
 ): PsbFormTemplate[] | undefined => {
     if (!activeTemplateId || !Array.isArray(config.templates)) return config.templates;
     return config.templates.map((t) => {
         if (t.id !== activeTemplateId) return t;
-        return {
+        const next: PsbFormTemplate = {
             ...t,
             tahunAjaranAktif: config.tahunAjaranAktif,
+            gelombang: parsePsbGelombangNumber(config.activeGelombang, 1),
             targetJenjangId: config.targetJenjangId,
             designStyle: config.designStyle,
             activeFields: [...config.activeFields],
@@ -1764,6 +1869,12 @@ export const syncActivePsbTemplateInConfig = (
                 : '',
             nomorHpAdmin: (config.nomorHpAdmin || '').trim(),
         };
+        if (templateBiayaPendaftaran === null) {
+            delete next.biayaPendaftaran;
+        } else if (typeof templateBiayaPendaftaran === 'number' && Number.isFinite(templateBiayaPendaftaran) && templateBiayaPendaftaran >= 0) {
+            next.biayaPendaftaran = Math.round(templateBiayaPendaftaran);
+        }
+        return next;
     });
 };
 

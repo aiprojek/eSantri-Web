@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Pendaftar, Alamat } from '../../../types';
 import { useAppContext } from '../../../AppContext';
 import { DateInput } from '../../common/DateInput';
+import { parsePsbGelombangNumber } from '../utils/psbUtils';
 
 interface BulkPendaftarEditorProps {
     isOpen: boolean;
@@ -25,17 +26,18 @@ export const BulkPendaftarEditor: React.FC<BulkPendaftarEditorProps> = ({ isOpen
     const { settings, showToast } = useAppContext();
     const [rows, setRows] = useState<EditableRow[]>([]);
     const [isSaving, setIsSaving] = useState(false);
+    const nextTempIdRef = useRef(1);
 
     useEffect(() => {
         if (isOpen) {
             // Start with 5 empty rows
-            const initialRows = Array.from({ length: 5 }).map((_, i) => createEmptyRow(i));
+            const initialRows = Array.from({ length: 5 }).map(() => createEmptyRow());
             setRows(initialRows);
         }
     }, [isOpen]);
 
-    const createEmptyRow = (index: number): EditableRow => ({
-        tempId: Date.now() + index,
+    const createEmptyRow = (): EditableRow => ({
+        tempId: nextTempIdRef.current++,
         namaLengkap: '',
         nisn: '',
         nik: '',
@@ -75,7 +77,7 @@ export const BulkPendaftarEditor: React.FC<BulkPendaftarEditorProps> = ({ isOpen
     });
 
     const handleAddRow = () => {
-        setRows(prev => [...prev, createEmptyRow(prev.length)]);
+        setRows(prev => [...prev, createEmptyRow()]);
     };
 
     const handleRemoveRow = (tempId: number) => {
@@ -85,7 +87,13 @@ export const BulkPendaftarEditor: React.FC<BulkPendaftarEditorProps> = ({ isOpen
     const updateRow = (tempId: number, field: keyof EditableRow, value: any) => {
         setRows(prev => prev.map(row => {
             if (row.tempId !== tempId) return row;
-            if (field === 'jenjangId') return { ...row, [field]: Number(value) };
+            if (field === 'jenjangId') {
+                const parsed = Number(value);
+                return { ...row, jenjangId: Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0 };
+            }
+            if (field === 'gelombang') {
+                return { ...row, gelombang: parsePsbGelombangNumber(value, 1) };
+            }
             return { ...row, [field]: value };
         }));
     };
@@ -113,8 +121,9 @@ export const BulkPendaftarEditor: React.FC<BulkPendaftarEditorProps> = ({ isOpen
             });
             await onSave(cleanData);
             onClose();
-        } catch (error) {
-            showToast('Gagal menyimpan data.', 'error');
+        } catch (error: any) {
+            const msg = error?.message || 'Terjadi kesalahan saat menyimpan data.';
+            showToast(`Gagal menyimpan data: ${msg}`, 'error');
         } finally {
             setIsSaving(false);
         }
@@ -147,7 +156,7 @@ export const BulkPendaftarEditor: React.FC<BulkPendaftarEditorProps> = ({ isOpen
                                 <tr>
                                     <th className="bg-gray-200 sticky left-0 z-20 border-r border-b"></th>
                                     <th className="bg-gray-200 sticky left-10 z-20 border-r border-b min-w-[200px]"></th>
-                                    <th colSpan={7} className="px-4 py-1 text-center font-bold text-gray-600 border-r border-b uppercase text-xs tracking-wider bg-blue-50">Identitas</th>
+                                    <th colSpan={8} className="px-4 py-1 text-center font-bold text-gray-600 border-r border-b uppercase text-xs tracking-wider bg-blue-50">Identitas</th>
                                     <th colSpan={6} className="px-4 py-1 text-center font-bold text-gray-600 border-r border-b uppercase text-xs tracking-wider bg-yellow-50">Alamat Lengkap</th>
                                     <th colSpan={4} className="px-4 py-1 text-center font-bold text-gray-600 border-r border-b uppercase text-xs tracking-wider bg-indigo-50">Data Ayah</th>
                                     <th colSpan={4} className="px-4 py-1 text-center font-bold text-gray-600 border-r border-b uppercase text-xs tracking-wider bg-pink-50">Data Ibu</th>
@@ -159,6 +168,7 @@ export const BulkPendaftarEditor: React.FC<BulkPendaftarEditorProps> = ({ isOpen
                                     <th className="px-4 py-3 text-left font-semibold text-gray-700 min-w-[200px] sticky left-10 bg-gray-100 border-r z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">Nama Lengkap *</th>
                                     
                                     <th className="px-2 py-2 text-left font-medium text-gray-500 min-w-[150px] bg-blue-50/20">Jenjang</th>
+                                    <th className="px-2 py-2 text-left font-medium text-gray-500 min-w-[120px] bg-blue-50/20">Gelombang</th>
                                     <th className="px-2 py-2 text-left font-medium text-gray-500 min-w-[120px] bg-blue-50/20">Jenis Kelamin</th>
                                     <th className="px-2 py-2 text-left font-medium text-gray-500 min-w-[150px] bg-blue-50/20">NISN</th>
                                     <th className="px-2 py-2 text-left font-medium text-gray-500 min-w-[150px] bg-blue-50/20">NIK</th>
@@ -203,6 +213,11 @@ export const BulkPendaftarEditor: React.FC<BulkPendaftarEditorProps> = ({ isOpen
                                         <td className="px-2 py-2 bg-blue-50/10">
                                             <select value={row.jenjangId} onChange={e => updateRow(row.tempId, 'jenjangId', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-1">
                                                 <option value={0}>- Pilih -</option>{settings.jenjang.map(j => <option key={j.id} value={j.id}>{j.nama}</option>)}
+                                            </select>
+                                        </td>
+                                        <td className="px-2 py-2 bg-blue-50/10">
+                                            <select value={row.gelombang || 1} onChange={e => updateRow(row.tempId, 'gelombang', e.target.value)} className="w-full border-gray-300 rounded text-sm h-9 px-1 font-semibold text-teal-900">
+                                                {Array.from({ length: Math.max(5, parsePsbGelombangNumber(settings.psbConfig?.activeGelombang, 1), parsePsbGelombangNumber(row.gelombang, 1)) }, (_, idx) => idx + 1).map(w => <option key={w} value={w}>Gel. {w}</option>)}
                                             </select>
                                         </td>
                                         <td className="px-2 py-2 bg-blue-50/10">

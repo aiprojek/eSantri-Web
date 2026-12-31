@@ -43,6 +43,17 @@ const MAX_LEN_DEFAULT = 500;
 const MAX_LEN_CUSTOM_DATA = 50000;
 
 const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+let lastGeneratedFallbackId = 0;
+
+function nextFallbackPendaftarId(): number {
+    const now = Date.now();
+    if (now > lastGeneratedFallbackId) {
+        lastGeneratedFallbackId = now;
+    } else {
+        lastGeneratedFallbackId += 1;
+    }
+    return lastGeneratedFallbackId;
+}
 
 export function sanitizeTextForStorage(val: unknown, maxLen: number = MAX_LEN_DEFAULT): string {
     if (val === null || val === undefined) return '';
@@ -288,7 +299,7 @@ export function sanitizePendaftar(input: unknown): Pendaftar {
             : {};
 
     const rawId = sanitizeOptionalNumber(src.id);
-    const id = rawId && rawId > 0 ? Math.floor(rawId) : Date.now();
+    const id = rawId && rawId > 0 ? Math.floor(rawId) : nextFallbackPendaftarId();
 
     const rawGender = sanitizeStringValue(src.jenisKelamin, 30);
     const jenisKelamin: 'Laki-laki' | 'Perempuan' = VALID_GENDERS.has(rawGender as any)
@@ -493,9 +504,10 @@ export function assertSafePsbUploadFile(file: File): void {
         throw new Error(`Ukuran berkas "${file.name}" melebihi batas maksimal 10 MB.`);
     }
     const ext = (file.name.split('.').pop() || '').toLowerCase();
-    const mimeOk = file.type ? ALLOWED_UPLOAD_MIME_TYPES.has(file.type.toLowerCase()) : false;
+    const hasMime = Boolean(file.type && file.type.trim());
+    const mimeOk = hasMime ? ALLOWED_UPLOAD_MIME_TYPES.has(file.type.trim().toLowerCase()) : false;
     const extOk = ALLOWED_UPLOAD_EXTENSIONS.has(ext);
-    if (!mimeOk && !extOk) {
+    if (hasMime ? (!mimeOk || !extOk) : !extOk) {
         throw new Error(`Tipe berkas "${file.name}" tidak diizinkan. Gunakan JPG, PNG, WebP, GIF, atau PDF.`);
     }
 }

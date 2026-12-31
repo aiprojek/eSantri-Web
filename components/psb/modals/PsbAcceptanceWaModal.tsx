@@ -97,7 +97,24 @@ export const PsbAcceptanceWaModal: React.FC<PsbAcceptanceWaModalProps> = ({
             await navigator.clipboard.writeText(text);
             onToast('Pesan WhatsApp berhasil disalin.', 'success');
         } catch {
-            onToast('Gagal menyalin otomatis. Silakan blok teks lalu tekan Ctrl+C.', 'error');
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand('copy');
+                ta.remove();
+                onToast(
+                    ok
+                        ? 'Pesan WhatsApp berhasil disalin.'
+                        : 'Gagal menyalin otomatis. Silakan blok teks lalu tekan Ctrl+C.',
+                    ok ? 'success' : 'error'
+                );
+            } catch {
+                onToast('Gagal menyalin otomatis. Silakan blok teks lalu tekan Ctrl+C.', 'error');
+            }
         }
     };
 

@@ -6,7 +6,10 @@ import {
     getPendaftarPhone,
     getPendaftarWaliName,
     getPsbRegistrationNumber,
+    hasPsbExamScore,
+    parsePsbCustomDataSafe,
     resolveCustomFieldLabel,
+    resolvePendaftarGelombang,
     resolvePendaftarTahunAjaran,
 } from './psbUtils';
 
@@ -101,6 +104,7 @@ export interface PsbFormChecklistCatalog {
         templateName: string;
         jenjangId?: number;
         jenjangName: string;
+        gelombang?: number;
         biayaPendaftaran: number;
     }>;
 }
@@ -127,7 +131,7 @@ export interface PsbPendaftarFinanceSummary {
     rincianText: string;
 }
 
-export type PsbPrintGroupingMode = 'none' | 'jenjang' | 'jenjang_jenisKelamin' | 'jalur' | 'status' | 'jenisKelamin' | 'kota';
+export type PsbPrintGroupingMode = 'none' | 'jenjang' | 'jenjang_jenisKelamin' | 'gelombang' | 'gelombang_jenjang' | 'jalur' | 'status' | 'jenisKelamin' | 'kota';
 
 export interface PsbPrintColumnPreset {
     id: string;
@@ -1172,7 +1176,7 @@ export const getPsbFormChecklistCatalog = (
 
     // Template-specific registration fees
     const templateFees = (settings?.psbConfig?.templates || [])
-        .filter(tpl => typeof tpl.biayaPendaftaran === 'number' && tpl.biayaPendaftaran > 0)
+        .filter(tpl => typeof tpl.biayaPendaftaran === 'number' && Number.isFinite(tpl.biayaPendaftaran) && tpl.biayaPendaftaran >= 0)
         .map(tpl => ({
             templateId: tpl.id,
             templateName: tpl.name,
@@ -1180,6 +1184,7 @@ export const getPsbFormChecklistCatalog = (
             jenjangName: tpl.targetJenjangId
                 ? settings?.jenjang.find(j => j.id === tpl.targetJenjangId)?.nama || `Jenjang #${tpl.targetJenjangId}`
                 : 'Semua Jenjang',
+            gelombang: tpl.gelombang ? Number(tpl.gelombang) : undefined,
             biayaPendaftaran: Math.max(0, Number(tpl.biayaPendaftaran) || 0),
         }));
 
@@ -1231,14 +1236,20 @@ export const computePendaftarFinanceSummary = (
 
     let resolvedRegFee = Math.max(0, Number(financeConfig.biayaPendaftaranOverride ?? settings.psbConfig?.biayaPendaftaran ?? 0));
     if (financeConfig.useTemplateBiayaPendaftaran && Array.isArray(settings.psbConfig?.templates)) {
-        const matchedTpl = settings.psbConfig.templates.find(
+        const pWave = resolvePendaftarGelombang(pendaftar, settings.psbConfig?.activeGelombang || 1);
+        const candidates = settings.psbConfig.templates.filter(
             t =>
                 t.targetJenjangId &&
                 pJenjangId &&
                 toNumericJenjangId(t.targetJenjangId) === pJenjangId &&
                 typeof t.biayaPendaftaran === 'number' &&
-                t.biayaPendaftaran > 0
+                Number.isFinite(t.biayaPendaftaran) &&
+                t.biayaPendaftaran >= 0
         );
+        const matchedTpl =
+            candidates.find(t => t.gelombang && Number(t.gelombang) === pWave) ||
+            candidates.find(t => !t.gelombang) ||
+            candidates[0];
         if (matchedTpl && typeof matchedTpl.biayaPendaftaran === 'number') {
             resolvedRegFee = Math.max(0, Number(matchedTpl.biayaPendaftaran));
         }
@@ -1437,16 +1448,14 @@ const formatBerkasFisikText = (p: Pendaftar): string => {
 
 const formatNilaiUjianText = (p: Pendaftar): string => {
     const nu = p.nilaiUjian;
-    if (!nu) return '-';
+    if (!nu || !hasPsbExamScore(nu)) return '-';
     const avg = calculatePsbAverageScore(nu);
     const parts: string[] = [];
     if (typeof nu.bacaQuran === 'number') parts.push(`BQ:${nu.bacaQuran}`);
     if (typeof nu.tahfizh === 'number') parts.push(`Tf:${nu.tahfizh}`);
     if (typeof nu.akademik === 'number') parts.push(`Ak:${nu.akademik}`);
     if (typeof nu.wawancara === 'number') parts.push(`Ww:${nu.wawancara}`);
-    if (avg === null && parts.length === 0) return '-';
-    const avgStr = avg !== null ? `Rata ${avg}` : '';
-    return parts.length > 0 ? `${avgStr}${avgStr ? ' ' : ''}(${parts.join(', ')})` : avgStr || '-';
+    return `Rata ${avg} (${parts.join(', ')})`;
 };
 
 export const getPendaftarColumnValue = (
@@ -1527,7 +1536,7 @@ export const getPendaftarColumnValue = (
         jenjang: jenjangName,
         jenisSantri: p.jenisSantri || '-',
         jalurPendaftaran: p.jalurPendaftaran || 'Reguler',
-        gelombang: typeof p.gelombang === 'number' ? `Gel. ${p.gelombang}` : '-',
+        gelombang: `Gel. ${resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1)}`,
         tahunAjaran: resolvePendaftarTahunAjaran(p) || settings.psbConfig?.tahunAjaranAktif || '-',
         tanggalDaftar: p.tanggalDaftar ? formatDate(p.tanggalDaftar) : '-',
         status: p.status || '-',
@@ -1643,8 +1652,8 @@ export const getPendaftarKotaLabel = (p: Pendaftar): string => {
         ? String(p.alamat.kabupatenKota || '').trim()
         : '';
     if (rawFromAlamat) return rawFromAlamat.replace(/\s+/g, ' ');
-    const custom = (p.customData && typeof p.customData === 'object') ? p.customData as Record<string, any> : null;
-    if (custom) {
+    const custom = parsePsbCustomDataSafe(p.customData);
+    if (Object.keys(custom).length > 0) {
         const rawFromCustom = String(
             custom.kabupatenKota ||
                 custom.kabupaten ||
@@ -1698,6 +1707,17 @@ export const groupPendaftarList = (
             const genderLabel = isPerempuan ? 'Santri Putri (Perempuan)' : 'Santri Putra (Laki-laki)';
             key = `${jenjangKey}_${genderKey}`;
             title = `${jenjangTitle} — ${genderLabel}`;
+        } else if (groupingMode === 'gelombang') {
+            const waveNum = resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1);
+            key = String(waveNum);
+            title = `Gelombang ${waveNum}`;
+        } else if (groupingMode === 'gelombang_jenjang') {
+            const waveNum = resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1);
+            const jName = settings.jenjang.find(j => j.id === p.jenjangId)?.nama;
+            const jenjangTitle = jName ? `Jenjang: ${jName}` : 'Jenjang Belum Ditentukan';
+            const jenjangKey = p.jenjangId ? String(p.jenjangId) : 'unassigned';
+            key = `${waveNum}_${jenjangKey}`;
+            title = `Gelombang ${waveNum} — ${jenjangTitle}`;
         } else if (groupingMode === 'jalur') {
             const jalur = (p.jalurPendaftaran || 'Reguler').trim();
             key = jalur;
@@ -1727,7 +1747,23 @@ export const groupPendaftarList = (
         items: bucket.items,
     }));
 
-    if (groupingMode === 'jenjang_jenisKelamin') {
+    if (groupingMode === 'gelombang') {
+        list.sort((a, b) => Number(a.key) - Number(b.key));
+    } else if (groupingMode === 'gelombang_jenjang') {
+        const jenjangIndexMap = new Map<number, number>();
+        settings.jenjang.forEach((j, idx) => {
+            if (typeof j.id === 'number') jenjangIndexMap.set(j.id, idx);
+        });
+        list.sort((a, b) => {
+            const [waveAStr, jIdA] = a.key.split('_');
+            const [waveBStr, jIdB] = b.key.split('_');
+            const waveDiff = Number(waveAStr) - Number(waveBStr);
+            if (waveDiff !== 0) return waveDiff;
+            const orderA = jIdA === 'unassigned' ? 99999 : (jenjangIndexMap.get(Number(jIdA)) ?? 9999);
+            const orderB = jIdB === 'unassigned' ? 99999 : (jenjangIndexMap.get(Number(jIdB)) ?? 9999);
+            return orderA - orderB;
+        });
+    } else if (groupingMode === 'jenjang_jenisKelamin') {
         const jenjangIndexMap = new Map<number, number>();
         settings.jenjang.forEach((j, idx) => {
             if (typeof j.id === 'number') jenjangIndexMap.set(j.id, idx);
@@ -1772,6 +1808,15 @@ export const CURRENCY_SUMMARY_COLUMNS = new Set([
     'sisaKewajiban',
 ]);
 
+export const sanitizeExcelCellValue = (val: string | number): string | number => {
+    if (typeof val !== 'string') return val;
+    if (val === '-' || val === '') return val;
+    if (/^[=+\-@\t\r]/.test(val)) {
+        return `'${val}`;
+    }
+    return val;
+};
+
 export const buildPsbExcelRows = (
     items: Pendaftar[],
     activeColumns: string[],
@@ -1811,9 +1856,11 @@ export const buildPsbExcelRows = (
                     toNumericJenjangId(p.jenjangId),
                     financeConfig.customFeeOptionOverrides
                 );
-                row[header] = resolved.nominal > 0 ? resolved.nominal : getPendaftarColumnValue(p, idx, colId, settings, fin, financeConfig);
+                row[header] = resolved.nominal > 0
+                    ? resolved.nominal
+                    : sanitizeExcelCellValue(getPendaftarColumnValue(p, idx, colId, settings, fin, financeConfig));
             } else {
-                row[header] = getPendaftarColumnValue(p, idx, colId, settings, fin, financeConfig);
+                row[header] = sanitizeExcelCellValue(getPendaftarColumnValue(p, idx, colId, settings, fin, financeConfig));
             }
         }
         return row;

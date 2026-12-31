@@ -7,7 +7,12 @@ import {
     PsbWrittenTestWaSettings,
 } from '../../types';
 import { DateInput } from '../common/DateInput';
-import { getPsbRegistrationNumber, openWhatsappChat } from './utils/psbUtils';
+import {
+    getPsbRegistrationNumber,
+    matchesPsbTahunAjaran,
+    openWhatsappChat,
+    resolvePendaftarGelombang,
+} from './utils/psbUtils';
 import {
     DEFAULT_PSB_TEST_WA_OFFLINE_TEMPLATE,
     DEFAULT_PSB_TEST_WA_ONLINE_TEMPLATE,
@@ -26,6 +31,7 @@ import {
 
 interface PsbWrittenTestWaSenderProps {
     pendaftarList: Pendaftar[];
+    currentYear?: string;
     templates: PsbWrittenTestTemplate[];
     activeTemplateId: string;
     settings: PondokSettings;
@@ -48,6 +54,7 @@ function formatSentAtShort(iso?: string): string {
 
 export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
     pendaftarList,
+    currentYear,
     templates,
     activeTemplateId,
     settings,
@@ -93,12 +100,21 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
     const [sentLogs, setSentLogs] = useState<NonNullable<PsbWrittenTestWaSettings['sentLogs']>>(
         waSettings?.sentLogs || {}
     );
+    const sentLogsRef = useRef<NonNullable<PsbWrittenTestWaSettings['sentLogs']>>(waSettings?.sentLogs || {});
+    const waSettingsRef = useRef<PsbWrittenTestWaSettings | undefined>(waSettings);
+    const pendingLogOpsRef = useRef(0);
+    const logSaveChainRef = useRef<Promise<void>>(Promise.resolve());
     const [isSaving, setIsSaving] = useState(false);
     const [isTemplateOpen, setIsTemplateOpen] = useState(true);
 
-    // Sync sentLogs & selected template gracefully when parent config updates
+    // Sync refs & sentLogs gracefully when parent config updates (without clobbering in-flight local updates)
     useEffect(() => {
-        if (waSettings?.sentLogs) {
+        waSettingsRef.current = waSettings;
+    }, [waSettings]);
+
+    useEffect(() => {
+        if (waSettings?.sentLogs && pendingLogOpsRef.current === 0) {
+            sentLogsRef.current = waSettings.sentLogs;
             setSentLogs(waSettings.sentLogs);
         }
     }, [waSettings?.sentLogs]);
@@ -171,21 +187,28 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
     const getJenjangName = (id?: number) =>
         id != null ? settings.jenjang.find((j) => j.id === id)?.nama || '-' : 'Semua Jenjang';
 
+    const scopedPendaftarList = useMemo(() => {
+        if (!currentYear) return pendaftarList;
+        return pendaftarList.filter((p) => matchesPsbTahunAjaran(p, currentYear, currentYear));
+    }, [pendaftarList, currentYear]);
+
     const availableGelombang = useMemo(() => {
         const set = new Set<number>();
-        pendaftarList.forEach((p) => {
-            if (typeof p.gelombang === 'number' && !Number.isNaN(p.gelombang)) {
-                set.add(p.gelombang);
-            }
+        templates.forEach((t) => {
+            if (t.gelombang && t.gelombang >= 1) set.add(Math.floor(t.gelombang));
+        });
+        scopedPendaftarList.forEach((p) => {
+            set.add(resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1));
         });
         return Array.from(set).sort((a, b) => a - b);
-    }, [pendaftarList]);
+    }, [scopedPendaftarList, templates, settings.psbConfig?.activeGelombang]);
 
     const resolvedRows = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
-        return pendaftarList
+        const activeWave = settings.psbConfig?.activeGelombang || 1;
+        return scopedPendaftarList
             .map((p) => {
-                const matchInfo = resolveWrittenTestTemplateForPendaftar(p, templates, draftWaSettings);
+                const matchInfo = resolveWrittenTestTemplateForPendaftar(p, templates, draftWaSettings, undefined, activeWave);
                 const log = getWrittenTestWaSentLog(sentLogs, p.id, matchInfo.template?.id);
                 const warnings = getWrittenTestWaMissingWarnings(p, mode, draftWaSettings, matchInfo);
                 return { p, matchInfo, log, warnings };
@@ -194,7 +217,10 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                 if (filterApplicantStatus === 'active' && p.status === 'Ditolak') return false;
                 if (filterApplicantStatus === 'ujian' && p.status !== 'Ujian Masuk') return false;
                 if (filterJenjangId !== 'all' && String(p.jenjangId) !== filterJenjangId) return false;
-                if (filterGelombang !== 'all' && String(p.gelombang ?? '') !== filterGelombang) return false;
+                if (filterGelombang !== 'all') {
+                    const pWave = resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1);
+                    if (String(pWave) !== filterGelombang) return false;
+                }
                 if (filterSendStatus === 'sent' && !log) return false;
                 if (filterSendStatus === 'unsent' && Boolean(log)) return false;
                 if (q) {
@@ -210,7 +236,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                 (a.p.namaLengkap || '').toLowerCase().localeCompare((b.p.namaLengkap || '').toLowerCase(), 'id')
             );
     }, [
-        pendaftarList,
+        scopedPendaftarList,
         templates,
         draftWaSettings,
         sentLogs,
@@ -221,6 +247,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
         filterSendStatus,
         searchQuery,
         settings.jenjang,
+        settings.psbConfig?.activeGelombang,
     ]);
 
     const stats = useMemo(() => {
@@ -248,7 +275,8 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
             p,
             templates,
             draftWaSettings,
-            overrideTestId
+            overrideTestId,
+            settings.psbConfig?.activeGelombang || 1
         );
         const vars = buildWrittenTestWaVars(p, settings, matchInfo.template, draftWaSettings);
         return renderWrittenTestWaMessage(activeMessageTemplate, vars);
@@ -260,7 +288,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
     ) => {
         const next: PsbWrittenTestWaSettings = {
             ...draftWaSettings,
-            sentLogs: overrideLogs ?? sentLogs,
+            sentLogs: overrideLogs ?? sentLogsRef.current,
         };
         setIsSaving(true);
         try {
@@ -272,6 +300,41 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
         } finally {
             setIsSaving(false);
         }
+    };
+
+    const persistSentLogsOnly = async () => {
+        pendingLogOpsRef.current += 1;
+        const run = logSaveChainRef.current.then(async () => {
+            const latestSettings = waSettingsRef.current;
+            const base: PsbWrittenTestWaSettings = latestSettings
+                ? { ...latestSettings }
+                : {
+                      mode: initialMode,
+                      autoMatchByJenjang: true,
+                      selectedTestId: activeTemplateId || templates[0]?.id || '',
+                      onlineLink: '',
+                      onlineLinksByTestId: {},
+                      onlineMessageTemplate: DEFAULT_PSB_TEST_WA_ONLINE_TEMPLATE,
+                      offlineDate: '',
+                      offlineTime: '08:00',
+                      offlineLocation: '',
+                      offlineNotes: '',
+                      offlineMessageTemplate: DEFAULT_PSB_TEST_WA_OFFLINE_TEMPLATE,
+                  };
+            try {
+                await onSaveWaSettings({
+                    ...base,
+                    sentLogs: { ...sentLogsRef.current },
+                });
+            } catch (err) {
+                console.error(err);
+                showToast('Gagal menyimpan riwayat status kirim WA.', 'error');
+            } finally {
+                pendingLogOpsRef.current = Math.max(0, pendingLogOpsRef.current - 1);
+            }
+        });
+        logSaveChainRef.current = run;
+        await run;
     };
 
     const handleSetTemplateLink = (testId: string, value: string) => {
@@ -329,7 +392,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
     const markSent = async (p: Pendaftar, cleanedPhone: string, testId?: string) => {
         const logKey = getWrittenTestWaLogKey(p.id, testId);
         const nextLogs: NonNullable<PsbWrittenTestWaSettings['sentLogs']> = {
-            ...sentLogs,
+            ...sentLogsRef.current,
             [logKey]: {
                 mode,
                 sentAt: new Date().toISOString(),
@@ -337,25 +400,33 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                 phone: cleanedPhone,
             },
         };
+        sentLogsRef.current = nextLogs;
         setSentLogs(nextLogs);
-        await persistSettings(nextLogs, true);
+        await persistSentLogsOnly();
     };
 
     const handleClearSentMark = async (p: Pendaftar, testId?: string) => {
-        const nextLogs = { ...sentLogs };
+        const nextLogs = { ...sentLogsRef.current };
         delete nextLogs[getWrittenTestWaLogKey(p.id, testId)];
         // Also clear legacy key if it matched this testId (or had no testId)
         const legacy = nextLogs[String(p.id)];
         if (legacy && (!testId || !legacy.testId || legacy.testId === testId)) {
             delete nextLogs[String(p.id)];
         }
+        sentLogsRef.current = nextLogs;
         setSentLogs(nextLogs);
-        await persistSettings(nextLogs, true);
+        await persistSentLogsOnly();
         showToast(`Status kirim WA ${p.namaLengkap} direset.`, 'info');
     };
 
     const openPreviewModal = (p: Pendaftar) => {
-        const matchInfo = resolveWrittenTestTemplateForPendaftar(p, templates, draftWaSettings);
+        const matchInfo = resolveWrittenTestTemplateForPendaftar(
+            p,
+            templates,
+            draftWaSettings,
+            undefined,
+            settings.psbConfig?.activeGelombang || 1
+        );
         const initialTestId = matchInfo.template?.id || '';
         setPreviewPendaftarId(p.id);
         setPreviewTestIdOverride(initialTestId);
@@ -423,10 +494,11 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                       previewPendaftar,
                       templates,
                       draftWaSettings,
-                      previewTestIdOverride || undefined
+                      previewTestIdOverride || undefined,
+                      settings.psbConfig?.activeGelombang || 1
                   )
                 : undefined,
-        [previewPendaftar, templates, draftWaSettings, previewTestIdOverride]
+        [previewPendaftar, templates, draftWaSettings, previewTestIdOverride, settings.psbConfig?.activeGelombang]
     );
 
     const previewWarnings = useMemo(
@@ -448,7 +520,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                             Pengaturan Pesan Undangan Tes PSB
                         </h3>
                         <p className="text-[11px] text-slate-500 mt-0.5">
-                            Otomatis isi biodata peserta &amp; cocokkan link tes per jenjang.
+                            Otomatis isi biodata peserta &amp; cocokkan link tes per jenjang/gelombang.
                         </p>
                     </div>
                     <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 self-start sm:self-auto">
@@ -495,7 +567,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                                             : 'bg-white text-emerald-900 border-emerald-300 hover:bg-emerald-100'
                                     }`}
                                 >
-                                    <i className="bi bi-magic mr-1"></i> Otomatis sesuai Jenjang
+                                    <i className="bi bi-magic mr-1"></i> Otomatis sesuai Jenjang &amp; Gelombang
                                 </button>
                                 <button
                                     type="button"
@@ -520,7 +592,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                                 >
                                     {templates.map((t) => (
                                         <option key={t.id} value={t.id}>
-                                            {t.name} ({getJenjangName(t.targetJenjangId)})
+                                            {t.name} ({getJenjangName(t.targetJenjangId)}{t.gelombang ? ` • Gel. ${t.gelombang}` : ''})
                                         </option>
                                     ))}
                                 </select>
@@ -556,6 +628,11 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                                                     <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-bold">
                                                         {getJenjangName(t.targetJenjangId)}
                                                     </span>
+                                                    {t.gelombang && t.gelombang >= 1 && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-bold">
+                                                            Gel. {Math.floor(t.gelombang)}
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <div className="flex flex-wrap gap-1 text-[10px]">
                                                     <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
@@ -835,14 +912,14 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                                                     <span className="font-mono text-slate-700">{noReg}</span>
                                                     <span>•</span>
                                                     <span>{jenjangName}</span>
-                                                    {p.gelombang ? <span>• Gel. {p.gelombang}</span> : null}
+                                                    <span>• Gel. {resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1)}</span>
                                                 </div>
                                             </td>
                                             <td className="px-4 py-3 align-top space-y-1">
                                                 <div className="flex flex-wrap items-center gap-1.5">
                                                     <span
                                                         className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
-                                                            matchInfo.isMismatch
+                                                            matchInfo.isMismatch || matchInfo.isGelombangMismatch
                                                                 ? 'bg-rose-50 border-rose-200 text-rose-800'
                                                                 : matchInfo.matchType === 'fallback'
                                                                 ? 'bg-amber-50 border-amber-200 text-amber-800'
@@ -948,7 +1025,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                                     Pratinjau &amp; Edit Pesan — {previewPendaftar.namaLengkap}
                                 </h4>
                                 <p className="text-[11px] text-slate-500">
-                                    Jenjang: {getJenjangName(previewPendaftar.jenjangId)} • Perubahan hanya berlaku untuk peserta ini.
+                                    Jenjang: {getJenjangName(previewPendaftar.jenjangId)} • Gel. {resolvePendaftarGelombang(previewPendaftar, settings.psbConfig?.activeGelombang || 1)} • Perubahan hanya berlaku untuk peserta ini.
                                 </p>
                             </div>
                             <button
@@ -985,7 +1062,7 @@ export const PsbWrittenTestWaSender: React.FC<PsbWrittenTestWaSenderProps> = ({
                                     >
                                         {templates.map((t) => (
                                             <option key={t.id} value={t.id}>
-                                                {t.name} ({getJenjangName(t.targetJenjangId)})
+                                                {t.name} ({getJenjangName(t.targetJenjangId)}{t.gelombang ? ` • Gel. ${t.gelombang}` : ''})
                                             </option>
                                         ))}
                                     </select>

@@ -6,7 +6,7 @@ const OPTION_FIELD_TYPES: ReadonlySet<PsbFieldType> = new Set(['radio', 'checkbo
 export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[]; onChange: (fields: PsbCustomField[]) => void }> = ({ fields, onChange }) => {
     const addField = () => {
         const newField: PsbCustomField = {
-            id: 'field_' + Date.now(),
+            id: `field_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             type: 'text',
             label: 'Pertanyaan Baru',
             required: false
@@ -62,8 +62,8 @@ export const CustomFieldEditor: React.FC<{ fields: PsbCustomField[]; onChange: (
             {fields.map((field, index) => (
                 <div key={field.id} className="border rounded-lg p-3 bg-gray-50 relative group">
                     <div className="absolute right-2 top-2 flex gap-1 opacity-75 group-hover:opacity-100 transition-opacity">
-                        <button type="button" onClick={() => moveField(index, 'up')} className="p-1 text-gray-500 hover:text-gray-700" title="Geser Naik"><i className="bi bi-arrow-up"></i></button>
-                        <button type="button" onClick={() => moveField(index, 'down')} className="p-1 text-gray-500 hover:text-gray-700" title="Geser Turun"><i className="bi bi-arrow-down"></i></button>
+                        <button type="button" disabled={index === 0} onClick={() => moveField(index, 'up')} className="p-1 text-gray-500 hover:text-gray-700 disabled:opacity-30 disabled:cursor-not-allowed" title="Geser Naik"><i className="bi bi-arrow-up"></i></button>
+                        <button type="button" disabled={index === fields.length - 1} onClick={() => moveField(index, 'down')} className="p-1 text-gray-500 hover:text-gray-700 disabled:opacity-30 disabled:cursor-not-allowed" title="Geser Turun"><i className="bi bi-arrow-down"></i></button>
                         <button type="button" onClick={() => removeField(index)} className="p-1 text-red-500 hover:text-red-700" title="Hapus"><i className="bi bi-trash"></i></button>
                     </div>
 

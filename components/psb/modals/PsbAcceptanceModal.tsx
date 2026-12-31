@@ -15,6 +15,7 @@ import {
     getTodayIsoDateLocal,
     DEFAULT_PSB_ACCEPTANCE_WA_TEMPLATE,
     ACCEPTANCE_WA_PLACEHOLDERS,
+    resolvePendaftarGelombang,
 } from '../utils/psbUtils';
 import { stripPsbWaFooter } from '../utils/psbExamCardUtils';
 import {
@@ -309,6 +310,16 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
         return distinct.size > 1;
     }, [items, isBulk]);
 
+    const mixedTahunAjaranList = useMemo(() => {
+        if (!isBulk) return [] as string[];
+        const distinct = new Set(
+            items
+                .map((p) => String(p.tahunAjaran || '').trim())
+                .filter(Boolean)
+        );
+        return distinct.size > 1 ? Array.from(distinct).sort() : [];
+    }, [items, isBulk]);
+
     const getPlacementSummaryLabel = (p: Pendaftar) => {
         if (placementMode === 'daftar_tunggu') {
             return `Daftar Tunggu Santri Baru (TA ${normalizedSelectedTa})`;
@@ -554,7 +565,9 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                                                     {reg}
                                                 </span>
                                             </div>
-                                            <span className="text-[11px] text-slate-500 shrink-0">{jNama}</span>
+                                            <span className="text-[11px] text-slate-500 shrink-0">
+                                                {jNama} • Gel. {resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1)}
+                                            </span>
                                         </div>
                                     );
                                 })}
@@ -564,6 +577,14 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                                     <i className="bi bi-info-circle-fill text-amber-600 shrink-0"></i>
                                     <span>
                                         Terdeteksi lintas jenjang. Penempatan Kelas & Rombel di bawah hanya berlaku untuk jenjang terpilih (kecuali Anda mengganti pilihan Jenjang secara global).
+                                    </span>
+                                </p>
+                            )}
+                            {mixedTahunAjaranList.length > 1 && (
+                                <p className="mt-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                                    <i className="bi bi-exclamation-triangle-fill text-amber-600 shrink-0"></i>
+                                    <span>
+                                        Terdeteksi lintas Tahun Ajaran ({mixedTahunAjaranList.join(', ')}). Seluruh peserta dalam batch ini akan masuk ke Tahun Ajaran tujuan terpilih ({normalizedSelectedTa || '-'}).
                                     </span>
                                 </p>
                             )}
@@ -583,7 +604,8 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                             <div className="flex justify-between">
                                 <span className="text-slate-500">Jenjang / TA Form PSB:</span>
                                 <span className="font-semibold text-slate-800">
-                                    {jenjang} ({firstPendaftar.jalurPendaftaran || 'Reguler'}) • TA{' '}
+                                    {jenjang} ({firstPendaftar.jalurPendaftaran || 'Reguler'}) • Gel.{' '}
+                                    {resolvePendaftarGelombang(firstPendaftar, settings.psbConfig?.activeGelombang || 1)} • TA{' '}
                                     {psbConfiguredYear}
                                 </span>
                             </div>
@@ -626,9 +648,10 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                                                 return;
                                             }
                                             setSelectedTahunAjaran(val);
-                                            setPlacementMode(
-                                                val !== pondokActiveYear ? 'daftar_tunggu' : 'aktif_kelas'
-                                            );
+                                            const nextMode: PsbPlacementMode =
+                                                val !== pondokActiveYear ? 'daftar_tunggu' : 'aktif_kelas';
+                                            setPlacementMode(nextMode);
+                                            setDeferNis(nextMode === 'daftar_tunggu');
                                         }}
                                         className="w-full bg-white border border-emerald-300 rounded-lg p-2 text-xs font-bold text-emerald-950 focus:ring-2 focus:ring-emerald-500"
                                     >
@@ -655,7 +678,17 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                                         <input
                                             type="text"
                                             value={selectedTahunAjaran}
-                                            onChange={(e) => setSelectedTahunAjaran(e.target.value)}
+                                            onChange={(e) => {
+                                                const rawVal = e.target.value;
+                                                setSelectedTahunAjaran(rawVal);
+                                                const normVal = normalizeAcademicYearLabel(rawVal);
+                                                if (/^\d{4}\/\d{4}$/.test(normVal)) {
+                                                    const nextMode: PsbPlacementMode =
+                                                        normVal !== pondokActiveYear ? 'daftar_tunggu' : 'aktif_kelas';
+                                                    setPlacementMode(nextMode);
+                                                    setDeferNis(nextMode === 'daftar_tunggu');
+                                                }
+                                            }}
                                             placeholder="Contoh: 2027/2028"
                                             className="flex-1 bg-white border border-emerald-300 rounded-lg p-2 text-xs font-bold text-emerald-950 focus:ring-2 focus:ring-emerald-500"
                                         />
@@ -664,6 +697,13 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                                             onClick={() => {
                                                 setCustomTahunMode(false);
                                                 setSelectedTahunAjaran(psbConfiguredYear);
+                                                const normVal = normalizeAcademicYearLabel(psbConfiguredYear);
+                                                const nextMode: PsbPlacementMode =
+                                                    normVal && pondokActiveYear && normVal !== pondokActiveYear
+                                                        ? 'daftar_tunggu'
+                                                        : 'aktif_kelas';
+                                                setPlacementMode(nextMode);
+                                                setDeferNis(nextMode === 'daftar_tunggu');
                                             }}
                                             className="px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
                                         >
@@ -932,6 +972,14 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
 
                         {createBilling && (
                             <div className="space-y-3 pt-2 border-t border-teal-100 pl-7 text-xs">
+                                {isBulk && hasMixedJenjang && (
+                                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                                        <i className="bi bi-exclamation-triangle-fill text-amber-600 shrink-0 mt-0.5"></i>
+                                        <span>
+                                            Penerimaan massal lintas jenjang terdeteksi. <strong>Satu nominal flat</strong> di bawah akan diterapkan ke seluruh {items.length} santri. Bila nominal berbeda per jenjang, proses secara terpisah per jenjang atau sesuaikan tagihan di menu Keuangan.
+                                        </span>
+                                    </p>
+                                )}
                                 <div>
                                     <label className="block font-semibold text-gray-700 mb-1">
                                         Komponen Biaya (dari Pengaturan Keuangan):

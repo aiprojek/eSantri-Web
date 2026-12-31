@@ -150,6 +150,13 @@ function parseMatchingPairLine(line: string): { left: string; right: string; sep
         if (parts.length === 2) {
             const left = parts[0].trim();
             const right = parts[1].trim();
+            if (sep.label === '=') {
+                const looksLikeMathEq =
+                    /[+\-*/^×÷√]/.test(left) ||
+                    cleaned.includes('$') ||
+                    (/^[0-9a-zA-Z().,\s]+$/.test(left) && /^[0-9.,\-+]+$/.test(right) && /\d/.test(left) && /\d/.test(right));
+                if (looksLikeMathEq) continue;
+            }
             // Guard against fill-in-the-blank / math equations ending with '?', '...', or '___'
             if (left && right && !/^[\?\._\s\-]+$/.test(right)) {
                 return { left, right, separatorLabel: sep.label };

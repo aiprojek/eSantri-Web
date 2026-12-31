@@ -2,21 +2,13 @@
 import React, { Suspense, useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useAppContext } from '../AppContext';
-import { Pendaftar, PsbConfig } from '../types';
+import { PsbConfig } from '../types';
 import { db } from '../db';
 import { initialSettings } from '../data/mock';
 import { LoadingFallback } from './common/LoadingFallback';
 import { PageHeader } from './common/PageHeader';
 import { HeaderTabs } from './common/HeaderTabs';
-import {
-    deriveDeterministicPsbId,
-    findMatchingPendaftarInPool,
-    getPsbAcademicYearOptions,
-    healPendaftarRecord,
-    mergePendaftarRecordsPreservingProgress,
-} from './psb/utils/psbUtils';
-import { logActivity } from '../services/logService';
-import { sanitizePendaftar } from '../utils/sanitizePendaftar';
+import { getPsbAcademicYearOptions } from './psb/utils/psbUtils';
 
 const PsbDashboard = React.lazy(() => import('./psb/PsbDashboard').then((module) => ({ default: module.PsbDashboard })));
 const PsbRekap = React.lazy(() => import('./psb/PsbRekap').then((module) => ({ default: module.PsbRekap })));
@@ -59,58 +51,6 @@ const PSB: React.FC = () => {
         await onSaveSettings(updatedSettings);
     };
 
-    const handleImportFromWA = async (text: string) => {
-        if (!canWrite) return;
-        try {
-            const match = text.match(/PSB_START([\s\S]*?)PSB_END/);
-            if (match && match[1]) {
-                const data = JSON.parse(match[1].trim());
-                const now = Date.now();
-                const healedCandidate = healPendaftarRecord({
-                    ...data,
-                    jenjangId: parseInt(data.jenjangId) || psbConfig.targetJenjangId || 0,
-                    tanggalDaftar: data.tanggalDaftar || new Date().toISOString(),
-                    status: 'Baru',
-                    kewarganegaraan: 'WNI',
-                    gelombang: psbConfig.activeGelombang,
-                    tahunAjaran: data.tahunAjaran || data.tahunAjaranAktif || currentPsbYear,
-                    deleted: false,
-                    lastModified: now,
-                }, settings);
-
-                const allLocal = await db.pendaftar.toArray();
-                const existing = findMatchingPendaftarInPool(allLocal, healedCandidate, currentPsbYear);
-
-                if (existing) {
-                    const merged = mergePendaftarRecordsPreservingProgress(existing, healedCandidate, {
-                        sourceType: 'cloud_form',
-                    });
-                    const saved = sanitizePendaftar({ ...merged, id: existing.id, lastModified: now });
-                    await db.pendaftar.put(saved);
-                    void logActivity('UPDATE', 'pendaftar', existing.id, { status: existing.status }, { namaLengkap: saved.namaLengkap, source: 'WhatsApp (Gabung)' }, currentUser?.username || 'Admin');
-                    fetchPendaftar();
-                    showToast(`Data ${saved.namaLengkap} sudah ada (status "${saved.status}" dipertahankan & data dilengkapi).`, 'success');
-                    return;
-                }
-
-                const reservedIds = new Set(allLocal.map((p) => p.id));
-                const newId = deriveDeterministicPsbId(healedCandidate, currentPsbYear, reservedIds);
-                const newPendaftar = sanitizePendaftar({
-                    ...healedCandidate,
-                    id: newId,
-                });
-                await db.pendaftar.put(newPendaftar);
-                void logActivity('INSERT', 'pendaftar', newId, null, { namaLengkap: newPendaftar.namaLengkap, source: 'WhatsApp' }, currentUser?.username || 'Admin');
-                fetchPendaftar();
-                showToast('Data dari WhatsApp berhasil diimpor.', 'success');
-            } else {
-                showToast('Format pesan tidak valid.', 'error');
-            }
-        } catch (e) {
-            showToast('Gagal memproses data JSON.', 'error');
-        }
-    };
-
     return (
         <div className="space-y-6">
             <PageHeader
@@ -147,7 +87,7 @@ const PSB: React.FC = () => {
             />
             <Suspense fallback={<LoadingFallback />}>
                 {activeTab === 'dashboard' && <PsbDashboard pendaftarList={pendaftarList} config={psbConfig} settings={settings} onSaveConfig={handleSaveConfig} />}
-                {activeTab === 'rekap' && <PsbRekap pendaftarList={pendaftarList} settings={settings} onImportFromWA={handleImportFromWA} onUpdateList={fetchPendaftar} canWrite={canWrite} onSaveConfig={handleSaveConfig} />}
+                {activeTab === 'rekap' && <PsbRekap pendaftarList={pendaftarList} settings={settings} onUpdateList={fetchPendaftar} canWrite={canWrite} onSaveConfig={handleSaveConfig} />}
                 {activeTab === 'form' && canWrite && <PsbFormBuilder config={psbConfig} settings={settings} onSave={handleSaveConfig} />}
                 {activeTab === 'tes' && canWrite && <PsbWrittenTest pendaftarList={pendaftarList} config={psbConfig} settings={settings} currentYear={currentPsbYear} onSaveConfig={handleSaveConfig} />}
                 {activeTab === 'poster' && canWrite && <PsbPosterMaker config={psbConfig} onSave={handleSaveConfig} settings={settings} />}

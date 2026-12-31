@@ -9,7 +9,10 @@ import {
     getPendaftarPhone,
     resolveCustomFieldLabel,
     formatIndonesianDateSafe,
-    getTodayIsoDateLocal
+    getTodayIsoDateLocal,
+    resolvePendaftarGelombang,
+    resolvePendaftarTahunAjaran,
+    hasPsbExamScore
 } from '../utils/psbUtils';
 import { printToPdfNative } from '../../../utils/pdfGenerator';
 import { useAppContext } from '../../../AppContext';
@@ -227,8 +230,8 @@ const PsbApplicantFormContent: React.FC<{
                     FORMULIR PENDAFTARAN SANTRI BARU (F-PSB)
                 </h2>
                 <p className="text-[11px] text-slate-700 mt-1 font-semibold">
-                    Tahun Ajaran {settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()} • Gelombang{' '}
-                    {pendaftar.gelombang || settings.psbConfig?.activeGelombang || '1'}
+                    Tahun Ajaran {resolvePendaftarTahunAjaran(pendaftar, settings.psbConfig?.tahunAjaranAktif || String(new Date().getFullYear()))} • Gelombang{' '}
+                    {resolvePendaftarGelombang(pendaftar, settings.psbConfig?.activeGelombang || 1)}
                 </p>
             </div>
 
@@ -623,14 +626,7 @@ const PsbApplicantFormContent: React.FC<{
             {/* 8. BAGIAN VI: CATATAN SELEKSI & UJIAN */}
             {(() => {
                 const u = pendaftar.nilaiUjian;
-                if (!u) return null;
-                const hasAnyExamScore =
-                    (u.bacaQuran !== undefined && u.bacaQuran !== null && String(u.bacaQuran).trim() !== '') ||
-                    (u.tahfizh !== undefined && u.tahfizh !== null && String(u.tahfizh).trim() !== '') ||
-                    (u.akademik !== undefined && u.akademik !== null && String(u.akademik).trim() !== '') ||
-                    (u.wawancara !== undefined && u.wawancara !== null && String(u.wawancara).trim() !== '') ||
-                    avgScore > 0;
-                if (!hasAnyExamScore) return null;
+                if (!u || !hasPsbExamScore(u)) return null;
                 return (
                     <div className="mb-3.5">
                         <h3 className={`text-xs font-bold uppercase tracking-wider ${isBw ? 'bg-slate-900' : 'bg-teal-900'} text-white px-2.5 py-1 rounded-t mb-0`}>
@@ -655,7 +651,7 @@ const PsbApplicantFormContent: React.FC<{
                             </div>
                             <div>
                                 <span className="text-slate-600 font-medium">Rata-rata: </span>
-                                <span className={`font-black text-sm ${isBw ? 'text-slate-950' : 'text-indigo-900'}`}>{avgScore || '-'}</span>
+                                <span className={`font-black text-sm ${isBw ? 'text-slate-950' : 'text-indigo-900'}`}>{avgScore}</span>
                             </div>
                             <div>
                                 <span className="text-slate-600 font-medium">Rekomendasi: </span>
@@ -895,15 +891,20 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
     const [waTemplate, setWaTemplate] = useState<string>(defaultWaTemplate);
     const [isEditingWaTemplate, setIsEditingWaTemplate] = useState(false);
     const [isSavingDefault, setIsSavingDefault] = useState(false);
+    const wasOpenRef = useRef<boolean>(false);
 
     useEffect(() => {
-        if (isOpen) {
-            setPaperSize(defaultPaperSize);
-            setScaleMode(defaultScaleMode);
-            setTempatTtd(defaultTempatTtd);
-            setColorMode(defaultColorMode);
-            setWaTemplate(defaultWaTemplate);
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            return;
         }
+        if (wasOpenRef.current) return;
+        wasOpenRef.current = true;
+        setPaperSize(defaultPaperSize);
+        setScaleMode(defaultScaleMode);
+        setTempatTtd(defaultTempatTtd);
+        setColorMode(defaultColorMode);
+        setWaTemplate(defaultWaTemplate);
     }, [isOpen, defaultPaperSize, defaultScaleMode, defaultTempatTtd, defaultColorMode, defaultWaTemplate]);
 
     useEffect(() => {
@@ -1007,8 +1008,8 @@ export const PsbPrintFormModal: React.FC<PsbPrintFormModalProps> = ({
             status: pendaftar.status || '-',
             tanggalDaftar: formatIndonesianDateSafe(pendaftar.tanggalDaftar),
             namaWali: pendaftar.namaWali || pendaftar.namaAyah || pendaftar.namaIbu || '-',
-            tahunAjaran: String(settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear()),
-            gelombang: String(pendaftar.gelombang || settings.psbConfig?.activeGelombang || '1'),
+            tahunAjaran: resolvePendaftarTahunAjaran(pendaftar, settings.psbConfig?.tahunAjaranAktif || String(new Date().getFullYear())),
+            gelombang: String(resolvePendaftarGelombang(pendaftar, settings.psbConfig?.activeGelombang || 1)),
         });
         return appendPsbWaFooter(body);
     };

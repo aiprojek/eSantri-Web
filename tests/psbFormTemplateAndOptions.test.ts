@@ -8,6 +8,8 @@ import {
     formatPsbDeadlineLabel,
     formatPsbWaNumber,
     parsePsbDeadlineDateTime,
+    parsePsbGelombangNumber,
+    resolvePendaftarGelombang,
     syncActivePsbTemplateInConfig,
 } from '../components/psb/utils/psbUtils';
 import { CustomFieldEditor } from '../components/psb/common/CustomFieldEditor';
@@ -171,5 +173,47 @@ describe('PSB Form Builder: per-template deadline, admin WA, and choice options'
             expect(js).toContain('psbFetchWithTimeout');
             expect(js).toContain('AbortController');
         }
+    });
+
+    it('parses, resolves, preserves, and injects per-template Gelombang across config, sanitizer, and standalone helper JS', () => {
+        expect(parsePsbGelombangNumber(2, 1)).toBe(2);
+        expect(parsePsbGelombangNumber('Gelombang 3', 1)).toBe(3);
+        expect(parsePsbGelombangNumber('', 2)).toBe(2);
+
+        expect(resolvePendaftarGelombang({ gelombang: 2 }, 1)).toBe(2);
+        expect(resolvePendaftarGelombang({ gelombang: 'Gelombang 3' as unknown as number }, 1)).toBe(3);
+        expect(resolvePendaftarGelombang({ customData: JSON.stringify({ gelombang: 'Gel. 2' }) }, 1)).toBe(2);
+        expect(resolvePendaftarGelombang({}, 2)).toBe(2);
+
+        const tplWave1: PsbFormTemplate = { ...templateA, gelombang: 1 };
+        const tplWave2: PsbFormTemplate = { ...templateBNoDeadline, gelombang: 2 };
+        const baseConfig: PsbConfig = {
+            ...initialSettings.psbConfig,
+            activeGelombang: 1,
+            templates: [tplWave1, tplWave2],
+        };
+
+        const loaded2 = applyPsbTemplateToConfig(baseConfig, tplWave2);
+        expect(loaded2.activeGelombang).toBe(2);
+
+        const synced = syncActivePsbTemplateInConfig({ ...loaded2, activeGelombang: 3 }, tplWave2.id);
+        expect(synced![0].gelombang).toBe(1);
+        expect(synced![1].gelombang).toBe(3);
+
+        const sanitized = sanitizePsbTemplateForPublic(tplWave2);
+        expect(sanitized.gelombang).toBe(2);
+
+        const js = buildPsbStandaloneCloudHelperJs({
+            provider: 'gas',
+            endpointObfuscatedExpr: '"https://script.google.com/macros/s/demo/exec"',
+            apiKey: 'pub_demo',
+            publicKey: '',
+            sheetName: 'Pendaftar Baru',
+            fieldLabelMapJson: '{}',
+            gelombang: 2,
+        });
+        expect(() => new Function(js)).not.toThrow();
+        expect(js).toContain('const PSB_GELOMBANG = 2;');
+        expect(js).toContain('if(!data.gelombang) data.gelombang = PSB_GELOMBANG;');
     });
 });

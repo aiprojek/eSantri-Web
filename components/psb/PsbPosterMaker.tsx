@@ -8,7 +8,7 @@ import { triggerBlobDownload } from '../../utils/blobDownload';
 interface PsbPosterMakerProps {
     config: PsbConfig;
     settings: PondokSettings;
-    onSave?: (config: PsbConfig) => void;
+    onSave?: (config: PsbConfig) => Promise<void> | void;
 }
 
 export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings, onSave }) => {
@@ -45,10 +45,29 @@ export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings
         }
     };
 
-    const copyToClipboard = () => {
+    const copyToClipboard = async () => {
         if (!generatedPrompt) return;
-        navigator.clipboard.writeText(generatedPrompt);
-        showToast("Prompt disalin ke clipboard!", "success");
+        try {
+            await navigator.clipboard.writeText(generatedPrompt);
+            showToast("Prompt disalin ke clipboard!", "success");
+        } catch {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = generatedPrompt;
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand('copy');
+                ta.remove();
+                showToast(
+                    ok ? "Prompt disalin ke clipboard!" : "Gagal menyalin prompt. Silakan salin manual.",
+                    ok ? "success" : "error"
+                );
+            } catch {
+                showToast("Gagal menyalin prompt. Silakan salin manual.", "error");
+            }
+        }
     };
 
     const handleGenerateImage = async () => {
@@ -91,6 +110,9 @@ export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings
         if (!generatedImageUrl) return;
         try {
             const res = await fetch(generatedImageUrl);
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
             const blob = await res.blob();
             triggerBlobDownload(blob, `poster-psb-${Date.now()}.png`);
         } catch {
@@ -98,7 +120,7 @@ export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings
         }
     };
 
-    const handleSaveTemplate = () => {
+    const handleSaveTemplate = async () => {
         if (!onSave) {
             showToast('Anda tidak memiliki akses untuk menyimpan template.', 'error');
             return;
@@ -119,17 +141,20 @@ export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings
             generatedPrompt
         };
 
-        let updatedTemplates;
-        if (isNew) {
-            updatedTemplates = [...(config.posterTemplates || []), newTemplate];
-            setActiveTemplateId(newTemplate.id);
-        } else {
-            updatedTemplates = (config.posterTemplates || []).map(t => t.id === activeTemplateId ? newTemplate : t);
-        }
+        const updatedTemplates = isNew
+            ? [...(config.posterTemplates || []), newTemplate]
+            : (config.posterTemplates || []).map(t => t.id === activeTemplateId ? newTemplate : t);
 
         const newConfig = { ...config, posterTemplates: updatedTemplates };
-        onSave(newConfig);
-        showToast(isNew ? 'Template poster disimpan.' : 'Perubahan template disimpan.', 'success');
+        try {
+            await onSave(newConfig);
+            if (isNew) {
+                setActiveTemplateId(newTemplate.id);
+            }
+            showToast(isNew ? 'Template poster disimpan.' : 'Perubahan template disimpan.', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan template poster.', 'error');
+        }
     };
 
     const handleLoadTemplate = (templateId: string) => {
@@ -141,6 +166,8 @@ export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings
             setCustomInfo(tpl.customInfo);
             setDetails(tpl.details);
             setGeneratedPrompt(tpl.generatedPrompt || '');
+            setGeneratedImageUrl('');
+            setImageSource(null);
             setActiveTemplateId(tpl.id);
             showToast(`Template "${tpl.name}" dimuat.`, 'success');
         }
@@ -149,15 +176,19 @@ export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings
     const handleDeleteTemplate = (templateId: string) => {
         if (!onSave) return;
         const tplName = config.posterTemplates?.find(t => t.id === templateId)?.name;
-        showConfirmation('Hapus Template Poster?', `Hapus arsip "${tplName}"?`, () => {
+        showConfirmation('Hapus Template Poster?', `Hapus arsip "${tplName}"?`, async () => {
             const updatedTemplates = (config.posterTemplates || []).filter(t => t.id !== templateId);
             const newConfig = { ...config, posterTemplates: updatedTemplates };
-            onSave(newConfig);
-            if (activeTemplateId === templateId) {
-                setActiveTemplateId(null);
-                setTemplateName('');
+            try {
+                await onSave(newConfig);
+                if (activeTemplateId === templateId) {
+                    setActiveTemplateId(null);
+                    setTemplateName('');
+                }
+                showToast('Template dihapus.', 'success');
+            } catch (err: any) {
+                showToast(err?.message || 'Gagal menghapus template poster.', 'error');
             }
-            showToast('Template dihapus.', 'success');
         }, { confirmColor: 'red' });
     };
 
@@ -169,6 +200,8 @@ export const PsbPosterMaker: React.FC<PsbPosterMakerProps> = ({ config, settings
         setDetails('');
         setCustomInfo('');
         setGeneratedPrompt('');
+        setGeneratedImageUrl('');
+        setImageSource(null);
     };
 
     const ratioOptions = [

@@ -600,6 +600,63 @@ describe('psbWrittenTestUtils', () => {
         expect(getWrittenTestWaSentLog(logs, 2, 'tpl_mts')).toBeUndefined();
     });
 
+    it('matches test templates by jenjang + gelombang and flags gelombang mismatch clearly', () => {
+        const tplMtsG1: PsbWrittenTestTemplate = { ...sampleTemplate, id: 'tpl_mts_g1', name: 'Tes MTs G1', targetJenjangId: 1, gelombang: 1 };
+        const tplMtsG2: PsbWrittenTestTemplate = { ...sampleTemplate, id: 'tpl_mts_g2', name: 'Tes MTs G2', targetJenjangId: 1, gelombang: 2 };
+        const tplMaAll: PsbWrittenTestTemplate = { ...sampleTemplate, id: 'tpl_ma_all', name: 'Tes MA Umum', targetJenjangId: 2 };
+        const tplAllG2: PsbWrittenTestTemplate = { ...sampleTemplate, id: 'tpl_all_g2', name: 'Tes Umum G2', targetJenjangId: undefined, gelombang: 2 };
+        const templates = [tplMtsG1, tplMtsG2, tplMaAll, tplAllG2];
+
+        const waSettings = {
+            mode: 'online' as const,
+            autoMatchByJenjang: true,
+            selectedTestId: 'tpl_mts_g1',
+            onlineLinksByTestId: {
+                tpl_mts_g1: 'https://mts-g1.id',
+                tpl_mts_g2: 'https://mts-g2.id',
+                tpl_ma_all: 'https://ma.id',
+                tpl_all_g2: 'https://all-g2.id',
+            },
+        };
+
+        const pMtsG2 = { id: 10, namaLengkap: 'Santri MTs G2', jenjangId: 1, gelombang: 2, tanggalLahir: '2012-01-01', nomorHpWali: '081234567890' } as unknown as Pendaftar;
+        const m1 = resolveWrittenTestTemplateForPendaftar(pMtsG2, templates, waSettings, undefined, 1);
+        expect(m1.template?.id).toBe('tpl_mts_g2');
+        expect(m1.matchType).toBe('exact_jenjang_gelombang');
+        expect(m1.isMismatch).toBe(false);
+        expect(m1.isGelombangMismatch).toBe(false);
+
+        const pMaG2 = { id: 11, namaLengkap: 'Santri MA G2', jenjangId: 2, gelombang: 2, tanggalLahir: '2009-01-01', nomorHpWali: '081234567891' } as unknown as Pendaftar;
+        const m2 = resolveWrittenTestTemplateForPendaftar(pMaG2, templates, waSettings, undefined, 1);
+        expect(m2.template?.id).toBe('tpl_ma_all');
+        expect(m2.matchType).toBe('exact_jenjang');
+        expect(m2.isGelombangMismatch).toBe(false);
+
+        const pSmkG2 = { id: 12, namaLengkap: 'Santri SMK G2', jenjangId: 3, gelombang: 2, tanggalLahir: '2009-02-02', nomorHpWali: '081234567892' } as unknown as Pendaftar;
+        const m3 = resolveWrittenTestTemplateForPendaftar(pSmkG2, templates, waSettings, undefined, 1);
+        expect(m3.template?.id).toBe('tpl_all_g2');
+        expect(m3.matchType).toBe('exact_gelombang');
+        expect(m3.isGelombangMismatch).toBe(false);
+
+        // Manual override with wrong wave triggers warning
+        const forced = resolveWrittenTestTemplateForPendaftar(pMtsG2, templates, waSettings, 'tpl_mts_g1', 1);
+        expect(forced.isGelombangMismatch).toBe(true);
+        expect(getWrittenTestWaMissingWarnings(pMtsG2, 'online', waSettings, forced)).toContain('Gelombang paket tes berbeda');
+
+        // Same jenjang but only different wave template exists -> picks it and flags gelombang mismatch
+        const pMtsG3 = { id: 13, namaLengkap: 'Santri MTs G3', jenjangId: 1, gelombang: 3, tanggalLahir: '2012-03-03', nomorHpWali: '081234567893' } as unknown as Pendaftar;
+        const m4 = resolveWrittenTestTemplateForPendaftar(pMtsG3, [tplMtsG1], waSettings, undefined, 1);
+        expect(m4.template?.id).toBe('tpl_mts_g1');
+        expect(m4.isGelombangMismatch).toBe(true);
+        expect(getWrittenTestWaMissingWarnings(pMtsG3, 'online', waSettings, m4)).toContain('Gelombang paket tes berbeda');
+
+        // Standalone HTML header displays Gelombang when configured
+        const htmlG2 = buildWrittenTestStandaloneHtml({ template: tplMtsG2, config: sampleConfig, settings: sampleSettings });
+        expect(htmlG2).toContain('Gelombang 2');
+        const htmlAll = buildWrittenTestStandaloneHtml({ template: tplMaAll, config: sampleConfig, settings: sampleSettings });
+        expect(htmlAll).not.toContain('• Gelombang ');
+    });
+
     it('routes unkeyed MC and empty matching questions to manual grading and reports template key summary accurately', () => {
         const unkeyedMc: PsbWrittenTestTemplate['questions'][number] = {
             id: 'q_pg_nokey',

@@ -217,4 +217,17 @@ describe('psbQuestionFormat', () => {
         expect(sanitizeQuestionImageUrl('data:text/html;base64,PHNjcmlwdD4=')).toBe('');
         expect(sanitizeQuestionImageUrl('')).toBe('');
     });
+
+    it('renders nested bold and italic markers cleanly inside FormattedQuestionText', () => {
+        const boldItalic = renderToStaticMarkup(<FormattedQuestionText text="**tebal *miring***" inline />);
+        const italicBold = renderToStaticMarkup(<FormattedQuestionText text="*miring **tebal***" inline />);
+        const mixed = renderToStaticMarkup(<FormattedQuestionText text="**a** dan **tebal *miring***" inline />);
+
+        expect(boldItalic).toContain('<strong class="font-extrabold">tebal <em class="italic">miring</em></strong>');
+        expect(boldItalic).not.toContain('*');
+        expect(italicBold).toContain('<em class="italic">miring <strong class="font-extrabold">tebal</strong></em>');
+        expect(italicBold).not.toContain('*');
+        expect(mixed).toContain('<strong class="font-extrabold">a</strong> dan <strong class="font-extrabold">tebal <em class="italic">miring</em></strong>');
+        expect(mixed).not.toContain('*');
+    });
 });

@@ -11,8 +11,17 @@ import {
     PsbWrittenTestWaSettings,
 } from '../../../types';
 import { getStandaloneDocumentStylesSync } from '../../../utils/standaloneStyles';
-import { buildPsbStandaloneCloudHelperJs } from '../../../services/psbCloudService';
-import { cleanPhoneNumber, escapePsbHtml, formatPsbWaNumber, getPsbRegistrationNumber } from './psbUtils';
+import { buildPsbStandaloneCloudHelperJs, isSupabaseSecretKey } from '../../../services/psbCloudService';
+import {
+    cleanPhoneNumber,
+    escapePsbHtml,
+    formatPsbWaNumber,
+    getPsbRegistrationNumber,
+    matchesPsbTahunAjaran,
+    parsePsbGelombangNumber,
+    resolvePendaftarGelombang,
+    resolvePendaftarTahunAjaran,
+} from './psbUtils';
 import { appendPsbWaFooter, formatIndonesianDateSafe, stripPsbWaFooter } from './psbExamCardUtils';
 import { formatWrittenTestTextToSafeHtml, hasMathFormula, sanitizeQuestionImageUrl } from './psbQuestionFormat';
 
@@ -69,12 +78,18 @@ export function normalizePhoneDigits(val?: string | null): string {
 
 export function createDefaultWrittenTestTemplate(
     tahunAjaranAktif?: string,
-    targetJenjangId?: number
+    targetJenjangId?: number,
+    gelombang?: number
 ): PsbWrittenTestTemplate {
+    const cleanGelombang =
+        gelombang != null && Number.isFinite(Number(gelombang)) && Number(gelombang) >= 1
+            ? parsePsbGelombangNumber(gelombang, 1)
+            : undefined;
     return {
         id: `test_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: 'Tes Tulis Seleksi Masuk',
         tahunAjaranAktif: tahunAjaranAktif || '',
+        gelombang: cleanGelombang,
         targetJenjangId: targetJenjangId || undefined,
         designStyle: 'modern',
         instructions:
@@ -94,16 +109,14 @@ export function matchWrittenTestToPendaftar(
     pendaftarList: Pendaftar[],
     activeYear?: string
 ): { pendaftar: Pendaftar | null; matchReason: 'reg_no' | 'name_dob' | 'name_phone' | 'name_unique' | 'none' } {
-    const pool = pendaftarList.filter((p) => {
-        if (!activeYear || !submission.tahunAjaran) return true;
-        return !p.tahunAjaran || p.tahunAjaran === submission.tahunAjaran;
-    });
-    const candidates = pool.length > 0 ? pool : pendaftarList;
+    const targetYear = String(submission.tahunAjaran || activeYear || '').trim();
+    const candidates = targetYear
+        ? pendaftarList.filter((p) => matchesPsbTahunAjaran(p, targetYear, activeYear || targetYear))
+        : pendaftarList;
 
     const regKey = normalizeRegNo(submission.nomorRegistrasi);
     if (regKey) {
-        const exactReg = candidates.find((p) => normalizeRegNo(p.nomorRegistrasi) === regKey)
-            || pendaftarList.find((p) => normalizeRegNo(p.nomorRegistrasi) === regKey);
+        const exactReg = candidates.find((p) => normalizeRegNo(p.nomorRegistrasi) === regKey);
         if (exactReg) return { pendaftar: exactReg, matchReason: 'reg_no' };
     }
 
@@ -596,6 +609,10 @@ export function buildWrittenTestStandaloneHtml(options: {
     const targetJenjang = settings.jenjang.find((j) => j.id === template.targetJenjangId);
     const jenjangName = targetJenjang ? targetJenjang.nama : 'Semua Jenjang';
     const tahunAjaran = template.tahunAjaranAktif || config.tahunAjaranAktif || '';
+    const gelombangNum =
+        template.gelombang != null && Number.isFinite(Number(template.gelombang)) && Number(template.gelombang) >= 1
+            ? parsePsbGelombangNumber(template.gelombang, 1)
+            : undefined;
     const durationMinutes = Math.max(0, Number(template.durationMinutes) || 0);
     const activeStartDate = (template.activeStartDate || '').trim();
     const activeStartTime = (template.activeStartTime || '09:00').trim();
@@ -680,6 +697,16 @@ export function buildWrittenTestStandaloneHtml(options: {
             settings.e2eeConfig?.publicKeySpki &&
             settings.e2eeConfig?.keyId
     );
+
+    if (submissionMethod !== 'whatsapp' && backendProvider === 'supabase') {
+        const cleanSupabaseKey = String(config.cloudApiKey || '').trim();
+        if (!cleanSupabaseKey) {
+            throw new Error('Supabase Anon / Publishable Key wajib diisi sebelum membuat HTML ujian tertulis.');
+        }
+        if (isSupabaseSecretKey(cleanSupabaseKey)) {
+            throw new Error('Dilarang memakai sb_secret_ key pada file HTML ujian tertulis! Gunakan Anon / Publishable Key.');
+        }
+    }
 
     const cloudHelperJs =
         submissionMethod === 'whatsapp'
@@ -794,6 +821,7 @@ ${standaloneStyles}
         <div class="mt-2 flex flex-wrap gap-2 text-xs opacity-90">
           <span><i class="bi bi-mortarboard mr-1"></i>${escapePsbHtml(jenjangName)}</span>
           ${tahunAjaran ? `<span>• TA ${escapePsbHtml(tahunAjaran)}</span>` : ''}
+          ${gelombangNum ? `<span>• Gelombang ${gelombangNum}</span>` : ''}
           <span>• ${safeQuestions.length} Soal (${totalPoints} Poin)</span>
           ${durationMinutes > 0 ? `<span>• <i class="bi bi-stopwatch mr-1"></i>${durationMinutes} Menit</span>` : ''}
         </div>
@@ -927,8 +955,8 @@ const WT_META = ${JSON.stringify({
         ponpesName: settings.namaPonpes || 'Pondok Pesantren',
         sheetName: PSB_WRITTEN_TEST_SHEET_NAME,
         recordType: PSB_WRITTEN_TEST_RECORD_TYPE,
-    }).replace(/<\//g, '<\\/')};
-const WT_QUESTIONS = ${JSON.stringify(safeQuestions).replace(/<\//g, '<\\/')};
+    }).replace(/<\//g, '<\\/').replace(/<!--/g, '<\\!--')};
+const WT_QUESTIONS = ${JSON.stringify(safeQuestions).replace(/<\//g, '<\\/').replace(/<!--/g, '<\\!--')};
 
 function shuffleArr(arr) {
     const a = arr.slice();
@@ -1002,7 +1030,9 @@ function formatWtRichText(raw, isInline) {
         let out = wtIsolateArabicRuns(working, lineDir);
         out = out
             .replace(/&lt;u&gt;([\\s\\S]+?)&lt;\\/u&gt;/gi, '<u>$1</u>')
-            .replace(/\\*\\*([^\\n]+?)\\*\\*/g, '<strong>$1</strong>')
+            .replace(/\\*\\*\\*([^*\\n]+?)\\*\\*\\*/g, '<strong><em>$1</em></strong>')
+            .replace(/\\*\\*((?:(?!\\*\\*).)*?(?<!\\*)\\*[^*\\n]+?\\*)\\*\\*/g, '<strong>$1</strong>')
+            .replace(/\\*\\*((?:(?!\\*\\*).)+?)\\*\\*/g, '<strong>$1</strong>')
             .replace(/==([^\\n]+?)==/g, '<mark class="wt-fmt-mark">$1</mark>')
             .replace(/~~([^\\n]+?)~~/g, '<s>$1</s>')
             .replace(/\\^([^\\s^\\n]+)\\^/g, '<sup>$1</sup>')
@@ -1511,7 +1541,7 @@ function fallbackCopy(txt) {
 function openWtWa() {
     const msg = window.__wtWaMessage || '';
     if (!msg || !WT_META.adminPhone) return;
-    window.open('https://wa.me/' + WT_META.adminPhone + '?text=' + encodeURIComponent(msg), '_blank');
+    window.open('https://wa.me/' + WT_META.adminPhone + '?text=' + encodeURIComponent(msg), '_blank', 'noopener,noreferrer');
 }
 
 async function submitWrittenTest(reason, prebuiltPayload) {
@@ -2331,8 +2361,9 @@ export function buildWrittenTestWaOnlineRulesText(template?: PsbWrittenTestTempl
 
 export interface WrittenTestTemplateMatchResult {
     template?: PsbWrittenTestTemplate;
-    matchType: 'exact_jenjang' | 'manual' | 'fallback';
+    matchType: 'exact_jenjang_gelombang' | 'exact_jenjang' | 'exact_gelombang' | 'manual' | 'fallback';
     isMismatch: boolean;
+    isGelombangMismatch?: boolean;
 }
 
 export function getWrittenTestOnlineLink(
@@ -2357,55 +2388,117 @@ export function resolveWrittenTestTemplateForPendaftar(
     p: Partial<Pendaftar>,
     templates: PsbWrittenTestTemplate[],
     waSettings: PsbWrittenTestWaSettings,
-    overrideTestId?: string
+    overrideTestId?: string,
+    activeGelombang?: number
 ): WrittenTestTemplateMatchResult {
     if (!templates || templates.length === 0) {
-        return { template: undefined, matchType: 'fallback', isMismatch: false };
+        return { template: undefined, matchType: 'fallback', isMismatch: false, isGelombangMismatch: false };
     }
 
     const fallbackTpl =
         templates.find((t) => t.id === waSettings.selectedTestId) || templates[0];
 
+    const hasWaveContext = p.gelombang != null || Boolean(p.customData) || activeGelombang != null;
+    const pWave = hasWaveContext ? resolvePendaftarGelombang(p, activeGelombang || 1) : undefined;
+    const tplWave = (t?: PsbWrittenTestTemplate) =>
+        t?.gelombang != null && Number.isFinite(Number(t.gelombang)) && Number(t.gelombang) >= 1
+            ? parsePsbGelombangNumber(t.gelombang, 1)
+            : undefined;
+    const checkJenjangMismatch = (t?: PsbWrittenTestTemplate) =>
+        Boolean(t?.targetJenjangId && p.jenjangId && t.targetJenjangId !== p.jenjangId);
+    const checkWaveMismatch = (t?: PsbWrittenTestTemplate) => {
+        const tw = tplWave(t);
+        return Boolean(tw && pWave != null && tw !== pWave);
+    };
+
     if (overrideTestId) {
         const chosen = templates.find((t) => t.id === overrideTestId) || fallbackTpl;
-        const isMismatch = Boolean(
-            chosen?.targetJenjangId &&
-                p.jenjangId &&
-                chosen.targetJenjangId !== p.jenjangId
-        );
-        return { template: chosen, matchType: 'manual', isMismatch };
+        return {
+            template: chosen,
+            matchType: 'manual',
+            isMismatch: checkJenjangMismatch(chosen),
+            isGelombangMismatch: checkWaveMismatch(chosen),
+        };
     }
 
     const autoMatch = waSettings.autoMatchByJenjang !== false;
     if (!autoMatch) {
-        const isMismatch = Boolean(
-            fallbackTpl?.targetJenjangId &&
-                p.jenjangId &&
-                fallbackTpl.targetJenjangId !== p.jenjangId
-        );
-        return { template: fallbackTpl, matchType: 'manual', isMismatch };
+        return {
+            template: fallbackTpl,
+            matchType: 'manual',
+            isMismatch: checkJenjangMismatch(fallbackTpl),
+            isGelombangMismatch: checkWaveMismatch(fallbackTpl),
+        };
     }
 
-    // Prefer selectedTestId if it already matches this participant's jenjang (useful when a jenjang has 2+ tests)
+    const pickPreferred = (list: PsbWrittenTestTemplate[]) =>
+        list.find((t) => t.id === waSettings.selectedTestId) || list[0];
+
+    // 1. Exact jenjang + gelombang
+    if (p.jenjangId != null && pWave != null) {
+        const exactBoth = templates.filter(
+            (t) => t.targetJenjangId === p.jenjangId && tplWave(t) === pWave
+        );
+        if (exactBoth.length > 0) {
+            return {
+                template: pickPreferred(exactBoth),
+                matchType: 'exact_jenjang_gelombang',
+                isMismatch: false,
+                isGelombangMismatch: false,
+            };
+        }
+    }
+
+    // 2. Exact jenjang (template covering all waves)
     if (p.jenjangId != null) {
-        const selectedMatch = templates.find(
-            (t) => t.id === waSettings.selectedTestId && t.targetJenjangId === p.jenjangId
+        const exactJenjangAllWaves = templates.filter(
+            (t) => t.targetJenjangId === p.jenjangId && !tplWave(t)
         );
-        if (selectedMatch) {
-            return { template: selectedMatch, matchType: 'exact_jenjang', isMismatch: false };
-        }
-        const firstMatch = templates.find((t) => t.targetJenjangId === p.jenjangId);
-        if (firstMatch) {
-            return { template: firstMatch, matchType: 'exact_jenjang', isMismatch: false };
+        if (exactJenjangAllWaves.length > 0) {
+            return {
+                template: pickPreferred(exactJenjangAllWaves),
+                matchType: 'exact_jenjang',
+                isMismatch: false,
+                isGelombangMismatch: false,
+            };
         }
     }
 
-    const isMismatch = Boolean(
-        fallbackTpl?.targetJenjangId &&
-            p.jenjangId &&
-            fallbackTpl.targetJenjangId !== p.jenjangId
-    );
-    return { template: fallbackTpl, matchType: 'fallback', isMismatch };
+    // 3. All jenjang + exact gelombang
+    if (pWave != null) {
+        const exactWaveAllJenjang = templates.filter(
+            (t) => !t.targetJenjangId && tplWave(t) === pWave
+        );
+        if (exactWaveAllJenjang.length > 0) {
+            return {
+                template: pickPreferred(exactWaveAllJenjang),
+                matchType: 'exact_gelombang',
+                isMismatch: false,
+                isGelombangMismatch: false,
+            };
+        }
+    }
+
+    // 4. Exact jenjang even if gelombang differs (flag gelombang mismatch clearly)
+    if (p.jenjangId != null) {
+        const sameJenjangAnyWave = templates.filter((t) => t.targetJenjangId === p.jenjangId);
+        if (sameJenjangAnyWave.length > 0) {
+            const chosen = pickPreferred(sameJenjangAnyWave);
+            return {
+                template: chosen,
+                matchType: 'exact_jenjang',
+                isMismatch: false,
+                isGelombangMismatch: checkWaveMismatch(chosen),
+            };
+        }
+    }
+
+    return {
+        template: fallbackTpl,
+        matchType: 'fallback',
+        isMismatch: checkJenjangMismatch(fallbackTpl),
+        isGelombangMismatch: checkWaveMismatch(fallbackTpl),
+    };
 }
 
 export function getWrittenTestWaLogKey(pendaftarId: number | string, testId?: string): string {
@@ -2437,12 +2530,13 @@ export function buildWrittenTestWaVars(
     const jenjang = settings.jenjang.find((j) => j.id === p.jenjangId)?.nama || '-';
     const noReg = p.nomorRegistrasi?.trim() || getPsbRegistrationNumber(p, jenjang);
     const namaPonpes = settings.namaPonpes || 'Pondok Pesantren';
-    const tahunAjaran = String(settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear());
+    const fallbackTa = String(settings.psbConfig?.tahunAjaranAktif || new Date().getFullYear());
+    const tahunAjaran = resolvePendaftarTahunAjaran(p, fallbackTa);
     const tglLahirDmy = formatIsoDateToDmy(p.tanggalLahir) || '-';
     const noHp = getPendaftarDisplayPhone(p) || '-';
     const namaWali = p.namaWali || p.namaAyah || p.namaIbu || '-';
     const jalur = p.jalurPendaftaran || 'Reguler';
-    const gelombang = p.gelombang ? `Gelombang ${p.gelombang}` : '-';
+    const gelombang = `Gelombang ${resolvePendaftarGelombang(p, settings.psbConfig?.activeGelombang || 1)}`;
     const namaTes = template?.name || 'Tes Seleksi PSB';
 
     const hasWindow = Boolean(
@@ -2519,6 +2613,9 @@ export function getWrittenTestWaMissingWarnings(
             warnings.push('Jenjang paket tes berbeda');
         } else if (matchInfo?.matchType === 'fallback' && p.jenjangId != null) {
             warnings.push('Belum ada paket khusus jenjang ini');
+        }
+        if (matchInfo?.isGelombangMismatch) {
+            warnings.push('Gelombang paket tes berbeda');
         }
     }
     return warnings;

@@ -566,6 +566,7 @@ export interface PsbFormTemplate {
     id: string;
     name: string;
     tahunAjaranAktif?: string;
+    gelombang?: number;
     targetJenjangId?: number;
     designStyle?: PsbDesignStyle;
     activeFields: string[];
@@ -694,6 +695,7 @@ export interface PsbWrittenTestTemplate {
     id: string;
     name: string;
     tahunAjaranAktif?: string;
+    gelombang?: number;
     targetJenjangId?: number;
     designStyle?: PsbDesignStyle;
     instructions?: string;
@@ -744,6 +746,7 @@ export interface PsbWrittenTestSubmission {
     leaveWarningCount?: number;
     appliedToPendaftarAt?: string;
     appliedPendaftarId?: number;
+    needsReapply?: boolean;
 }
 
 export type PsbWrittenTestWaMode = 'online' | 'offline';

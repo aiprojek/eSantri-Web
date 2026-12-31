@@ -10,7 +10,7 @@ import {
     WrittenTestNumberingMode,
     WrittenTestPrintMode,
 } from '../utils/psbWrittenTestUtils';
-import { FormattedQuestionText, getFirstLineDir } from '../utils/psbQuestionFormat';
+import { FormattedQuestionText, getFirstLineDir, sanitizeQuestionImageUrl } from '../utils/psbQuestionFormat';
 
 interface PsbWrittenTestPrintModalProps {
     isOpen: boolean;
@@ -426,6 +426,7 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                             </h1>
                             <div className="text-[11px] font-semibold text-black flex flex-wrap justify-center gap-x-2 gap-y-0.5">
                                 <span>Jenjang: {jenjangName}</span>
+                                {template.gelombang && template.gelombang >= 1 && <span>· Gelombang {Math.floor(template.gelombang)}</span>}
                                 {yearLabel && <span>· Tahun Ajaran: {yearLabel}</span>}
                                 <span>· Kode: {model.packetCode}</span>
                             </div>
@@ -566,19 +567,23 @@ export const PsbWrittenTestPrintModal: React.FC<PsbWrittenTestPrintModalProps> =
                                                             <FormattedQuestionText text={q.stimulus} />
                                                         </div>
                                                     )}
-                                                    {q.imageDataUrl && (
-                                                        <figure className="my-1.5 text-center">
-                                                            <img
-                                                                src={q.imageDataUrl}
-                                                                alt={`Gambar soal ${q.number}`}
-                                                                className="max-h-56 mx-auto border border-black/30 object-contain"
-                                                                referrerPolicy="no-referrer"
-                                                            />
-                                                            {q.imageCaption && (
-                                                                <figcaption className="text-[9.5px] italic mt-0.5">{q.imageCaption}</figcaption>
-                                                            )}
-                                                        </figure>
-                                                    )}
+                                                    {(() => {
+                                                        const safeImg = sanitizeQuestionImageUrl(q.imageDataUrl);
+                                                        if (!safeImg) return null;
+                                                        return (
+                                                            <figure className="my-1.5 text-center">
+                                                                <img
+                                                                    src={safeImg}
+                                                                    alt={`Gambar soal ${q.number}`}
+                                                                    className="max-h-56 mx-auto border border-black/30 object-contain"
+                                                                    referrerPolicy="no-referrer"
+                                                                />
+                                                                {q.imageCaption && (
+                                                                    <figcaption className="text-[9.5px] italic mt-0.5">{q.imageCaption}</figcaption>
+                                                                )}
+                                                            </figure>
+                                                        );
+                                                    })()}
                                                     <div className="flex items-start justify-between gap-2">
                                                         <div
                                                             className={`flex-1 font-semibold leading-relaxed ${

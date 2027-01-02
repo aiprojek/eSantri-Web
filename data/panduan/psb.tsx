@@ -431,10 +431,16 @@ export const psbPanduan: PanduanSectionData = {
 
                         <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200 space-y-1.5">
                             <strong className="text-amber-950 font-bold flex items-center gap-1.5">
-                                <i className="bi bi-cash-coin text-amber-700"></i> 3. Tagihan Daftar Ulang &amp; Laporan Tunggakan Akurat
+                                <i className="bi bi-cash-coin text-amber-700"></i> 3. Tagihan Daftar Ulang, Biaya Kustom Form PSB &amp; Laporan Tunggakan
                             </strong>
                             <ul className="list-disc pl-4 text-[11px] text-amber-900 space-y-1">
-                                <li>Panitia dapat langsung menerbitkan tagihan biaya masuk / uang pangkal daftar ulang beserta input <strong>Batas Tanggal Daftar Ulang (<code>jatuhTempo</code>)</strong>.</li>
+                                <li>Saat klik <strong>Terima Santri</strong>, panitia dapat memilih dua mode penerbitan tagihan beserta <strong>Batas Tanggal Daftar Ulang (<code>jatuhTempo</code>)</strong>:
+                                    <ul className="list-disc pl-4 mt-1 space-y-0.5">
+                                        <li><strong>Otomatis dari Opsi Form PSB:</strong> Aktif otomatis bila formulir pendaftar memiliki pilihan biaya kustom yang terisi (misalnya infak pembangunan, seragam, atau syahriah). Tarif khusus opsi form yang sudah diatur di <em>Cetak Daftar Pendaftar &amp; Rekap Keuangan PSB</em> ikut terbaca otomatis. Setiap pilihan bernominal positif dipecah menjadi <strong>tagihan terpisah</strong> di <em>Menu Keuangan</em> sesuai jawaban masing-masing santri, mendukung <strong>terima massal lintas jenjang/gelombang</strong>, opsi menyertakan <em>Biaya Pendaftaran</em> &amp; tambahan <em>Master Biaya</em>, serta <em>Nominal Cadangan</em> bagi santri yang belum memilih opsi biaya.</li>
+                                        <li><strong>1 Tagihan Tunggal:</strong> Menerbitkan satu tagihan nominal flat dari pengaturan <em>Master Biaya</em> atau nominal manual untuk setiap santri yang diterima.</li>
+                                    </ul>
+                                </li>
+                                <li>Pilihan bernilai <strong>Rp 0</strong> (seperti <em>Beasiswa Penuh</em>) tidak dibuatkan tagihan positif dan tidak tertimpa nominal cadangan; total yang dikirim ke template pesan WhatsApp penerimaan otomatis mengikuti jumlah tagihan masing-masing santri.</li>
                                 <li>Di modul <strong>Keuangan &amp; Laporan Tunggakan</strong>, piutang daftar ulang menggunakan tanggal jatuh tempo/tahun ajaran tujuan sehingga tidak prematur terbaca sebagai tunggakan macet sebelum batas waktunya lewat.</li>
                             </ul>
                         </div>

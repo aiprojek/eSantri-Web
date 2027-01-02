@@ -653,7 +653,7 @@ const FINANCE_KEYWORD_REGEX =
     /(biaya|nominal|uang|infaq|infak|wakaf|shadaqah|sedekah|spp|syahriah|pangkal|daftar\s*ulang|registrasi|bayar|pembayaran|transfer|rekening|norek|bukti|cicil|angsuran|kesanggupan|penghasilan|gaji|pendapatan|beasiswa|keringanan|potongan|diskon|subsidi|donasi|seragam|kitab|kas|tabungan|rupiah|\brp\b|donatur|tarif|iuran|paket)/i;
 
 const NON_FEE_NUMBER_EXCLUSION_REGEX =
-    /(nik\b|nisn\b|telepon|no\.?\s*hp|\bhp\b|\bwa\b|whatsapp|rekening|norek|no\.?\s*rek|tanggal|\btgl\b|tahun|umur|usia|penghasilan|gaji|pendapatan|tinggi|berat|anak\s*ke|saudara|\bjuz\b|jarak|kode\s*pos|\brt\b|\brw\b)/i;
+    /(nik\b|nisn\b|\bnis\b|\bkk\b|kartu\s*keluarga|npsn\b|telepon|no\.?\s*hp|\bhp\b|\bwa\b|whatsapp|rekening|norek|no\.?\s*rek|tanggal|\btgl\b|tahun|umur|usia|penghasilan|gaji|pendapatan|tinggi|berat|anak\s*ke|saudara|\bjuz\b|hafalan|jarak|kode\s*pos|\brt\b|\brw\b|nilai\s*(?:rapor|ujian|tes|rata|akhir|ijazah|akademik|un|us)|\bskor\b|ranking|peringkat|no\.?\s*absen|nomor\s*absen)/i;
 
 const FEE_NOMINAL_KEYWORD_REGEX =
     /(biaya|nominal|uang|infaq|infak|wakaf|shadaqah|sedekah|spp|syahriah|syahriyah|pangkal|tarif|donasi|iuran|bayar|pembayaran|kesanggupan|sanggup|seragam|kitab|paket|registrasi|daftar\s*ulang|pembangunan|gedung|asrama|mondok)/i;
@@ -1994,4 +1994,252 @@ export const buildPsbPerJenjangFeeRecap = (
 
     return groups;
 };
+
+export interface PsbAcceptanceBillingItem {
+    biayaId: number;
+    deskripsi: string;
+    nominal: number;
+    source: 'pendaftaran' | 'form_custom' | 'master';
+    optionLabel?: string;
+}
+
+export interface PsbAcceptanceBillingResolution {
+    items: PsbAcceptanceBillingItem[];
+    total: number;
+    notes: string[];
+    hasFormCustomMatch: boolean;
+}
+
+export interface PsbAcceptanceBillingResolveOptions {
+    includeBiayaPendaftaran?: boolean;
+    useTemplateBiayaPendaftaran?: boolean;
+    selectedCustomFeeFieldIds?: string[];
+    selectedCustomFeeFieldIdsByJenjang?: Record<number, string[]>;
+    customFeeOptionOverrides?: Record<string, number>;
+    includeMasterBiayaIds?: number[];
+    targetJenjangId?: number;
+    fallbackSingleItem?: {
+        biayaId: number;
+        deskripsi: string;
+        nominal: number;
+    };
+}
+
+export interface PsbDetectedAcceptanceFeeFields {
+    catalog: PsbFormChecklistCatalog;
+    globalIds: string[];
+    byJenjang: Record<number, string[]>;
+    detectedFieldIds: string[];
+    fields: PsbFormCustomFieldCatalogItem[];
+}
+
+export const PSB_CUSTOM_FEE_OPTION_OVERRIDES_STORAGE_KEY = 'psb_print_custom_fee_option_overrides_v1';
+
+export const readStoredPsbCustomFeeOptionOverrides = (): Record<string, number> => {
+    try {
+        if (typeof localStorage === 'undefined') return {};
+        const raw = localStorage.getItem(PSB_CUSTOM_FEE_OPTION_OVERRIDES_STORAGE_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        const result: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+            const num = Number(v);
+            if (Number.isFinite(num) && num >= 0) {
+                result[k] = Math.round(num);
+            }
+        }
+        return result;
+    } catch {
+        return {};
+    }
+};
+
+export const detectAcceptanceCustomFeeFields = (
+    settings: PondokSettings,
+    pendaftarList: Pendaftar[],
+    customFeeOptionOverrides?: Record<string, number>
+): PsbDetectedAcceptanceFeeFields => {
+    const catalog = getPsbFormChecklistCatalog(settings, pendaftarList);
+    const mapped = buildAutoCustomFeeFieldMapping(catalog, settings.jenjang || []);
+    const validJenjangIds = new Set((settings.jenjang || []).map(j => j.id));
+    const catalogById = new Map(catalog.customFields.map(item => [item.fieldId, item]));
+
+    // Only auto-activate fields that actually have answered data on the selected applicants
+    // so an empty optional number field never switches Terima Santri to a 0-row auto_form.
+    const hasSample = (fieldId: string) => (catalogById.get(fieldId)?.sampleCount || 0) > 0;
+    const globalIds = mapped.globalIds.filter(hasSample);
+    const byJenjang: Record<number, string[]> = {};
+    for (const [jIdStr, ids] of Object.entries(mapped.byJenjang)) {
+        const kept = ids.filter(hasSample);
+        if (kept.length > 0) {
+            byJenjang[Number(jIdStr)] = kept;
+        }
+    }
+
+    const detectedSet = new Set<string>([
+        ...globalIds,
+        ...Object.values(byJenjang).flat(),
+    ]);
+
+    // Also include candidate fee fields whose template/form options carry explicit Rp nominals
+    // even when every selected applicant picked a Rp 0 option (e.g. "Beasiswa Penuh").
+    const optionNominalFieldIds = new Set<string>();
+    const allFieldDefs = [
+        ...(settings.psbConfig?.customFields || []),
+        ...(settings.psbConfig?.templates || []).flatMap(t => t.customFields || []),
+    ];
+    for (const def of allFieldDefs) {
+        if (!def || !def.id || !Array.isArray(def.options)) continue;
+        if (def.options.some(opt => parseNominalFromCustomValue(opt) > 0)) {
+            optionNominalFieldIds.add(normalizeCustomFieldId(def.id));
+        }
+    }
+
+    // Include fields that have explicit > 0 option overrides configured in Rekap Keuangan PSB.
+    const overrideFieldIds = new Set<string>();
+    if (customFeeOptionOverrides) {
+        for (const [key, val] of Object.entries(customFeeOptionOverrides)) {
+            if (!(Number(val) > 0)) continue;
+            const parts = key.split('::');
+            if (parts.length >= 3 && parts[1]) {
+                overrideFieldIds.add(normalizeCustomFieldId(parts[1]));
+            }
+        }
+    }
+
+    const addFieldToScope = (item: PsbFormCustomFieldCatalogItem) => {
+        const scopedIds = item.jenjangIds.filter(id => validJenjangIds.has(id));
+        if (scopedIds.length > 0) {
+            for (const jId of scopedIds) {
+                if (!byJenjang[jId]) byJenjang[jId] = [];
+                if (!byJenjang[jId].includes(item.fieldId)) {
+                    byJenjang[jId].push(item.fieldId);
+                }
+            }
+        } else if (!globalIds.includes(item.fieldId)) {
+            globalIds.push(item.fieldId);
+        }
+        detectedSet.add(item.fieldId);
+    };
+
+    for (const item of catalog.customFields) {
+        if (detectedSet.has(item.fieldId)) continue;
+        if (item.sampleCount <= 0) continue;
+        const hasTemplateNominal = item.canBeFeeNominal && optionNominalFieldIds.has(item.fieldId);
+        const hasPositiveOverride = overrideFieldIds.has(item.fieldId);
+        if (!hasTemplateNominal && !hasPositiveOverride) continue;
+        addFieldToScope(item);
+    }
+
+    const detectedFieldIds = Array.from(detectedSet);
+    const fields = catalog.customFields.filter(item => detectedSet.has(item.fieldId));
+
+    return {
+        catalog,
+        globalIds,
+        byJenjang,
+        detectedFieldIds,
+        fields,
+    };
+};
+
+export const resolvePendaftarAcceptanceBillingItems = (
+    pendaftar: Pendaftar,
+    settings: PondokSettings,
+    options: PsbAcceptanceBillingResolveOptions = {}
+): PsbAcceptanceBillingResolution => {
+    const targetJenjangId = toNumericJenjangId(options.targetJenjangId);
+    const effectivePendaftar: Pendaftar = targetJenjangId
+        ? { ...pendaftar, jenjangId: targetJenjangId }
+        : pendaftar;
+    const pJenjangId = toNumericJenjangId(effectivePendaftar.jenjangId);
+
+    const summary = computePendaftarFinanceSummary(
+        effectivePendaftar,
+        settings,
+        {
+            financeSourceMode: 'form',
+            includeBiayaPendaftaran: Boolean(options.includeBiayaPendaftaran),
+            useTemplateBiayaPendaftaran: options.useTemplateBiayaPendaftaran ?? true,
+            selectedBiayaIds: [],
+            selectedCustomFeeFieldIds: options.selectedCustomFeeFieldIds || [],
+            selectedCustomFeeFieldIdsByJenjang: options.selectedCustomFeeFieldIdsByJenjang || {},
+            customFeeOptionOverrides: options.customFeeOptionOverrides,
+            customFees: [],
+            catatanKeuangan: '',
+        },
+        new Map<number, Tagihan[]>()
+    );
+
+    const items: PsbAcceptanceBillingItem[] = [];
+    const notes: string[] = [];
+    let hasFormCustomMatch = false;
+
+    for (const entry of summary.applicableItems) {
+        if (entry.source === 'pendaftaran' && entry.nominal > 0) {
+            items.push({
+                biayaId: 0,
+                deskripsi: 'Biaya Pendaftaran',
+                nominal: entry.nominal,
+                source: 'pendaftaran',
+            });
+        } else if (entry.source === 'form_custom') {
+            hasFormCustomMatch = true;
+            if (entry.nominal > 0) {
+                items.push({
+                    biayaId: 0,
+                    deskripsi: entry.optionLabel ? `${entry.nama} (${entry.optionLabel})` : entry.nama,
+                    nominal: entry.nominal,
+                    source: 'form_custom',
+                    optionLabel: entry.optionLabel,
+                });
+            } else if (entry.note) {
+                notes.push(`${entry.nama}: ${entry.note}`);
+            }
+        }
+    }
+
+    const masterIdSet = new Set(options.includeMasterBiayaIds || []);
+    if (masterIdSet.size > 0) {
+        for (const biaya of settings.biaya || []) {
+            if (!masterIdSet.has(biaya.id)) continue;
+            const bJenjangId = toNumericJenjangId(biaya.jenjangId);
+            if (bJenjangId && pJenjangId && bJenjangId !== pJenjangId) continue;
+            if (bJenjangId && !pJenjangId) continue;
+            const nom = Math.max(0, Number(biaya.nominal) || 0);
+            if (nom > 0) {
+                items.push({
+                    biayaId: biaya.id,
+                    deskripsi: biaya.nama,
+                    nominal: nom,
+                    source: 'master',
+                });
+            }
+        }
+    }
+
+    if (
+        !hasFormCustomMatch &&
+        options.fallbackSingleItem &&
+        options.fallbackSingleItem.nominal > 0
+    ) {
+        items.push({
+            biayaId: options.fallbackSingleItem.biayaId || 0,
+            deskripsi: options.fallbackSingleItem.deskripsi.trim() || 'Daftar Ulang Santri Baru',
+            nominal: Math.max(0, Number(options.fallbackSingleItem.nominal) || 0),
+            source: 'master',
+        });
+        notes.push('Nominal cadangan dipakai karena belum ada pilihan biaya di form.');
+    }
+
+    const total = items.reduce((sum, item) => sum + item.nominal, 0);
+    return {
+        items,
+        total,
+        notes,
+        hasFormCustomMatch,
+    };
+};
+
 

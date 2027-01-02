@@ -9,14 +9,18 @@ import {
     buildPsbExcelRows,
     buildPsbPerJenjangFeeRecap,
     computePendaftarFinanceSummary,
+    detectAcceptanceCustomFeeFields,
     formatCustomFeeOptionLabel,
     getDefaultEnrollmentBiayaIds,
     getPendaftarColumnValue,
     getPsbCustomPrintColumns,
     getPsbFormChecklistCatalog,
     getPsbTableDensityStyle,
+    PSB_CUSTOM_FEE_OPTION_OVERRIDES_STORAGE_KEY,
     groupPendaftarList,
     parseNominalFromCustomValue,
+    readStoredPsbCustomFeeOptionOverrides,
+    resolvePendaftarAcceptanceBillingItems,
 } from '../components/psb/utils/psbPendaftarPrintUtils';
 import { getKopContactItems, getKopIdentityLines } from '../components/common/PrintHeader';
 
@@ -1095,5 +1099,241 @@ describe('psbPendaftarPrintUtils', () => {
             'Gelombang 2 — Jenjang: MA',
             'Gelombang 10 — Jenjang: MTs',
         ]);
+    });
+
+    it('detects and splits PSB custom finance options into individual acceptance billing items with scholarship, registration fee, master biaya, fallback, and mixed-jenjang support', () => {
+        const settings = createMockSettings();
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            biayaPendaftaran: 150000,
+            customFields: [],
+            templates: [
+                {
+                    id: 'tpl_mts_g2',
+                    name: 'Form MTs Gel 2',
+                    targetJenjangId: 1,
+                    gelombang: 2,
+                    biayaPendaftaran: 200000,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'infaq_mts',
+                            type: 'radio',
+                            label: 'Infaq Pembangunan',
+                            options: ['Paket A (Rp 1.500.000)', 'Paket B (Rp 2.000.000)', 'Beasiswa Penuh'],
+                            required: true,
+                        },
+                        {
+                            id: 'syahriyah_mts',
+                            type: 'radio',
+                            label: 'Pilihan Syahriyah',
+                            options: ['Reguler (Rp 450.000)', 'Mandiri (Rp 600.000)'],
+                            required: true,
+                        },
+                    ],
+                },
+                {
+                    id: 'tpl_ma',
+                    name: 'Form MA',
+                    targetJenjangId: 2,
+                    biayaPendaftaran: 250000,
+                    activeFields: [],
+                    requiredDocuments: [],
+                    customFields: [
+                        {
+                            id: 'infaq_ma',
+                            type: 'radio',
+                            label: 'Infaq Pembangunan MA',
+                            options: ['Standar (Rp 3.000.000)'],
+                            required: true,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const pMtsSplit = createMockPendaftar({
+            id: 901,
+            jenjangId: 1,
+            gelombang: 2,
+            customData: JSON.stringify({
+                infaq_mts: 'Paket A (Rp 1.500.000)',
+                syahriyah_mts: 'Mandiri (Rp 600.000)',
+            }),
+        });
+        const pMtsBeasiswa = createMockPendaftar({
+            id: 902,
+            jenjangId: 1,
+            gelombang: 2,
+            customData: JSON.stringify({
+                infaq_mts: 'Beasiswa Penuh',
+            }),
+        });
+        const pMa = createMockPendaftar({
+            id: 903,
+            jenjangId: 2,
+            gelombang: 1,
+            customData: JSON.stringify({
+                infaq_ma: 'Standar (Rp 3.000.000)',
+            }),
+        });
+        const pNoCustomAnswer = createMockPendaftar({
+            id: 904,
+            jenjangId: 1,
+            gelombang: 1,
+            customData: JSON.stringify({}),
+        });
+
+        // Even when only a Rp 0 scholarship applicant is selected, the fee field is still detected from template options
+        const beasiswaOnlyDetect = detectAcceptanceCustomFeeFields(settings, [pMtsBeasiswa]);
+        expect(beasiswaOnlyDetect.detectedFieldIds).toContain('infaq_mts');
+
+        const beasiswaRes = resolvePendaftarAcceptanceBillingItems(pMtsBeasiswa, settings, {
+            includeBiayaPendaftaran: false,
+            selectedCustomFeeFieldIds: beasiswaOnlyDetect.globalIds,
+            selectedCustomFeeFieldIdsByJenjang: beasiswaOnlyDetect.byJenjang,
+            fallbackSingleItem: {
+                biayaId: 101,
+                deskripsi: 'Fallback Pangkal',
+                nominal: 2000000,
+            },
+        });
+        expect(beasiswaRes.hasFormCustomMatch).toBe(true);
+        expect(beasiswaRes.items).toEqual([]);
+        expect(beasiswaRes.total).toBe(0);
+        expect(beasiswaRes.notes).toContain('Infaq Pembangunan: Beasiswa Penuh');
+
+        // Multi-item split with template jenjang/gelombang registration fee + optional global master biaya (103)
+        // and cross-jenjang master biaya (102 MA) safely ignored for MTs
+        const bulkDetect = detectAcceptanceCustomFeeFields(settings, [pMtsSplit, pMtsBeasiswa, pMa, pNoCustomAnswer]);
+        const mtsRes = resolvePendaftarAcceptanceBillingItems(pMtsSplit, settings, {
+            includeBiayaPendaftaran: true,
+            useTemplateBiayaPendaftaran: true,
+            selectedCustomFeeFieldIds: bulkDetect.globalIds,
+            selectedCustomFeeFieldIdsByJenjang: bulkDetect.byJenjang,
+            includeMasterBiayaIds: [103, 102],
+        });
+        expect(mtsRes.items.map(i => `${i.source}:${i.biayaId}:${i.deskripsi}:${i.nominal}`)).toEqual([
+            'pendaftaran:0:Biaya Pendaftaran:200000',
+            'form_custom:0:Infaq Pembangunan (Paket A):1500000',
+            'form_custom:0:Pilihan Syahriyah (Mandiri):600000',
+            'master:103:Seragam & Kitab:650000',
+        ]);
+        expect(mtsRes.total).toBe(2950000);
+
+        // MA applicant in the same mixed-jenjang batch gets MA template fee & MA choice
+        const maRes = resolvePendaftarAcceptanceBillingItems(pMa, settings, {
+            includeBiayaPendaftaran: true,
+            useTemplateBiayaPendaftaran: true,
+            selectedCustomFeeFieldIds: bulkDetect.globalIds,
+            selectedCustomFeeFieldIdsByJenjang: bulkDetect.byJenjang,
+        });
+        expect(maRes.items.map(i => `${i.source}:${i.deskripsi}:${i.nominal}`)).toEqual([
+            'pendaftaran:Biaya Pendaftaran:250000',
+            'form_custom:Infaq Pembangunan MA (Standar):3000000',
+        ]);
+        expect(maRes.total).toBe(3250000);
+
+        // Applicant with NO custom form answer uses optional fallback nominal
+        const fallbackRes = resolvePendaftarAcceptanceBillingItems(pNoCustomAnswer, settings, {
+            includeBiayaPendaftaran: false,
+            selectedCustomFeeFieldIds: bulkDetect.globalIds,
+            selectedCustomFeeFieldIdsByJenjang: bulkDetect.byJenjang,
+            fallbackSingleItem: {
+                biayaId: 101,
+                deskripsi: 'Uang Pangkal MTs',
+                nominal: 2000000,
+            },
+        });
+        expect(fallbackRes.hasFormCustomMatch).toBe(false);
+        expect(fallbackRes.items).toEqual([
+            {
+                biayaId: 101,
+                deskripsi: 'Uang Pangkal MTs',
+                nominal: 2000000,
+                source: 'master',
+            },
+        ]);
+        expect(fallbackRes.total).toBe(2000000);
+    });
+
+    it('excludes non-fee number fields, ignores unanswered number fields on auto-detect, and syncs customFeeOptionOverrides', () => {
+        const settings = createMockSettings();
+        settings.psbConfig = {
+            ...settings.psbConfig!,
+            customFields: [
+                { id: 'nomor_kk', type: 'number', label: 'Nomor KK', required: false },
+                { id: 'npsn_asal', type: 'number', label: 'NPSN Sekolah Asal', required: false },
+                { id: 'nilai_rapor', type: 'number', label: 'Nilai Rapor', required: false },
+                { id: 'ranking_kelas', type: 'number', label: 'Ranking Kelas', required: false },
+                { id: 'jumlah_hafalan', type: 'number', label: 'Jumlah Hafalan', required: false },
+                { id: 'infak_sukarela', type: 'number', label: 'Infak Sukarela', required: false },
+                { id: 'nilai_infaq', type: 'number', label: 'Nilai Infaq Pembangunan', required: false },
+                {
+                    id: 'paket_override',
+                    type: 'radio',
+                    label: 'Paket Pendidikan',
+                    options: ['Paket Reguler', 'Paket Intensif'],
+                    required: true,
+                },
+            ],
+            templates: [],
+        };
+
+        const pBlankAndNonFee = createMockPendaftar({
+            id: 951,
+            jenjangId: 1,
+            customData: JSON.stringify({
+                nomor_kk: '3517010101010001',
+                npsn_asal: '20512345',
+                nilai_rapor: 88,
+                ranking_kelas: 2,
+                jumlah_hafalan: 5,
+                infak_sukarela: '',
+                nilai_infaq: 750000,
+                paket_override: 'Paket Reguler',
+            }),
+        });
+
+        const overrides: Record<string, number> = {
+            [buildCustomFeeOptionOverrideKey(1, 'paket_override', 'Paket Reguler')]: 1750000,
+        };
+
+        const detect = detectAcceptanceCustomFeeFields(settings, [pBlankAndNonFee], overrides);
+        // Must NOT detect non-fee identity/academic number fields or blank optional infak_sukarela
+        expect(detect.detectedFieldIds).not.toContain('nomor_kk');
+        expect(detect.detectedFieldIds).not.toContain('npsn_asal');
+        expect(detect.detectedFieldIds).not.toContain('nilai_rapor');
+        expect(detect.detectedFieldIds).not.toContain('ranking_kelas');
+        expect(detect.detectedFieldIds).not.toContain('jumlah_hafalan');
+        expect(detect.detectedFieldIds).not.toContain('infak_sukarela');
+        // Must STILL detect "Nilai Infaq Pembangunan" and the overridden radio field
+        expect(detect.detectedFieldIds).toContain('nilai_infaq');
+        expect(detect.detectedFieldIds).toContain('paket_override');
+
+        const res = resolvePendaftarAcceptanceBillingItems(pBlankAndNonFee, settings, {
+            includeBiayaPendaftaran: false,
+            selectedCustomFeeFieldIds: detect.globalIds,
+            selectedCustomFeeFieldIdsByJenjang: detect.byJenjang,
+            customFeeOptionOverrides: overrides,
+        });
+        expect(res.items.map(i => `${i.deskripsi}:${i.nominal}`)).toEqual([
+            'Nilai Infaq Pembangunan:750000',
+            'Paket Pendidikan (Paket Reguler):1750000',
+        ]);
+        expect(res.total).toBe(2500000);
+
+        // Unanswered number field alone must NOT activate auto_form mode
+        const pOnlyEmpty = createMockPendaftar({
+            id: 952,
+            jenjangId: 1,
+            customData: JSON.stringify({ infak_sukarela: '' }),
+        });
+        expect(detectAcceptanceCustomFeeFields(settings, [pOnlyEmpty]).detectedFieldIds).toEqual([]);
+
+        // Verify safe reader returns {} when localStorage is absent in Node
+        expect(PSB_CUSTOM_FEE_OPTION_OVERRIDES_STORAGE_KEY).toBe('psb_print_custom_fee_option_overrides_v1');
+        expect(readStoredPsbCustomFeeOptionOverrides()).toEqual({});
     });
 });

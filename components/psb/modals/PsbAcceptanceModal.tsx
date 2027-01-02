@@ -19,6 +19,12 @@ import {
 } from '../utils/psbUtils';
 import { stripPsbWaFooter } from '../utils/psbExamCardUtils';
 import {
+    detectAcceptanceCustomFeeFields,
+    PsbAcceptanceBillingResolution,
+    readStoredPsbCustomFeeOptionOverrides,
+    resolvePendaftarAcceptanceBillingItems,
+} from '../utils/psbPendaftarPrintUtils';
+import {
     AcademicYearHijriOverride,
     deriveHijriAcademicYearRaw,
     getAcademicYearsFromSettings,
@@ -48,6 +54,14 @@ export interface PsbBillingOption {
     nominal: number;
     deskripsi: string;
     jatuhTempo?: string;
+    mode?: 'single' | 'auto_form';
+    includeBiayaPendaftaran?: boolean;
+    selectedCustomFeeFieldIds?: string[];
+    includeMasterBiayaId?: number;
+    resolvedItemsByPendaftarId?: Record<
+        number,
+        Array<{ biayaId: number; deskripsi: string; nominal: number }>
+    >;
 }
 
 export interface PsbAttachmentOption {
@@ -145,6 +159,14 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
     >({});
 
     const [createBilling, setCreateBilling] = useState<boolean>(true);
+    const [billingMode, setBillingMode] = useState<'single' | 'auto_form'>('single');
+    const [includeBiayaPendaftaran, setIncludeBiayaPendaftaran] = useState<boolean>(false);
+    const [selectedCustomFeeIds, setSelectedCustomFeeIds] = useState<string[]>([]);
+    const [includeMasterBiayaId, setIncludeMasterBiayaId] = useState<number>(0);
+    const [fallbackNominal, setFallbackNominal] = useState<number>(0);
+    const [customFeeOptionOverrides, setCustomFeeOptionOverrides] = useState<Record<string, number>>(() =>
+        readStoredPsbCustomFeeOptionOverrides()
+    );
     const [selectedBiayaId, setSelectedBiayaId] = useState<number>(0);
     const [nominal, setNominal] = useState<number>(0);
     const [deskripsi, setDeskripsi] = useState<string>('');
@@ -219,6 +241,24 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
             (b) => !selectedJenjangId || !b.jenjangId || b.jenjangId === selectedJenjangId
         );
     }, [settings.biaya, selectedJenjangId]);
+
+    const itemsKey = useMemo(() => items.map((p) => p.id).join(','), [items]);
+
+    const detectedFeeInfo = useMemo(
+        () => detectAcceptanceCustomFeeFields(settings, items, customFeeOptionOverrides),
+        [settings, items, customFeeOptionOverrides]
+    );
+    const hasCustomFeeOverrides = useMemo(
+        () => Object.values(customFeeOptionOverrides).some((v) => Number(v) > 0),
+        [customFeeOptionOverrides]
+    );
+    const hasDetectedCustomFeeFields = detectedFeeInfo.detectedFieldIds.length > 0;
+    const hasAnyRegFeeConfigured = useMemo(() => {
+        if ((settings.psbConfig?.biayaPendaftaran || 0) > 0) return true;
+        return (settings.psbConfig?.templates || []).some(
+            (t) => typeof t.biayaPendaftaran === 'number' && t.biayaPendaftaran > 0
+        );
+    }, [settings.psbConfig]);
 
     const getDefaultPlacementForJenjang = (jId: number) => {
         const validJenjangId = jId || settings.jenjang[0]?.id || 0;
@@ -299,10 +339,23 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
         setWaTemplate(savedTpl || DEFAULT_PSB_ACCEPTANCE_WA_TEMPLATE);
         setShowWaTemplateEditor(false);
         setCreateBilling(true);
+        const latestOverrides = readStoredPsbCustomFeeOptionOverrides();
+        setCustomFeeOptionOverrides(latestOverrides);
+        const detected = detectAcceptanceCustomFeeFields(settings, items, latestOverrides);
+        if (detected.detectedFieldIds.length > 0) {
+            setBillingMode('auto_form');
+            setSelectedCustomFeeIds(detected.detectedFieldIds);
+        } else {
+            setBillingMode('single');
+            setSelectedCustomFeeIds([]);
+        }
+        setIncludeBiayaPendaftaran(false);
+        setIncludeMasterBiayaId(0);
+        setFallbackNominal(0);
         setSendWa(isBulk ? items.some((p) => Boolean(getPendaftarPhone(p))) : Boolean(waliPhone));
         setSaveAttachments(canManageBerkas && backendSupport.supported);
         setSimpanAsliTanpaKompresi(false);
-    }, [isOpen, firstPendaftar?.id, isBulk, canManageBerkas, backendSupport.supported]);
+    }, [isOpen, itemsKey, canManageBerkas, backendSupport.supported]);
 
     const hasMixedJenjang = useMemo(() => {
         if (!isBulk) return false;
@@ -337,9 +390,83 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
         return `Santri Aktif TA ${normalizedSelectedTa}`;
     };
 
+    const resolvedBillingByPendaftarId = useMemo(() => {
+        const activeSet = new Set(selectedCustomFeeIds);
+        const filteredGlobalIds = detectedFeeInfo.globalIds.filter((id) => activeSet.has(id));
+        const filteredByJenjang: Record<number, string[]> = {};
+        for (const [jIdStr, ids] of Object.entries(detectedFeeInfo.byJenjang)) {
+            const kept = ids.filter((id) => activeSet.has(id));
+            if (kept.length > 0) filteredByJenjang[Number(jIdStr)] = kept;
+        }
+
+        const selectedBiayaObj = (settings.biaya || []).find((b) => b.id === selectedBiayaId);
+        const map: Record<number, PsbAcceptanceBillingResolution> = {};
+        for (const p of items) {
+            const targetJenjangId =
+                perPendaftarPlacement[p.id]?.jenjangId ??
+                (placementMode === 'aktif_kelas' ? selectedJenjangId : undefined) ??
+                p.jenjangId;
+            const canUseFallbackBiayaId =
+                Boolean(selectedBiayaObj) &&
+                !hasMixedJenjang &&
+                (!selectedBiayaObj?.jenjangId || !targetJenjangId || selectedBiayaObj.jenjangId === targetJenjangId);
+            map[p.id] = resolvePendaftarAcceptanceBillingItems(p, settings, {
+                includeBiayaPendaftaran,
+                useTemplateBiayaPendaftaran: true,
+                selectedCustomFeeFieldIds: filteredGlobalIds,
+                selectedCustomFeeFieldIdsByJenjang: filteredByJenjang,
+                customFeeOptionOverrides,
+                includeMasterBiayaIds: includeMasterBiayaId ? [includeMasterBiayaId] : [],
+                targetJenjangId,
+                fallbackSingleItem:
+                    fallbackNominal > 0
+                        ? {
+                              biayaId: canUseFallbackBiayaId ? selectedBiayaId : 0,
+                              deskripsi: canUseFallbackBiayaId
+                                  ? deskripsi || 'Daftar Ulang Santri Baru'
+                                  : 'Daftar Ulang Santri Baru',
+                              nominal: fallbackNominal,
+                          }
+                        : undefined,
+            });
+        }
+        return map;
+    }, [
+        items,
+        settings,
+        detectedFeeInfo,
+        selectedCustomFeeIds,
+        includeBiayaPendaftaran,
+        includeMasterBiayaId,
+        customFeeOptionOverrides,
+        fallbackNominal,
+        selectedBiayaId,
+        deskripsi,
+        perPendaftarPlacement,
+        placementMode,
+        selectedJenjangId,
+        hasMixedJenjang,
+    ]);
+
+    const autoFormTotals = useMemo(() => {
+        let totalNominal = 0;
+        let totalRows = 0;
+        for (const p of items) {
+            const res = resolvedBillingByPendaftarId[p.id];
+            if (!res) continue;
+            totalNominal += res.total;
+            totalRows += res.items.filter((i) => i.nominal > 0).length;
+        }
+        return { totalNominal, totalRows };
+    }, [items, resolvedBillingByPendaftarId]);
+
     const buildWaMessageFor = (p: Pendaftar) =>
         generatePsbAcceptanceMessage(p, settings, {
-            nominalDaftarUlang: createBilling ? nominal : undefined,
+            nominalDaftarUlang: createBilling
+                ? billingMode === 'auto_form'
+                    ? resolvedBillingByPendaftarId[p.id]?.total || undefined
+                    : nominal
+                : undefined,
             batasWaktu: batasDaftarUlang,
             rekeningPembayaran: rekeningTujuan,
             catatan: catatanWa,
@@ -476,14 +603,41 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
                         : perPendaftarPlacement,
             };
 
+            const resolvedItemsByPendaftarId: Record<
+                number,
+                Array<{ biayaId: number; deskripsi: string; nominal: number }>
+            > = {};
+            if (billingMode === 'auto_form') {
+                for (const p of items) {
+                    const res = resolvedBillingByPendaftarId[p.id];
+                    resolvedItemsByPendaftarId[p.id] = (res?.items || [])
+                        .filter((it) => it.nominal > 0)
+                        .map((it) => ({
+                            biayaId: it.biayaId,
+                            deskripsi: it.deskripsi,
+                            nominal: it.nominal,
+                        }));
+                }
+            }
+
             const billingOption: PsbBillingOption = {
                 createBilling,
                 biayaId: selectedBiayaId,
-                nominal,
+                nominal:
+                    billingMode === 'auto_form'
+                        ? resolvedBillingByPendaftarId[firstPendaftar.id]?.total || 0
+                        : nominal,
                 deskripsi:
                     deskripsi ||
                     (isBulk ? 'Daftar Ulang Santri Baru' : `Daftar Ulang - ${firstPendaftar.namaLengkap}`),
                 jatuhTempo: batasDaftarUlang || undefined,
+                mode: billingMode,
+                includeBiayaPendaftaran: billingMode === 'auto_form' ? includeBiayaPendaftaran : undefined,
+                selectedCustomFeeFieldIds: billingMode === 'auto_form' ? selectedCustomFeeIds : undefined,
+                includeMasterBiayaId:
+                    billingMode === 'auto_form' && includeMasterBiayaId ? includeMasterBiayaId : undefined,
+                resolvedItemsByPendaftarId:
+                    billingMode === 'auto_form' ? resolvedItemsByPendaftarId : undefined,
             };
 
             const attachmentOption: PsbAttachmentOption = {
@@ -972,69 +1126,331 @@ export const PsbAcceptanceModal: React.FC<PsbAcceptanceModalProps> = ({
 
                         {createBilling && (
                             <div className="space-y-3 pt-2 border-t border-teal-100 pl-7 text-xs">
-                                {isBulk && hasMixedJenjang && (
-                                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
-                                        <i className="bi bi-exclamation-triangle-fill text-amber-600 shrink-0 mt-0.5"></i>
-                                        <span>
-                                            Penerimaan massal lintas jenjang terdeteksi. <strong>Satu nominal flat</strong> di bawah akan diterapkan ke seluruh {items.length} santri. Bila nominal berbeda per jenjang, proses secara terpisah per jenjang atau sesuaikan tagihan di menu Keuangan.
-                                        </span>
-                                    </p>
-                                )}
-                                <div>
-                                    <label className="block font-semibold text-gray-700 mb-1">
-                                        Komponen Biaya (dari Pengaturan Keuangan):
-                                    </label>
-                                    <select
-                                        value={selectedBiayaId}
-                                        onChange={handleSelectBiaya}
-                                        className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setBillingMode('auto_form')}
+                                        className={`text-left px-3 py-2 rounded-lg border-2 transition ${
+                                            billingMode === 'auto_form'
+                                                ? 'border-teal-600 bg-white ring-1 ring-teal-500'
+                                                : 'border-teal-200 bg-white/60 hover:bg-white'
+                                        }`}
                                     >
-                                        <option value={0}>-- Biaya Kustom / Lainnya --</option>
-                                        {enrollmentFees.map((b) => (
-                                            <option key={b.id} value={b.id}>
-                                                {b.nama} ({b.jenis}) - Rp {b.nominal.toLocaleString('id-ID')}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <div className="font-bold text-teal-950 flex items-center gap-1.5">
+                                            <i className="bi bi-diagram-2-fill text-teal-700"></i>
+                                            <span>Otomatis dari Opsi Form PSB</span>
+                                        </div>
+                                        <div className="text-[10.5px] text-slate-600 mt-0.5">
+                                            {hasDetectedCustomFeeFields
+                                                ? `${detectedFeeInfo.fields.length} opsi biaya terdeteksi — dipecah per tagihan santri.`
+                                                : 'Memecah biaya pendaftaran & opsi form per santri.'}
+                                        </div>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setBillingMode('single')}
+                                        className={`text-left px-3 py-2 rounded-lg border-2 transition ${
+                                            billingMode === 'single'
+                                                ? 'border-teal-600 bg-white ring-1 ring-teal-500'
+                                                : 'border-teal-200 bg-white/60 hover:bg-white'
+                                        }`}
+                                    >
+                                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                                            <i className="bi bi-receipt text-teal-700"></i>
+                                            <span>1 Tagihan Tunggal</span>
+                                        </div>
+                                        <div className="text-[10.5px] text-slate-600 mt-0.5">
+                                            Buat satu tagihan flat untuk setiap santri yang diterima.
+                                        </div>
+                                    </button>
                                 </div>
 
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                    <div>
-                                        <label className="block font-semibold text-gray-700 mb-1">
-                                            Nominal Tagihan per Santri (Rp):
-                                        </label>
-                                        <input
-                                            type="number"
-                                            value={nominal}
-                                            onChange={(e) => setNominal(Number(e.target.value))}
-                                            className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-bold font-mono focus:ring-1 focus:ring-teal-500"
-                                            placeholder="0"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block font-semibold text-gray-700 mb-1">
-                                            Batas Waktu Pelunasan:
-                                        </label>
-                                        <DateInput
-                                            value={batasDaftarUlang}
-                                            onChange={(e) => setBatasDaftarUlang(e.target.value)}
-                                            className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"
-                                        />
-                                    </div>
-                                </div>
+                                {billingMode === 'auto_form' ? (
+                                    <div className="space-y-3">
+                                        {isBulk && hasMixedJenjang && (
+                                            <p className="text-[11px] text-teal-900 bg-teal-50 border border-teal-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                                                <i className="bi bi-check-circle-fill text-teal-600 shrink-0 mt-0.5"></i>
+                                                <span>
+                                                    Mode otomatis aktif untuk lintas jenjang. Setiap santri akan mendapat rincian tagihan sesuai jenjang, gelombang, dan pilihannya sendiri di formulir PSB.
+                                                </span>
+                                            </p>
+                                        )}
 
-                                <div>
-                                    <label className="block font-semibold text-gray-700 mb-1">
-                                        Deskripsi Tagihan:
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={deskripsi}
-                                        onChange={(e) => setDeskripsi(e.target.value)}
-                                        className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"
-                                        placeholder="Keterangan tagihan..."
-                                    />
-                                </div>
+                                        {hasCustomFeeOverrides && (
+                                            <p className="text-[11px] text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                                                <i className="bi bi-sliders text-sky-600 shrink-0 mt-0.5"></i>
+                                                <span>
+                                                    Tarif khusus opsi form dari <strong>Cetak Daftar Pendaftar &amp; Rekap Keuangan PSB</strong> otomatis diterapkan.
+                                                </span>
+                                            </p>
+                                        )}
+
+                                        <div className="bg-white border border-teal-200 rounded-lg p-3 space-y-2">
+                                            <div className="font-semibold text-teal-950 text-[11px]">
+                                                Komponen yang Diterbitkan ke Menu Keuangan:
+                                            </div>
+                                            {hasAnyRegFeeConfigured && (
+                                                <label className="flex items-start gap-2 cursor-pointer select-none text-[11px] text-slate-800">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={includeBiayaPendaftaran}
+                                                        onChange={(e) => setIncludeBiayaPendaftaran(e.target.checked)}
+                                                        className="mt-0.5 w-3.5 h-3.5 rounded text-teal-600 focus:ring-teal-500 border-gray-300"
+                                                    />
+                                                    <span>
+                                                        <strong className="font-semibold">Biaya Pendaftaran</strong>
+                                                        <span className="text-slate-500 ml-1">
+                                                            (mengikuti tarif template jenjang/gelombang atau default PSB)
+                                                        </span>
+                                                    </span>
+                                                </label>
+                                            )}
+
+                                            {detectedFeeInfo.fields.length > 0 ? (
+                                                detectedFeeInfo.fields.map((cf) => {
+                                                    const checked = selectedCustomFeeIds.includes(cf.fieldId);
+                                                    const scopeText =
+                                                        cf.jenjangLabels.length > 0
+                                                            ? ` • ${cf.jenjangLabels.join(', ')}`
+                                                            : '';
+                                                    return (
+                                                        <label
+                                                            key={cf.fieldId}
+                                                            className="flex items-start gap-2 cursor-pointer select-none text-[11px] text-slate-800"
+                                                        >
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={checked}
+                                                                onChange={(e) => {
+                                                                    setSelectedCustomFeeIds((prev) =>
+                                                                        e.target.checked
+                                                                            ? prev.includes(cf.fieldId)
+                                                                                ? prev
+                                                                                : [...prev, cf.fieldId]
+                                                                            : prev.filter((id) => id !== cf.fieldId)
+                                                                    );
+                                                                }}
+                                                                className="mt-0.5 w-3.5 h-3.5 rounded text-teal-600 focus:ring-teal-500 border-gray-300"
+                                                            />
+                                                            <span>
+                                                                <strong className="font-semibold">{cf.label}</strong>
+                                                                <span className="text-slate-500">
+                                                                    {scopeText} ({cf.sampleCount} terisi)
+                                                                </span>
+                                                            </span>
+                                                        </label>
+                                                    );
+                                                })
+                                            ) : (
+                                                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                                                    Belum terdeteksi pilihan biaya kustom pada formulir pendaftar yang dipilih. Anda dapat mencentang Biaya Pendaftaran, memilih Master Biaya tambahan, atau beralih ke mode <strong>1 Tagihan Tunggal</strong>.
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div>
+                                            <label className="block font-semibold text-gray-700 mb-1">
+                                                Tambahan Master Biaya (Opsional):
+                                            </label>
+                                            <select
+                                                value={includeMasterBiayaId}
+                                                onChange={(e) => setIncludeMasterBiayaId(Number(e.target.value) || 0)}
+                                                className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"
+                                            >
+                                                <option value={0}>-- Tanpa tambahan master biaya --</option>
+                                                {(settings.biaya || []).map((b) => {
+                                                    const bJenjang = b.jenjangId
+                                                        ? settings.jenjang.find((j) => j.id === b.jenjangId)?.nama
+                                                        : undefined;
+                                                    return (
+                                                        <option key={b.id} value={b.id}>
+                                                            {b.nama}
+                                                            {bJenjang ? ` [${bJenjang}]` : ''} ({b.jenis}) - Rp{' '}
+                                                            {b.nominal.toLocaleString('id-ID')}
+                                                        </option>
+                                                    );
+                                                })}
+                                            </select>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            <div>
+                                                <label className="block font-semibold text-gray-700 mb-1">
+                                                    Batas Waktu Pelunasan:
+                                                </label>
+                                                <DateInput
+                                                    value={batasDaftarUlang}
+                                                    onChange={(e) => setBatasDaftarUlang(e.target.value)}
+                                                    className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block font-semibold text-gray-700 mb-1">
+                                                    Nominal Cadangan (Opsional, Rp):
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    value={fallbackNominal}
+                                                    onChange={(e) =>
+                                                        setFallbackNominal(Math.max(0, Number(e.target.value) || 0))
+                                                    }
+                                                    className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-mono focus:ring-1 focus:ring-teal-500"
+                                                    placeholder="0"
+                                                />
+                                                <span className="block text-[10px] text-slate-500 mt-0.5">
+                                                    Dipakai hanya bila santri belum punya pilihan biaya di form.
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div className="bg-white border border-teal-200 rounded-lg overflow-hidden">
+                                            <div className="px-3 py-2 bg-teal-50 border-b border-teal-100 flex items-center justify-between gap-2">
+                                                <span className="font-bold text-teal-950 text-[11px]">
+                                                    Pratinjau Tagihan yang Akan Dibuat ({autoFormTotals.totalRows} baris)
+                                                </span>
+                                                <span className="font-mono font-bold text-teal-900 text-[11px]">
+                                                    Total: Rp {autoFormTotals.totalNominal.toLocaleString('id-ID')}
+                                                </span>
+                                            </div>
+                                            {isBulk ? (
+                                                <div className="max-h-36 overflow-y-auto divide-y divide-slate-100">
+                                                    {items.map((p) => {
+                                                        const res = resolvedBillingByPendaftarId[p.id];
+                                                        const posItems = (res?.items || []).filter((i) => i.nominal > 0);
+                                                        return (
+                                                            <div
+                                                                key={p.id}
+                                                                className="px-3 py-1.5 flex items-start justify-between gap-2 text-[11px]"
+                                                            >
+                                                                <div className="min-w-0">
+                                                                    <div className="font-semibold text-slate-800 truncate">
+                                                                        {p.namaLengkap}
+                                                                    </div>
+                                                                    {posItems.length > 0 ? (
+                                                                        <div className="text-[10px] text-slate-500 truncate">
+                                                                            {posItems.map((i) => i.deskripsi).join(' • ')}
+                                                                        </div>
+                                                                    ) : res?.notes && res.notes.length > 0 ? (
+                                                                        <div className="text-[10px] text-emerald-700 truncate">
+                                                                            {res.notes.join(' • ')}
+                                                                        </div>
+                                                                    ) : (
+                                                                        <div className="text-[10px] text-slate-400">
+                                                                            Tidak ada tagihan dibuat
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                                <span className="font-mono font-bold text-slate-900 shrink-0">
+                                                                    Rp {(res?.total || 0).toLocaleString('id-ID')}
+                                                                </span>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            ) : (
+                                                <div className="p-3 space-y-1.5 text-[11px]">
+                                                    {(resolvedBillingByPendaftarId[firstPendaftar.id]?.items || []).map(
+                                                        (item, idx) => (
+                                                            <div
+                                                                key={`${item.source}-${idx}`}
+                                                                className="flex items-center justify-between gap-2"
+                                                            >
+                                                                <span className="text-slate-700">{item.deskripsi}</span>
+                                                                <span className="font-mono font-semibold text-slate-900 shrink-0">
+                                                                    Rp {item.nominal.toLocaleString('id-ID')}
+                                                                </span>
+                                                            </div>
+                                                        )
+                                                    )}
+                                                    {(resolvedBillingByPendaftarId[firstPendaftar.id]?.notes || []).map(
+                                                        (note, idx) => (
+                                                            <div
+                                                                key={`note-${idx}`}
+                                                                className="text-[10.5px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1"
+                                                            >
+                                                                <i className="bi bi-info-circle mr-1"></i>
+                                                                {note}
+                                                            </div>
+                                                        )
+                                                    )}
+                                                    {(resolvedBillingByPendaftarId[firstPendaftar.id]?.items || []).length ===
+                                                        0 && (
+                                                        <div className="text-slate-500 italic">
+                                                            Tidak ada tagihan nominal positif yang akan diterbitkan untuk santri ini.
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <>
+                                        {isBulk && hasMixedJenjang && (
+                                            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                                                <i className="bi bi-exclamation-triangle-fill text-amber-600 shrink-0 mt-0.5"></i>
+                                                <span>
+                                                    Penerimaan massal lintas jenjang terdeteksi. <strong>Satu nominal flat</strong> di bawah akan diterapkan ke seluruh {items.length} santri. Bila nominal berbeda per jenjang, gunakan mode <strong>Otomatis dari Opsi Form PSB</strong> atau proses terpisah per jenjang.
+                                                </span>
+                                            </p>
+                                        )}
+                                        <div>
+                                            <label className="block font-semibold text-gray-700 mb-1">
+                                                Komponen Biaya (dari Pengaturan Keuangan):
+                                            </label>
+                                            <select
+                                                value={selectedBiayaId}
+                                                onChange={handleSelectBiaya}
+                                                className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"
+                                            >
+                                                <option value={0}>-- Biaya Kustom / Lainnya --</option>
+                                                {enrollmentFees.map((b) => (
+                                                    <option key={b.id} value={b.id}>
+                                                        {b.nama} ({b.jenis}) - Rp {b.nominal.toLocaleString('id-ID')}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            <div>
+                                                <label className="block font-semibold text-gray-700 mb-1">
+                                                    Nominal Tagihan per Santri (Rp):
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    value={nominal}
+                                                    onChange={(e) => setNominal(Number(e.target.value))}
+                                                    className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-bold font-mono focus:ring-1 focus:ring-teal-500"
+                                                    placeholder="0"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block font-semibold text-gray-700 mb-1">
+                                                    Batas Waktu Pelunasan:
+                                                </label>
+                                                <DateInput
+                                                    value={batasDaftarUlang}
+                                                    onChange={(e) => setBatasDaftarUlang(e.target.value)}
+                                                    className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label className="block font-semibold text-gray-700 mb-1">
+                                                Deskripsi Tagihan:
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={deskripsi}
+                                                onChange={(e) => setDeskripsi(e.target.value)}
+                                                className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-teal-500"
+                                                placeholder="Keterangan tagihan..."
+                                            />
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         )}
                     </div>

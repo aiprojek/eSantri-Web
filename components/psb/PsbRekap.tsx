@@ -1836,6 +1836,7 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onU
                 }
             }
 
+            const createdTagihanTotalByPendaftarId = new Map<number, number>();
             toMigrate.forEach((pendaftar) => {
                 const inBatchCheck = checkPendaftarAgainstSantriPool(pendaftar, workingSantriPool, {
                     ignoreIdentifierConflict: true,
@@ -1869,22 +1870,54 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onU
                 workingSantriPool.push(newSantri);
                 newSantriList.push(newSantri);
 
-                if (billingOption?.createBilling && billingOption.nominal > 0) {
-                    newTagihanList.push({
-                        id: generateSyncSafeId(),
-                        santriId,
-                        biayaId: billingOption.biayaId || 0,
-                        deskripsi: toMigrate.length > 1
-                            ? `${billingOption.deskripsi || 'Daftar Ulang Santri Baru'} - ${pendaftar.namaLengkap}`
-                            : (billingOption.deskripsi || `Daftar Ulang - ${pendaftar.namaLengkap}`),
-                        bulan: billingMonth,
-                        tahun: billingYear,
-                        nominal: billingOption.nominal,
-                        jatuhTempo: billingOption.jatuhTempo,
-                        status: 'Belum Lunas',
-                        deleted: false,
-                        lastModified: now
-                    });
+                if (billingOption?.createBilling) {
+                    if (
+                        billingOption.mode === 'auto_form' &&
+                        billingOption.resolvedItemsByPendaftarId
+                    ) {
+                        const resolvedItems = (
+                            billingOption.resolvedItemsByPendaftarId[pendaftar.id] || []
+                        ).filter(item => Number(item.nominal) > 0);
+                        let sumForPendaftar = 0;
+                        resolvedItems.forEach((item) => {
+                            const nom = Math.max(0, Number(item.nominal) || 0);
+                            const baseDesc = (item.deskripsi || 'Daftar Ulang Santri Baru').trim();
+                            newTagihanList.push({
+                                id: generateSyncSafeId(),
+                                santriId,
+                                biayaId: item.biayaId || 0,
+                                deskripsi: toMigrate.length > 1
+                                    ? `${baseDesc} - ${pendaftar.namaLengkap}`
+                                    : baseDesc,
+                                bulan: billingMonth,
+                                tahun: billingYear,
+                                nominal: nom,
+                                jatuhTempo: billingOption.jatuhTempo,
+                                status: 'Belum Lunas',
+                                deleted: false,
+                                lastModified: now
+                            });
+                            sumForPendaftar += nom;
+                        });
+                        createdTagihanTotalByPendaftarId.set(pendaftar.id, sumForPendaftar);
+                    } else if (billingOption.nominal > 0) {
+                        newTagihanList.push({
+                            id: generateSyncSafeId(),
+                            santriId,
+                            biayaId: billingOption.biayaId || 0,
+                            deskripsi: toMigrate.length > 1
+                                ? `${billingOption.deskripsi || 'Daftar Ulang Santri Baru'} - ${pendaftar.namaLengkap}`
+                                : (billingOption.deskripsi || `Daftar Ulang - ${pendaftar.namaLengkap}`),
+                            bulan: billingMonth,
+                            tahun: billingYear,
+                            nominal: billingOption.nominal,
+                            jatuhTempo: billingOption.jatuhTempo,
+                            status: 'Belum Lunas',
+                            deleted: false,
+                            lastModified: now
+                        });
+                        createdTagihanTotalByPendaftarId.set(pendaftar.id, billingOption.nominal);
+                    }
                 }
 
                 const prevLinkedSantri = pendaftar.santriId
@@ -1951,20 +1984,27 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onU
                 ? ' NIS ditunda (dapat dibuat otomatis saat aktivasi di Data Santri).'
                 : '';
 
+            const billingCreatedInfo = newTagihanList.length > 0
+                ? newTagihanList.length > 1
+                    ? ` ${newTagihanList.length} tagihan daftar ulang telah dibuat.`
+                    : ' Tagihan daftar ulang telah dibuat.'
+                : '';
+
             if (list.length === 1 && newSantriList.length === 1) {
                 const nisLabel = newSantriList[0].nis ? ` [NIS: ${newSantriList[0].nis}]` : '';
                 showToast(
-                    `${list[0].namaLengkap}${nisLabel} resmi diterima${infoPenempatan}!${billingOption?.createBilling ? ' Tagihan daftar ulang telah dibuat.' : ''}${createdTaInfo}${deferredNisInfo}${skippedInfo}`,
+                    `${list[0].namaLengkap}${nisLabel} resmi diterima${infoPenempatan}!${billingCreatedInfo}${createdTaInfo}${deferredNisInfo}${skippedInfo}`,
                     'success'
                 );
             } else if (newSantriList.length > 0) {
                 showToast(
-                    `${newSantriList.length} santri resmi diterima${infoPenempatan}!${billingOption?.createBilling ? ' Tagihan daftar ulang telah dibuat.' : ''}${createdTaInfo}${deferredNisInfo}${skippedInfo}`,
+                    `${newSantriList.length} santri resmi diterima${infoPenempatan}!${billingCreatedInfo}${createdTaInfo}${deferredNisInfo}${skippedInfo}`,
                     'success'
                 );
             }
 
             if (newSantriList.length > 0 && waOption?.enabled) {
+                const exactDuplicateIdSet = new Set(exactDuplicates.map(d => d.pendaftar.id));
                 const effectiveSettingsForWa = ensuredTa.created
                     ? { ...settings, academicYears: ensuredTa.academicYears }
                     : settings;
@@ -1981,10 +2021,22 @@ export const PsbRekap: React.FC<PsbRekapProps> = ({ pendaftarList, settings, onU
                         : pKelasNama
                           ? `${pKelasNama}${pRombelNama ? ` (${pRombelNama})` : ''} — TA ${ensuredTa.normalizedLabel}`
                           : `Santri Aktif TA ${ensuredTa.normalizedLabel}`;
+                    const pTotalTagihan = createdTagihanTotalByPendaftarId.has(p.id)
+                        ? createdTagihanTotalByPendaftarId.get(p.id)
+                        : exactDuplicateIdSet.has(p.id)
+                          ? undefined
+                          : billingOption?.mode === 'auto_form'
+                            ? (billingOption.resolvedItemsByPendaftarId?.[p.id] || [])
+                                  .filter(it => Number(it.nominal) > 0)
+                                  .reduce((sum, it) => sum + Math.max(0, Number(it.nominal) || 0), 0)
+                            : billingOption?.nominal;
                     let message = '';
                     try {
                         message = generatePsbAcceptanceMessage(p, effectiveSettingsForWa, {
-                            nominalDaftarUlang: billingOption?.createBilling ? billingOption.nominal : undefined,
+                            nominalDaftarUlang:
+                                billingOption?.createBilling && (pTotalTagihan || 0) > 0
+                                    ? pTotalTagihan
+                                    : undefined,
                             batasWaktu: billingOption?.jatuhTempo,
                             rekeningPembayaran: waOption.rekeningPembayaran,
                             catatan: waOption.catatan,

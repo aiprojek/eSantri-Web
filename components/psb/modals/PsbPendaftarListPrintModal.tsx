@@ -19,6 +19,7 @@ import {
     PsbCustomFeeItem,
     PsbFinanceConfig,
     PsbFinanceSourceMode,
+    PSB_CUSTOM_FEE_OPTION_OVERRIDES_STORAGE_KEY,
     PsbPendaftarFinanceSummary,
     PsbPrintColumnCategory,
     PsbPrintGroupingMode,
@@ -61,7 +62,7 @@ const STORAGE_CUSTOM_FEES_KEY = 'psb_print_custom_fees_v1';
 const STORAGE_VISIBLE_COLS_KEY = 'psb_print_visible_columns_v1';
 const STORAGE_CUSTOM_FEE_FIELDS_KEY = 'psb_print_custom_fee_fields_v1';
 const STORAGE_CUSTOM_FEE_FIELDS_BY_JENJANG_KEY = 'psb_print_custom_fee_fields_by_jenjang_v1';
-const STORAGE_CUSTOM_FEE_OPTION_OVERRIDES_KEY = 'psb_print_custom_fee_option_overrides_v1';
+const STORAGE_CUSTOM_FEE_OPTION_OVERRIDES_KEY = PSB_CUSTOM_FEE_OPTION_OVERRIDES_STORAGE_KEY;
 const STORAGE_FINANCE_SOURCE_MODE_KEY = 'psb_print_finance_source_mode_v1';
 const STORAGE_SEEN_CUSTOM_COLS_KEY = 'psb_print_seen_custom_cols_v1';
 
